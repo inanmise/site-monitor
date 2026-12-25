@@ -19,7 +19,7 @@
 //   - `span.hidden.truncate`: izleme özeti bölüm açıklaması (md+ tek satır, bölüm açılınca içerik görünür);
 //   - `cert-hist-error`: kontrol geçmişi satırının tek satırlık hata özeti ("Ayrıntı" tam metni açar).
 import { test, expect } from '@playwright/test'
-import { mockApi } from './support/monitorMocks.js'
+import { INVENTORY, UPTIME, mockApi } from './support/monitorMocks.js'
 import { CERT_DOMAINS, PERMS, mockCertApi } from './support/certMocks.js'
 import { checkLayout, settle } from './support/layoutAudit.js'
 
@@ -183,6 +183,112 @@ for (const vp of VPS) {
       await expect(page.locator('[data-testid="table-details"]')).toBeVisible({ timeout: 15_000 })
       await page.waitForTimeout(500)
       await checkLayout(page, `${vp.name} SQL tablo ayrıntısı`, '[role="dialog"]')
+    })
+  })
+}
+
+// ── Grup / etiket çiplerinin dokunma alanı (2026-12-25 inceleme bulgusu) ─────────────────────────────────────────────
+// Çipler (Durum İzleme kart meta satırı, envanter kartı ve tablo alan adı hücresi) görünürde küçük kalır; dokunmatikte
+// görünmez `::after` ile 40 px'e büyür. Bu alan komşuya taşmamalı: sarılan ikinci çip satırına, üstteki alan adı
+// bağlantısına ya da kart başlığına binerse bağlantının alt kenarına dokunan kullanıcı çekmece / ayrıntı yerine etiket
+// süzgecini açar. Ölçü: her çipin vuruş alanı (kutu ∪ ::after) ≥ 40 px; başka çipin vuruş alanıyla ve kapsamdaki başka
+// bir hedefin (bağlantı, başlık, düğme, anahtar) kutusuyla kesişmez. Geniş dokunmatik ekran (1280, iPad yatay) envanteri
+// TABLO olarak çizer — alan adı hücresi ancak orada ölçülür. İnce imleçte (fare) ::after yoktur, düzen değişmez.
+const CHIP_VPS = [...VPS, { name: 'geniş dokunmatik', width: 1280, height: 900, touch: true }]
+const LONG_GROUP = 'Dijital Kanallar ve Ödeme Sistemleri'
+const LONG_TAGS = 'prod,web,odeme-sistemleri,kritik-musteri-yuzu,dmz-katmani,netscaler-vip,kurumsal-portal,yedek-bolge-2'
+
+/** Tarayıcıda: kapsam başına çip vuruş alanı raporu — { scopes, chips, wrapped, small[], overlaps[], afterAt[] }. */
+function chipHitReport({ scope, chip, near }) {
+  const coarse = matchMedia('(pointer: coarse)').matches
+  const box = (el) => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right } }
+  // ::after mutlak konumlu ve çipe göre (çip `relative`): üst/sol kenar = çipin dolgu kutusu + top/left + margin.
+  const after = (el) => {
+    const af = getComputedStyle(el, '::after')
+    if (af.position !== 'absolute' || af.content === 'none' || af.display === 'none') return null
+    const b = el.getBoundingClientRect()
+    const top = b.top + el.clientTop + (parseFloat(af.top) || 0) + (parseFloat(af.marginTop) || 0)
+    const left = b.left + el.clientLeft + (parseFloat(af.left) || 0) + (parseFloat(af.marginLeft) || 0)
+    return { top, bottom: top + (parseFloat(af.height) || 0), left, right: left + (parseFloat(af.width) || 0) }
+  }
+  const hit = (el) => {
+    const b = box(el); const a = after(el)
+    return a ? { top: Math.min(b.top, a.top), bottom: Math.max(b.bottom, a.bottom), left: Math.min(b.left, a.left), right: Math.max(b.right, a.right) } : b
+  }
+  // Komşu hedefin kendi küçük dokunma alanı (ör. kişiler düğmesinin ::after'ı) da sayılır; kartı kaplayan "stretched"
+  // ::after (başlık düğmesinin kart geneli tıklama katmanı, çiplerin ALTINDA) sayılmaz — 80 px'ten uzun olanlar dışarıda.
+  const otherHit = (el) => {
+    const a = getComputedStyle(el).position !== 'static' ? after(el) : null
+    return a && a.bottom - a.top <= 80 ? hit(el) : box(el)
+  }
+  const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(el).visibility !== 'hidden' }
+  const overlapY = (a, b) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+  const overlapX = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left)
+  const label = (el) => (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 32)
+  const out = { scopes: 0, chips: 0, wrapped: 0, small: [], overlaps: [], afterAt: [] }
+  for (const root of document.querySelectorAll(scope)) {
+    const chips = [...root.querySelectorAll(chip)].filter(shown)
+    if (!chips.length) continue
+    out.scopes++
+    if (new Set(chips.map((c) => Math.round(c.getBoundingClientRect().top))).size > 1) out.wrapped++
+    const others = [...root.querySelectorAll(near)].filter((el) => shown(el) && !chips.some((c) => c === el || c.contains(el) || el.contains(c)))
+    chips.forEach((c, i) => {
+      out.chips++
+      const h = hit(c)
+      if (after(c)) out.afterAt.push(label(c))
+      if (coarse && h.bottom - h.top < 39.5) out.small.push(`${label(c)} ${Math.round(h.bottom - h.top)}px`)
+      chips.slice(i + 1).forEach((o) => {
+        const ho = hit(o)
+        if (overlapY(h, ho) > 0.5 && overlapX(h, ho) > 0.5) out.overlaps.push(`çip "${label(c)}" ↔ çip "${label(o)}" ${Math.round(overlapY(h, ho))}px`)
+      })
+      for (const o of others) {
+        const bo = otherHit(o)
+        if (overlapY(h, bo) > 0.5 && overlapX(h, bo) > 0.5) out.overlaps.push(`çip "${label(c)}" → "${label(o)}" ${Math.round(overlapY(h, bo))}px`)
+      }
+    })
+  }
+  return out
+}
+
+const NEAR = 'button, a[href], [role="button"], [role="switch"], [role="checkbox"], [role="tab"]'
+
+async function expectChipHits(page, label, args, vp) {
+  await settle(page)
+  const res = await page.evaluate(chipHitReport, args)
+  expect(res.scopes, `${label}: çip içeren kapsam yok`).toBeGreaterThan(0)
+  expect(res.wrapped, `${label}: hiçbir kapsamda çipler iki satıra sarılmadı (ölçüm boş)`).toBeGreaterThan(0)
+  expect(res.overlaps, `${label}: çip vuruş alanı komşuya biniyor`).toEqual([])
+  if (vp.touch) expect(res.small, `${label}: çip vuruş alanı 40 px altında`).toEqual([])
+  else expect(res.afterAt, `${label}: ince imleçte çipte ::after vuruş alanı olmamalı`).toEqual([])
+}
+
+for (const vp of CHIP_VPS) {
+  test.describe(`mweb incelemesi — çip vuruş alanı — ${vp.name}`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch })
+
+    test('Durum İzleme kartı: grup / etiket çipleri başlığa ve birbirine binmez', async ({ page }) => {
+      test.setTimeout(60_000)
+      await mockApi(page)
+      const items = UPTIME.map((x) => ({ ...x, group_name: LONG_GROUP, tags: LONG_TAGS }))
+      await page.route((u) => new URL(u).pathname === '/api/monitoring/uptime/overview', (route) => route.fulfill({
+        status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: items }),
+      }))
+      await open(page, '/?tab=uptime')
+      await expect(page.locator('[data-slot="card-tag"]').first()).toBeVisible({ timeout: 15_000 })
+      await expectChipHits(page, `${vp.name} Durum İzleme`, { scope: '[data-slot="card"]', chip: '[data-slot="card-tag"], [data-slot="card-group"]', near: NEAR }, vp)
+    })
+
+    test('Envanter: grup / etiket çipleri alan adı bağlantısına ve birbirine binmez', async ({ page }) => {
+      test.setTimeout(60_000)
+      await mockApi(page)
+      // Satırların yarısında açıklama yok: tabloda çip satırı doğrudan alan adı bağlantısının altına gelir.
+      const rows = INVENTORY.map((r, i) => ({ ...r, group_name: LONG_GROUP, tags: LONG_TAGS, description: i % 2 ? '' : r.description }))
+      await page.route((u) => new URL(u).pathname === '/api/admin/inventory', (route) => route.fulfill({
+        status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: rows.filter((r) => r.team_id !== 2), scope: 'mine', visible_to_all: true }),
+      }))
+      await open(page, '/?tab=domains')
+      await expect(page.locator('[data-inv-tag]').first()).toBeVisible({ timeout: 15_000 })
+      await expectChipHits(page, `${vp.name} envanter`, { scope: '[data-inv-card], tbody tr', chip: '[data-inv-tag], [data-inv-group]', near: NEAR }, vp)
     })
   })
 }
