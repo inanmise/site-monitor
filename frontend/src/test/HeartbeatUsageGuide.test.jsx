@@ -15,7 +15,7 @@ import HeartbeatExamples from '../components/heartbeat/HeartbeatExamples.jsx'
 import HeartbeatGuideButton from '../components/heartbeat/HeartbeatGuideButton.jsx'
 import HeartbeatUsageGuide, { GUIDE_SECTIONS } from '../components/heartbeat/HeartbeatUsageGuide.jsx'
 import HeartbeatConnectionTab from '../components/heartbeat/HeartbeatConnectionTab.jsx'
-import { KEY_REVEAL_TTL_MS, revealOutcome } from '../components/heartbeat/HeartbeatKeyReveal.jsx'
+import { KEY_REVEAL_TTL_MS, revealKeyIdentity, revealOutcome } from '../components/heartbeat/HeartbeatKeyReveal.jsx'
 import {
   EXAMPLE_GROUPS, EXAMPLE_IDS, EXAMPLE_PREF_BASE, GUIDE_RESPONSES, PLACEHOLDER_URL,
 } from '../components/heartbeat/heartbeatExamplesModel.js'
@@ -247,6 +247,72 @@ describe('HeartbeatConnectionTab — anahtarı yeniden göster', () => {
     rerender(<HeartbeatConnectionTab monitor={monitor({ id: 13, name: 'Başka' })} onRotate={vi.fn()} onChanged={vi.fn()} />)
     expect(slot('hbm-key-value')).toBeNull()
     expect(document.body.textContent).not.toContain(KEY)
+  })
+
+  it('anahtar yenilenince (yeni ipucu) gösterilen eski değer ve örneklerdeki kopyası düşer', async () => {
+    api.monitoring.revealHeartbeatKey.mockResolvedValue({ success: true, data: { key: KEY, key_hint: '…1234' } })
+    const { rerender } = render0()
+    fireEvent.click(slot('hbm-key-show'))
+    await waitFor(() => expect(slot('hbm-key-value')?.textContent).toBe(KEY))
+    fireEvent.click(slot('hbm-key-in-examples'))
+    await waitFor(() => expect(code()).toContain(KEY))
+    // Aynı izleme, yeni anahtar (ipucu + oluşturulma zamanı değişti) — üst sayfa satırı yeniler
+    rerender(<HeartbeatConnectionTab monitor={monitor({ key_hint: '…9z9z', key_created_at: '2026-12-25T09:00:00Z' })}
+      onRotate={vi.fn()} onChanged={vi.fn()} />)
+    expect(slot('hbm-key-value')).toBeNull()
+    expect(slot('hbm-key-reveal')).toHaveAttribute('data-state', 'idle')
+    expect(code()).not.toContain(KEY)
+    expect(slot('hbm-ex-key-note')).toHaveAttribute('data-kind', 'env')
+    expect(document.body.textContent).not.toContain(KEY)
+  })
+
+  it('aynı ipucu ama yeni oluşturulma zamanı da değeri düşürür; önceki anahtarı geçersiz kılmak düşürmez', async () => {
+    api.monitoring.revealHeartbeatKey.mockResolvedValue({ success: true, data: { key: KEY } })
+    const { rerender } = render0(monitor({ prev_key_expires_at: '2026-12-26T08:00:00Z' }))
+    fireEvent.click(slot('hbm-key-show'))
+    await waitFor(() => expect(slot('hbm-key-value')).not.toBeNull())
+    // Önceki anahtar geçersiz kılındı: güncel anahtar aynı → değer kalır
+    rerender(<HeartbeatConnectionTab monitor={monitor({ prev_key_expires_at: null })} onRotate={vi.fn()} onChanged={vi.fn()} />)
+    expect(slot('hbm-key-value')?.textContent).toBe(KEY)
+    rerender(<HeartbeatConnectionTab monitor={monitor({ key_created_at: '2026-12-25T09:00:00Z' })} onRotate={vi.fn()} onChanged={vi.fn()} />)
+    expect(slot('hbm-key-value')).toBeNull()
+  })
+
+  it('"Anahtarı yenile" gösterilen değeri hemen gizler ve yenileme penceresini açar', async () => {
+    const onRotate = vi.fn()
+    api.monitoring.revealHeartbeatKey.mockResolvedValue({ success: true, data: { key: KEY } })
+    render(<HeartbeatConnectionTab monitor={monitor()} onRotate={onRotate} onChanged={vi.fn()} />)
+    fireEvent.click(slot('hbm-key-show'))
+    await waitFor(() => expect(slot('hbm-key-value')).not.toBeNull())
+    fireEvent.click(slot('hbm-conn-rotate'))
+    expect(onRotate).toHaveBeenCalledTimes(1)
+    expect(slot('hbm-key-value')).toBeNull()
+    expect(document.body.textContent).not.toContain(KEY)
+  })
+
+  it('yenilemeden önce başlamış gösterme isteğinin geç yanıtı atılır', async () => {
+    let finish
+    api.monitoring.revealHeartbeatKey.mockReturnValue(new Promise((r) => { finish = r }))
+    const { rerender } = render0()
+    fireEvent.click(slot('hbm-key-show'))
+    await waitFor(() => expect(slot('hbm-key-reveal')).toHaveAttribute('data-state', 'loading'))
+    rerender(<HeartbeatConnectionTab monitor={monitor({ key_hint: '…9z9z', key_created_at: '2026-12-25T09:00:00Z' })}
+      onRotate={vi.fn()} onChanged={vi.fn()} />)
+    await waitFor(() => expect(slot('hbm-key-reveal')).toHaveAttribute('data-state', 'idle'))
+    await act(async () => { finish({ success: true, data: { key: KEY } }) })
+    expect(slot('hbm-key-value')).toBeNull()
+    expect(document.body.textContent).not.toContain(KEY)
+  })
+
+  it('revealKeyIdentity: izleme, anahtar var mı, ipucu ve oluşturulma zamanı', () => {
+    expect(revealKeyIdentity(null)).toBe('')
+    expect(revealKeyIdentity({})).toBe('')
+    const a = revealKeyIdentity(monitor())
+    expect(revealKeyIdentity(monitor({ name: 'Yeni ad', prev_key_expires_at: null }))).toBe(a)
+    expect(revealKeyIdentity(monitor({ key_hint: '…9z9z' }))).not.toBe(a)
+    expect(revealKeyIdentity(monitor({ key_created_at: '2026-12-25T09:00:00Z' }))).not.toBe(a)
+    expect(revealKeyIdentity(monitor({ has_key: false }))).not.toBe(a)
+    expect(revealKeyIdentity(monitor({ id: 13 }))).not.toBe(a)
   })
 
   it('gizlendikten sonra gelen geç yanıt atılır', async () => {

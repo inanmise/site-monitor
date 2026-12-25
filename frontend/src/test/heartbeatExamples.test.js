@@ -180,6 +180,57 @@ describe('nabız örnek kataloğu', () => {
     })
   }
 
+  describe('Windows ve Node örneklerinin çalışma kuralları (inceleme 2026-12-25)', () => {
+    /** `& <iş>.ps1` satırı `try {` ile `} catch {` arasında; catch hata iletisini alır ve /fail'e gider; iş kodu korunur. */
+    function jobInsideTry(code) {
+      const lines = code.split('\n')
+      const job = lines.findIndex((l) => /^\s*&\s+\S+\.ps1\s*$/.test(l))
+      const tryAt = lines.findIndex((l) => /^try \{\s*$/.test(l))
+      const catchAt = lines.findIndex((l) => /^\} catch \{\s*$/.test(l))
+      return { lines, job, tryAt, catchAt }
+    }
+
+    for (const lang of LANGS) {
+      for (const id of ['pwsh7', 'taskScheduler']) {
+        it(`${id} (${lang}): iş hata fırlatırsa /fail iletisiyle gider, işin çıkış kodu korunur`, () => {
+          const code = buildExample(id, { pingUrl: URL, lang })
+          const { lines, job, tryAt, catchAt } = jobInsideTry(code)
+          expect(job, code).toBeGreaterThan(-1)
+          expect(tryAt, code).toBeGreaterThan(-1)
+          expect(catchAt, code).toBeGreaterThan(job)
+          expect(tryAt).toBeLessThan(job)
+          const catchBody = lines.slice(catchAt + 1, catchAt + 4).join('\n')
+          expect(catchBody).toMatch(/\$rc = 1/)
+          expect(catchBody).toMatch(/\$msg = .*Exception\.Message/)
+          expect(code).toMatch(/\$suffix = if \(\$rc -eq 0\) \{ '' \} else \{ '\/fail' \}/)
+          expect(code).toMatch(/\$url \+ \$suffix/)
+          // ileti gövde sınırının altında kısaltılır
+          expect(code).toMatch(/Min\(2000, \$msg\.Length\)/)
+          expect(code).toMatch(/exit \$rc$/m)
+          // son sinyal de try / catch içinde: ping hatası işi düşürmez
+          expect(code).toMatch(/try \{ Invoke-RestMethod @\w+[^\n]*\} catch \{ \}/)
+        })
+      }
+
+      it(`taskScheduler (${lang}): powershell.exe (5.1) ile koşar, TLS 1.2 açıkça açılır`, () => {
+        const code = buildExample('taskScheduler', { pingUrl: URL, lang })
+        expect(code).toMatch(/powershell\.exe/)
+        expect(code).toContain('[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12')
+        // TLS satırı ilk istekten önce
+        expect(code.indexOf('Tls12')).toBeLessThan(code.indexOf('Invoke-RestMethod'))
+        // PS 5.1 örneğiyle aynı satır
+        expect(buildExample('powershell', { pingUrl: URL, lang })).toContain('[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12')
+      })
+
+      it(`node (${lang}): en üst düzeyde await için .mjs (ES modülü) söylenir`, () => {
+        const code = buildExample('node', { pingUrl: URL, lang })
+        expect(code).toMatch(/^await heartbeat\('\/start'/m)
+        expect(code.split('\n')[0]).toMatch(/\.mjs/)
+        expect(code.split('\n')[0]).toMatch(lang === 'en' ? /ES module/ : /ES modülü/)
+      })
+    }
+  })
+
   it('yorumlar arayüz dilinde', () => {
     expect(buildExample('bash', { pingUrl: URL, lang: 'tr' })).toMatch(/En basit/)
     expect(buildExample('bash', { pingUrl: URL, lang: 'en' })).toMatch(/Simplest/)
