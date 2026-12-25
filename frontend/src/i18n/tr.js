@@ -475,6 +475,7 @@ export const TR = {
   'mtp.clearAll': 'Tümünü temizle',
   'mtp.noMatch': 'Bu türde eşleşen monitör yok.',
   'mtp.noMonitors': 'Seçilebilecek monitör bulunamadı.',
+  'mtp.notListed': 'listede yok — izleme silinmiş ya da yeniden adlandırılmış olabilir',
   'mtp.hint': '"Türün tamamını seç" O ANKİ monitörleri ekler; bakım penceresi kurulduktan SONRA eklenen monitörler kapsanmaz. Bir türün gelecekteki monitörlerini de susturmak için pencerede "Tüm monitörler" kutusunu kullanın.',
   'mw.nameRequired': 'İsim zorunlu',
   'mw.startRequired':'Başlangıç zamanı zorunlu',

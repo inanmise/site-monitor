@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Search, X, Check } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import StatusBlock from '../ui/StatusBlock.jsx'
+import { BADGE_TEXT, BADGE_WRAP } from '../ui/badgeWrap.js'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/shadcn/input-group'
@@ -29,6 +30,11 @@ import { cn } from '@/lib/utils'
  * kural etiketleri dikey kolona çevirir. Erişilebilir adlar aria-label / düğme içeriğinden gelir.
  * Test kancaları: tür sekmesi `role="tab"` (`data-type`), satır `data-slot="mtp-item"` (aria-pressed),
  * çip `data-slot="mtp-chip"`, seçim sayacı `data-slot="mtp-selected-count"`.
+ *
+ * <p>Listede OLMAYAN seçili hedefler (izleme silindi / yeniden adlandırıldı / liste okunamadı, eski kayıt) de çip olarak
+ * gösterilir ve sayılır (`data-unlisted`, "listede yok"): eskiden görünmüyor ve sayılmıyordu ama kayıtta yine gidiyordu —
+ * kullanıcı neyin susturulduğunu göremiyor, sunucu sahipsiz anahtarı reddettiği için takım yöneticisi pencereyi
+ * kaydedemiyor ve hedefi kaldıramıyordu.
  */
 export default function MaintenanceTargetPicker({ options = [], value = [], onChange, typeLabel }) {
   const t = useT()
@@ -79,9 +85,22 @@ export default function MaintenanceTargetPicker({ options = [], value = [], onCh
   const currentPicked = currentAll.filter((o) => selected.has(o.value)).length
   const allPicked = currentAll.length > 0 && currentPicked === currentAll.length
   const chips = options.filter((o) => selected.has(o.value))
+  const unlisted = useMemo(() => unlistedTargets(value, options), [value, options])
+  const count = chips.length + unlisted.length
 
   if (!options.length) {
-    return <StatusBlock tone="neutral" description={t('mtp.noMonitors')} className="my-1.5 py-3 md:py-3" />
+    return (
+      <div className="flex flex-col gap-2.5">
+        <StatusBlock tone="neutral" description={t('mtp.noMonitors')} className="my-1.5 py-3 md:py-3" />
+        {unlisted.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span data-slot="mtp-selected-count" className="text-xs font-semibold text-muted-foreground">{t('mtp.selected', count)}</span>
+            {/* Liste boş: yükleniyor ya da okunamadı olabilir → "silinmiş olabilir" denmez, yalnız seçim gösterilir */}
+            {unlisted.map((u) => <UnlistedChip key={u.value} u={u} label={label} t={t} note={false} onRemove={() => toggle(u.value)} />)}
+          </div>
+        )}
+      </div>
+    )
   }
 
   return (
@@ -145,25 +164,56 @@ export default function MaintenanceTargetPicker({ options = [], value = [], onCh
       </Tabs>
 
       <div className="flex flex-wrap items-center gap-1.5">
-        <span data-slot="mtp-selected-count" className="text-xs font-semibold text-muted-foreground">{t('mtp.selected', chips.length)}</span>
-        {chips.length === 0 ? (
+        <span data-slot="mtp-selected-count" className="text-xs font-semibold text-muted-foreground">{t('mtp.selected', count)}</span>
+        {count === 0 ? (
           <span className="px-2 py-1.5 text-[13px] text-muted-foreground">{t('mtp.nothing')}</span>
         ) : (
           <>
             {chips.map((o) => (
-              <Badge key={o.value} variant="outline" data-slot="mtp-chip" className="gap-1 py-0.5 pr-1 pl-2 font-normal pointer-coarse:overflow-visible">
-                <b className="font-semibold text-muted-foreground">{label(o.type)}</b> {o.name || o.target || o.value}
+              <Badge key={o.value} variant="outline" data-slot="mtp-chip" className={cn(BADGE_WRAP, 'gap-1 py-0.5 pr-1 pl-2 font-normal')}>
+                <b className="font-semibold text-muted-foreground">{label(o.type)}</b> <span className={BADGE_TEXT}>{o.name || o.target || o.value}</span>
                 <Button type="button" variant="ghost" size="icon-xs"
                   className="relative size-4 rounded-full text-muted-foreground hover:text-destructive pointer-coarse:after:absolute pointer-coarse:after:-inset-3"
                   aria-label={t('mtp.remove', o.name || o.target || o.value)}
                   onClick={() => toggle(o.value)}><X size={11} aria-hidden="true" /></Button>
               </Badge>
             ))}
+            {unlisted.map((u) => <UnlistedChip key={u.value} u={u} label={label} t={t} onRemove={() => toggle(u.value)} />)}
             <Button type="button" variant="link" size="xs" className="h-auto px-1 text-xs pointer-coarse:h-10" onClick={() => emit(new Set())}>{t('mtp.clearAll')}</Button>
           </>
         )}
       </div>
       <p className="m-0 text-xs text-muted-foreground">{t('mtp.hint')}</p>
     </div>
+  )
+}
+
+/**
+ * Seçili ama seçenek listesinde olmayan değerler → {value, type, target}. Değer `tür:hedef`; tür `?` (eski kayıt) ya da
+ * iki nokta yoksa tür bilinmez (null). Sıra seçim sırasıdır.
+ */
+export function unlistedTargets(value, options) {
+  const known = new Set(options.map((o) => o.value))
+  const out = []
+  for (const v of value) {
+    if (v == null || v === '' || known.has(v)) continue
+    const s = String(v)
+    const i = s.indexOf(':')
+    const type = i > 0 ? s.slice(0, i) : null
+    out.push({ value: v, type: type && type !== '?' ? type : null, target: i > 0 ? s.slice(i + 1) : s })
+  }
+  return out
+}
+
+function UnlistedChip({ u, label, t, onRemove, note = true }) {
+  return (
+    <Badge variant="outline" data-slot="mtp-chip" data-unlisted="true" className={cn(BADGE_WRAP, 'gap-1 border-dashed py-0.5 pr-1 pl-2 font-normal')}>
+      {u.type && <b className="font-semibold text-muted-foreground">{label(u.type)}</b>} <span className={BADGE_TEXT}>{u.target}</span>
+      {note && <>{' '}<span className="text-muted-foreground">({t('mtp.notListed')})</span></>}
+      <Button type="button" variant="ghost" size="icon-xs"
+        className="relative size-4 rounded-full text-muted-foreground hover:text-destructive pointer-coarse:after:absolute pointer-coarse:after:-inset-3"
+        aria-label={t('mtp.remove', u.target)}
+        onClick={onRemove}><X size={11} aria-hidden="true" /></Button>
+    </Badge>
   )
 }

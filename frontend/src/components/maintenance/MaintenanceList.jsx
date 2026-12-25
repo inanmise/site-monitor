@@ -15,17 +15,26 @@ const TH = 'h-9 px-3 text-[0.78em] font-semibold tracking-wide text-muted-foregr
 /**
  * Satır eylemleri — tek liste, iki çizim: masaüstü tablosunda ikon düğmeleri, telefonda KebabMenu (DropdownMenu).
  * Adlar satırı ayırır (`a11y.rowAction`: "pencere adı — eylem"); gate rowAccessibleNames.
+ * Yazma eylemleri satırın sunucu bayraklarına uyar (`can_edit` / `can_delete` = yazma ucunun kapısı; yok = eski sunucu →
+ * bugünkü davranış): görünürlük daha geniştir ("tüm izlemeler", takımsız, 7/24 operatörü) — bayraksız 403 alan düğme çizilirdi.
+ * Geçmiş her okuyucuya açık kalır.
  */
 export function rowActionItems(w, t, { onEdit, onTogglePause, onEndNow, onHistory, onDelete }) {
   const paused = w.status === 'paused'
+  const editable = canEditWindow(w)
   return [
-    { key: 'end', label: t('mw.endNow'), Icon: CircleStop, onClick: () => onEndNow(w), hidden: w.status !== 'active' },
-    { key: 'pause', label: paused ? t('mw.resume') : t('mw.pause'), Icon: paused ? Play : Pause, onClick: () => onTogglePause(w), hidden: w.status === 'completed' },
-    { key: 'edit', label: t('mw.edit'), Icon: Pencil, onClick: () => onEdit(w) },
+    { key: 'end', label: t('mw.endNow'), Icon: CircleStop, onClick: () => onEndNow(w), hidden: !editable || w.status !== 'active' },
+    { key: 'pause', label: paused ? t('mw.resume') : t('mw.pause'), Icon: paused ? Play : Pause, onClick: () => onTogglePause(w), hidden: !editable || w.status === 'completed' },
+    { key: 'edit', label: t('mw.edit'), Icon: Pencil, onClick: () => onEdit(w), hidden: !editable },
     // Pencerenin GEÇMİŞİ: planlı kesinti alarmları susturur → "bu pencereyi kim genişletti" izlenebilir olmalı.
     { key: 'history', label: t('chg.tab'), Icon: History, onClick: () => onHistory(w) },
-    { key: 'delete', label: t('mw.delete'), Icon: Trash2, onClick: () => onDelete(w), danger: true },
+    { key: 'delete', label: t('mw.delete'), Icon: Trash2, onClick: () => onDelete(w), danger: true, hidden: w?.can_delete === false },
   ]
+}
+
+/** Satır düzenlenebilir mi — sunucu `can_edit: false` dediyse hayır; alan yoksa (eski sunucu) rol kuralı geçerli. */
+export function canEditWindow(w) {
+  return w?.can_edit !== false
 }
 
 function InlineActions({ w, t, actions }) {

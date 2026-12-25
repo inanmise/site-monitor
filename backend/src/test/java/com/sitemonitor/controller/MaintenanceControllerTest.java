@@ -717,4 +717,62 @@ class MaintenanceControllerTest {
         mvc.perform(get("/api/monitoring/maintenance").session(session())).andExpect(status().isOk());
         verify(endChecks, never()).findForWindows(any());
     }
+
+    // ── Bakım Pencereleri hata avı (2026-12-25) ────────────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("Liste: satır başına can_edit / can_delete = yazma uçlarının kapısı (izin + sahibi yönetme); tüm izlemeler / takımsız / başka takım false")
+    void list_rowFlagsFollowWriteGates() throws Exception {
+        MaintenanceWindow mine = winOfTeam(5L);     mine.setId(1L);
+        MaintenanceWindow all = winOfTeam(null);    all.setId(2L);   all.setAllMonitors(true);
+        MaintenanceWindow legacy = winOfTeam(null); legacy.setId(3L);
+        MaintenanceWindow other = winOfTeam(9L);    other.setId(4L);
+        when(repo.findAllByOrderByStartAtDesc()).thenReturn(List.of(mine, all, legacy, other));
+        when(maintenanceService.computeStatus(any(), any())).thenReturn("upcoming");
+        when(permissionService.allows(any(jakarta.servlet.http.HttpSession.class), eq("maintenance.manage"), eq("edit"))).thenReturn(true);
+        when(permissionService.allows(any(jakarta.servlet.http.HttpSession.class), eq("maintenance.delete"), eq("execute"))).thenReturn(true);
+
+        MockHttpSession op = teamAdminSession();
+        op.setAttribute(SessionScope.ATTR_NOC_OPERATOR, Boolean.TRUE);   // 7/24: başka takımın penceresini de görür
+        mvc.perform(get("/api/monitoring/maintenance").session(op))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(4))
+                .andExpect(jsonPath("$.data[0].can_edit").value(true))
+                .andExpect(jsonPath("$.data[0].can_delete").value(true))
+                .andExpect(jsonPath("$.data[1].can_edit").value(false))     // tüm izlemeler: yalnız global yönetici
+                .andExpect(jsonPath("$.data[1].can_delete").value(false))
+                .andExpect(jsonPath("$.data[2].can_edit").value(false))     // takımsız (legacy)
+                .andExpect(jsonPath("$.data[3].can_edit").value(false))     // başka takım
+                .andExpect(jsonPath("$.data[3].can_delete").value(false));
+
+        mvc.perform(get("/api/monitoring/maintenance").session(session()))   // global yönetici: hepsi
+                .andExpect(jsonPath("$.data[1].can_edit").value(true))
+                .andExpect(jsonPath("$.data[2].can_delete").value(true))
+                .andExpect(jsonPath("$.data[3].can_edit").value(true));
+
+        when(permissionService.allows(any(jakarta.servlet.http.HttpSession.class), eq("maintenance.delete"), eq("execute"))).thenReturn(false);
+        mvc.perform(get("/api/monitoring/maintenance").session(teamAdminSession()))   // silme izni yok
+                .andExpect(jsonPath("$.data[0].can_edit").value(true))
+                .andExpect(jsonPath("$.data[0].can_delete").value(false));
+    }
+
+    @Test
+    @DisplayName("Aylık pencere: ayın günü 0 / 32 → 400 dayOfMonth (sunucu motorunda 0 hiç tetiklenmez); boş = 1. gün kabul")
+    void create_monthlyDayOfMonthOutOfRange_400() throws Exception {
+        for (String dom : List.of("0", "-3", "32")) {
+            mvc.perform(post("/api/monitoring/maintenance").session(session())
+                            .contentType("application/json")
+                            .content("{\"name\":\"X\",\"startAt\":\"2026-01-01T10:00:00\",\"durationMinutes\":60,"
+                                    + "\"recurrence\":\"MONTHLY\",\"dayOfMonth\":" + dom + ",\"allMonitors\":true}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.field").value("dayOfMonth"));
+        }
+        verify(repo, never()).save(any());
+        when(repo.save(any(MaintenanceWindow.class))).thenAnswer(inv -> { MaintenanceWindow w = inv.getArgument(0); w.setId(7L); return w; });
+        mvc.perform(post("/api/monitoring/maintenance").session(session())
+                        .contentType("application/json")
+                        .content("{\"name\":\"X\",\"startAt\":\"2026-01-01T10:00:00\",\"durationMinutes\":60,"
+                                + "\"recurrence\":\"MONTHLY\",\"dayOfMonth\":31,\"allMonitors\":true}"))
+                .andExpect(status().isOk());
+    }
 }
