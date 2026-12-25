@@ -28141,6 +28141,8 @@ export const TR = {
   'te.tile.tone.unknown': "bilinmiyor",
   'te.tile.target': "hedef {0}",
   'te.tile.prev': "önceki aya göre",
+  'te.tile.met': "tutturuldu",
+  'te.tile.missed': "tutturulamadı",
   'te.target.month': "Bu ayın hedefi (%)",
   'te.target.hint': "Şablon hedefi {0}; boş bırakılırsa o geçerlidir. Buraya yazılan hedef yalnız bu rapor için geçerlidir ve değişiklik geçmişinde görünür.",
   'te.calc.formulaCompare': "Hesap: “{0}” hedef {1} ile karşılaştırılır ({2})",

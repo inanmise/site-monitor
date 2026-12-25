@@ -1628,6 +1628,15 @@ for (const vp of VIEWPORTS) {
       const sla = card.locator('[data-slot="te-tile"][data-tile="sla-rate"]')
       await expect(sla).toHaveAttribute('data-tone', 'bad')
       await expect(sla).toContainText(/(hedef|target) %99,95/)
+      // Yeni tasarım (2026-12-25): fark rozeti kendi tonunu taşır, hedef satırı tutturuldu / tutturulamadı der
+      const txDelta = card.locator('[data-slot="te-tile"][data-tile="total-tx"] [data-slot="te-tile-delta"]')
+      await expect(txDelta).toHaveAttribute('data-delta-tone', 'neutral')
+      await expect(txDelta).toHaveAttribute('data-dir', 'up')
+      await expect(sla.locator('[data-slot="te-tile-met"]')).toHaveAttribute('data-met', 'false')
+      const clippedLabels = await card.locator('[data-slot="te-tile-label"], [data-slot="te-tile-sub"]').evaluateAll(
+        (els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent))
+      expect(clippedLabels, 'kutucuk etiketi / alt satırı kesilmez').toEqual([])
+      await card.locator('[data-slot="te-tiles"]').screenshot({ path: `test-results/channel-reports-tiles-${vp.name}.png` })
       // Kutucuklar özet kartının içinde; geniş ekranda yan yana, telefonda alt alta; metin kesilmez
       const cb = await card.boundingBox()
       const boxes = await tiles.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } }))

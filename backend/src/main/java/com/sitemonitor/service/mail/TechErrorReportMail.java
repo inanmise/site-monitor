@@ -210,17 +210,28 @@ public final class TechErrorReportMail {
         if (!html.isEmpty()) d.raw(html.toString(), plain.toString());
     }
 
-    /** Ton → {zemin, yazı} (PDF ile aynı palet: iyi yeşil, kötü kırmızı, nötr mavi, bilinmeyen gri). */
+    /**
+     * Ton → {zemin, çerçeve, üst bant} (2026-12-25, yönetici özeti yeni tasarım — PDF ile aynı dil): iyi açık yeşil zemin +
+     * yeşil bant, kötü açık kırmızı + kırmızı bant, nötr beyaz + gri-mavi bant, bilinmeyen açık gri + soluk bant. Renk tek
+     * başına anlam taşımaz: değer koyu, etiket ve alt satır metinle söyler.
+     */
     static String[] tileColors(String tone) {
         return switch (tone) {
-            case "good" -> new String[] { "#dcfce7", "#166534" };
-            case "bad" -> new String[] { "#fee2e2", "#991b1b" };
-            case "neutral" -> new String[] { "#dbeafe", "#1e3a8a" };
-            default -> new String[] { "#f4f4f5", "#52525b" };
+            case "good" -> new String[] { "#f0fdf4", "#86efac", MailTokens.SUCCESS };
+            case "bad" -> new String[] { "#fef2f2", "#fca5a5", MailTokens.DESTRUCTIVE };
+            case "neutral" -> new String[] { MailTokens.CARD, MailTokens.BORDER, "#64748b" };
+            default -> new String[] { MailTokens.SUBTLE, MailTokens.BORDER, "#cbd5e1" };
         };
     }
 
-    /** Kutucuğun alt satırı: ok + fark, varsa "· hedef %99,95"; ikisi de yoksa null. */
+    /** Fark rozeti renkleri {zemin, yazı}: iyi yön yeşil, kötü yön kırmızı, yönsüz / bilinmeyen gri. */
+    static String[] deltaColors(String deltaTone) {
+        if ("good".equals(deltaTone)) return new String[] { "#dcfce7", "#166534" };
+        if ("bad".equals(deltaTone)) return new String[] { "#fee2e2", "#991b1b" };
+        return new String[] { "#f1f5f9", "#475569" };
+    }
+
+    /** Kutucuğun düz metin alt satırı: ok + fark, varsa "· hedef %99,95"; ikisi de yoksa null. */
     static String tileSub(Tile tile, boolean en) {
         StringBuilder sub = new StringBuilder();
         if (tile.delta() != null) {
@@ -235,9 +246,14 @@ public final class TechErrorReportMail {
         return sub.isEmpty() ? null : sub.toString();
     }
 
+    /** Etiket ve hedef satırının yazı rengi — tonlu zeminlerin hepsinde 4,5:1 üstü (zinc-600). */
+    private static final String TILE_LABEL = "#52525b";
+
     /**
-     * Renkli kutucuk şeridi (2026-10-17, 4b): satırda 3 (Outlook'ta mso tablo hücreleri, diğerlerinde satır içi bloklar);
-     * zemin ve yazı rengi tondan; telefonda {@code .stack} ile alt alta — tek sütun (kullanıcı kararı S5).
+     * Renkli kutucuk şeridi (2026-10-17, 4b; 2026-12-25 yeni tasarım): satırda 3 (Outlook'ta mso tablo hücreleri, diğerlerinde
+     * satır içi bloklar); tonlu zemin + ince tonlu çerçeve + üstte 3 px tonlu bant (sol şerit YOK), gri etiket, büyük koyu
+     * değer, altta fark rozeti (yönün iyi / kötü olmasına göre yeşil / kırmızı, yönsüz gri) ve hedef satırı (tutturuldu /
+     * tutturulamadı); telefonda {@code .stack} ile alt alta — tek sütun (kullanıcı kararı S5).
      */
     static String tilesHtml(List<Tile> tiles, boolean en) {
         int n = tiles.size();
@@ -254,19 +270,43 @@ public final class TechErrorReportMail {
               .append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr><td style=\"padding:0 8px 8px 0\">")
               .append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:separate\"><tr>")
               .append("<td bgcolor=\"").append(col[0]).append("\" data-tone=\"").append(tile.tone()).append("\" style=\"background-color:").append(col[0])
-              .append(";border-radius:8px;padding:14px 16px;font-family:").append(MailTokens.FONT).append("\">")
-              .append("<p style=\"margin:0;font-size:12px;line-height:16px;font-weight:500;color:").append(col[1]).append("\">").append(MailKit.esc(tile.label())).append("</p>")
-              .append("<p style=\"margin:4px 0 0;font-size:24px;line-height:30px;font-weight:700;color:").append(col[1])
+              .append(";border:1px solid ").append(col[1]).append(";border-top:3px solid ").append(col[2])
+              .append(";border-radius:10px;padding:14px 16px;font-family:").append(MailTokens.FONT).append("\">")
+              .append("<p style=\"margin:0;font-size:12px;line-height:16px;font-weight:500;color:").append(TILE_LABEL).append("\">").append(MailKit.esc(tile.label())).append("</p>")
+              .append("<p style=\"margin:6px 0 0;font-size:26px;line-height:32px;font-weight:700;color:").append(MailTokens.FG)
               .append(";word-break:break-word;overflow-wrap:anywhere\">").append(MailKit.esc(tile.value()))
               .append(tile.zero() ? TechErrorZeroMark.html(en) : "").append("</p>");
-            String sub = tileSub(tile, en);
+            String sub = tileSubHtml(tile, en);
             if (sub != null) {
-                sb.append("<p style=\"margin:2px 0 0;font-size:12px;line-height:16px;color:").append(col[1]).append("\">").append(MailKit.esc(sub)).append("</p>");
+                sb.append("<p style=\"margin:8px 0 0;font-size:12px;line-height:20px;color:").append(TILE_LABEL).append("\">").append(sub).append("</p>");
             }
             sb.append("</td></tr></table></td></tr></table></div><!--[if mso]></td><![endif]-->");
         }
         sb.append("<!--[if mso]></tr></table><![endif]--></td></tr></table>");
         return sb.toString();
+    }
+
+    /** HTML alt satırı: fark rozeti + hedef (tutturuldu / tutturulamadı); ikisi de yoksa null. Metinler kaçışlı. */
+    static String tileSubHtml(Tile tile, boolean en) {
+        StringBuilder sub = new StringBuilder();
+        if (tile.delta() != null) {
+            String[] dc = deltaColors(tile.deltaTone());
+            String arrow = "up".equals(tile.dir()) ? "▲ " : "down".equals(tile.dir()) ? "▼ " : "";
+            sub.append("<span data-slot=\"te-tile-delta\" style=\"display:inline-block;padding:1px 8px;border-radius:999px;font-weight:600;background-color:")
+               .append(dc[0]).append(";color:").append(dc[1]).append("\">").append(arrow).append(MailKit.esc(tile.delta())).append("</span>");
+        }
+        if (tile.target() != null) {
+            sub.append("<span data-slot=\"te-tile-target\" style=\"display:inline-block;")
+               .append(tile.delta() != null ? "margin-left:8px;" : "").append("color:").append(TILE_LABEL).append("\">")
+               .append(en ? "target " : "hedef ").append(MailKit.esc(tile.target()));
+            if (tile.met() != null) {
+                boolean met = tile.met();
+                sub.append(" · <span style=\"font-weight:600;color:").append(met ? "#166534" : "#991b1b").append("\">")
+                   .append(met ? (en ? "✓ met" : "✓ tutturuldu") : (en ? "✗ missed" : "✗ tutturulamadı")).append("</span>");
+            }
+            sub.append("</span>");
+        }
+        return sub.isEmpty() ? null : sub.toString();
     }
 
     static String tilesPlain(List<Tile> tiles, boolean en) {
