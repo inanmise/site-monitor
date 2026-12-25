@@ -45,7 +45,7 @@ import java.util.regex.Pattern;
  * siler. Tek istisna {@code local}: GİRDİ BAZINDA birleşir (değer {@code null} = o girdiyi sil) — iki cihazın farklı
  * tercihleri birbirini ezmesin (anahtar başına son yazan kazanır).
  *
- * <p><b>Sınırlar:</b> belge en çok {@value #MAX_BYTES} bayt (UTF-8 JSON); aşımı 400. Hata metinleri arayüz dilinde
+ * <p><b>Sınırlar:</b> belge en çok {@value #MAX_BYTES} bayt (UTF-8 JSON); aşımı 400 {@code PREFERENCES_TOO_LARGE}. Hata metinleri arayüz dilinde
  * ({@link Msg#t}).
  */
 @Slf4j
@@ -54,6 +54,8 @@ import java.util.regex.Pattern;
 public class UserPreferencesService {
 
     public static final int MAX_BYTES = 64 * 1024;
+    /** Belge {@link #MAX_BYTES} sınırını aşınca 400 yanıtının kararlı kodu (istemci tanır — ad kalıcı). */
+    public static final String PREFERENCES_TOO_LARGE = "PREFERENCES_TOO_LARGE";
     public static final int MAX_FAVORITES = 200;
     public static final int MAX_VIEWS_PER_LIST = 50;
     public static final int MAX_VIEW_LISTS = 40;
@@ -196,9 +198,11 @@ public class UserPreferencesService {
 
         String json = write(next);
         if (json.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
-            throw new IllegalArgumentException(Msg.t(
-                    "Tercih belgesi çok büyük (en çok " + (MAX_BYTES / 1024) + " KB).",
-                    "Preferences document is too large (max " + (MAX_BYTES / 1024) + " KB)."));
+            // Kararlı kod (P-A, 2026-12-25): istemci bunu tanıyıp "pano kaydedilemedi — belge çok büyük" bildirimini gösterir
+            // (ör. başka sekmenin eklediği saklı ek panolar geri eklenince sınır aşıldığında); belge DEĞİŞMEZ.
+            throw new com.sitemonitor.config.GlobalExceptionHandler.CodedBadRequestException(PREFERENCES_TOO_LARGE, Msg.t(
+                    "Tercih belgesi çok büyük (en çok " + (MAX_BYTES / 1024) + " KB); kaydedilmedi. Kullanmadığınız bir panoyu ya da kutuyu kaldırıp yeniden deneyin.",
+                    "The preferences document is too large (max " + (MAX_BYTES / 1024) + " KB) and was not saved. Remove a dashboard or widget you don't use and try again."));
         }
         if (changed.isEmpty() && row != null) return new Result(next, changed, row.getUpdatedAt());
 
@@ -288,7 +292,7 @@ public class UserPreferencesService {
      * (istemcinin değişikliği hesapladığı belgede gördüğü kimlikler — saklanmaz) bulunan pano korunur ve sona eklenir: başka
      * sekmenin eklediği panoyu eski kopyadan yapılan kayıt sessizce silmesin. {@code null} yama ek pano varken ilk panoyu
      * varsayılana döndürür (widgets alanı yazılmaz), ek panolar kalır. Geçersiz ek pano (kimlik / ad / kutu kuralı) DÜŞER,
-     * istek reddedilmez; ilk panonun kutu kuralları bugünkü gibi 400 verir.
+     * istek reddedilmez — saklı kopyası varsa (aynı kimlik) o kopya korunur; ilk panonun kutu kuralları bugünkü gibi 400 verir.
      */
     static Map<String, Object> normalizeDashboard(Object raw, Object stored) {
         Map<?, ?> st = stored instanceof Map<?, ?> sm ? sm : null;
@@ -313,7 +317,11 @@ public class UserPreferencesService {
         List<Map<String, Object>> extras;
         if (m.get(DASHBOARDS_KEY) instanceof List<?> list) {
             name = normalizeDashboardName(m.get("name"));
-            extras = normalizeExtraDashboards(list);
+            // Yamadaki GEÇERSİZ ek pano (ad / kutu kuralı) saklı kopyası varsa onunla korunur: kimliği istemcinin "known"
+            // listesinde olduğundan aşağıdaki geri ekleme onu atlardı — pano sessizce silinirdi (inceleme 2026-12-25).
+            Map<String, Map<String, Object>> storedById = new LinkedHashMap<>();
+            for (Map<String, Object> s : storedExtras(st)) storedById.put(String.valueOf(s.get("id")), s);
+            extras = normalizeExtraDashboards(list, storedById);
             Set<String> mentioned = new LinkedHashSet<>();
             for (Map<String, Object> e : extras) mentioned.add(String.valueOf(e.get("id")));
             if (m.get("known") instanceof List<?> kl) {
@@ -353,6 +361,14 @@ public class UserPreferencesService {
      * reddedilmez). En çok {@code MAX_DASHBOARDS − 1} girdi.
      */
     static List<Map<String, Object>> normalizeExtraDashboards(List<?> list) {
+        return normalizeExtraDashboards(list, Map.of());
+    }
+
+    /**
+     * {@link #normalizeExtraDashboards(List)} + yedek: kimliği geçerli ama adı / gövdesi kural dışı girdi {@code fallback}'te
+     * (saklı belge) aynı kimlikle varsa o saklı kopya aynı yerde kalır — geçersiz yama saklı panoyu silemez.
+     */
+    static List<Map<String, Object>> normalizeExtraDashboards(List<?> list, Map<String, Map<String, Object>> fallback) {
         List<Map<String, Object>> out = new ArrayList<>();
         Set<String> ids = new LinkedHashSet<>();
         int seen = 0;
@@ -363,11 +379,20 @@ public class UserPreferencesService {
             if (!WIDGET_ID.matcher(id).matches() || MAIN_DASHBOARD_ID.equals(id) || id.startsWith(TEAM_DASHBOARD_PREFIX)
                     || ids.contains(id)) continue;
             String name = normalizeDashboardName(e.get("name"));
-            if (name == null) continue;
-            Map<String, Object> body;
-            try {
-                body = normalizeLayoutBody(e);
-            } catch (IllegalArgumentException ex) {
+            Map<String, Object> body = null;
+            if (name != null) {
+                try {
+                    body = normalizeLayoutBody(e);
+                } catch (IllegalArgumentException ex) {
+                    body = null;
+                }
+            }
+            if (body == null) {
+                Map<String, Object> keep = fallback == null ? null : fallback.get(id);
+                if (keep != null) {
+                    ids.add(id);
+                    out.add(new LinkedHashMap<>(keep));
+                }
                 continue;
             }
             ids.add(id);

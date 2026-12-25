@@ -11,6 +11,7 @@ import {
 import { teamBoardOf } from '../components/mydash/useTeamDashboards.js'
 import { scopeChipsOf } from '../components/mydash/scopeLabels.js'
 import { PERSONAL_PREFIXES } from '../utils/personalStorage.js'
+import { personalContentOf } from '../components/mydash/personalModel.js'
 
 const JAVA = path.resolve(__dirname, '../../../backend/src/main/java/com/sitemonitor/service/UserPreferencesService.java')
 const W = (id, type = 'activity', size = 'md') => ({ id, type, size })
@@ -73,11 +74,25 @@ describe('splitDoc / composeDoc', () => {
     expect(p.extras).toEqual([{ id: 'd-1', name: 'Gece', body: { v: 1, widgets: [W('b')] } }])
     expect(knownIdsOf(doc)).toEqual(['d-1', 'd-old'])
   })
-  it('varsayılan ilk pano + ek pano: ilk panonun gövdesi {v:1}', () => {
-    const doc = composeDoc({ main: null, extras: [{ id: 'd-1', name: 'X', body: { v: 1, widgets: [] } }], known: ['d-1'] })
-    expect(doc.widgets).toBeUndefined()
-    expect(splitDoc(doc).main).toBeNull()
+  it('varsayılan ilk pano + ek pano: ilk panonun gövdesi somutlaşır, widgets daima dizi (eski pod 400 vermesin)', () => {
+    const extras = [{ id: 'd-1', name: 'X', body: { v: 1, widgets: [] } }]
+    const doc = composeDoc({ main: null, extras, known: ['d-1'] })
+    expect(Array.isArray(doc.widgets)).toBe(true)
+    expect(doc.widgets.length).toBeGreaterThan(0)
+    expect(splitDoc(doc).main).toEqual({ v: 1, widgets: doc.widgets })
     expect(boardsOf(doc).map((b) => b.id)).toEqual([MAIN_ID, 'd-1'])
+    // İzleyicinin varsayılan düzeni verilirse o kullanılır (yetkiye göre süzülmüş liste)
+    const viewer = { v: 1, widgets: [W('x', 'activity', 'sm')] }
+    expect(composeDoc({ main: null, extras, known: ['d-1'], defaultMain: viewer }).widgets).toEqual(viewer.widgets)
+    // Son ek pano silindi (known dolu, extras boş) ya da yalnız ad: yine widgets dizisi
+    expect(Array.isArray(composeDoc({ main: null, extras: [], known: ['d-1'], defaultMain: viewer }).widgets)).toBe(true)
+    const named = composeDoc({ main: null, mainName: 'Benim', defaultMain: viewer })
+    expect(named.widgets).toEqual(viewer.widgets)
+    expect(named.name).toBe('Benim')
+    // Liste gönderilmiyorsa varsayılan düzen null kalır (sunucu belgeyi siler)
+    expect(composeDoc({ main: null, defaultMain: viewer })).toBeNull()
+    // Bozuk varsayılan gövde → tam varsayılan düzen, yine dizi
+    expect(Array.isArray(composeDoc({ main: null, mainName: 'A', defaultMain: { v: 1 } }).widgets)).toBe(true)
   })
   it('bozuk / tekrar eden / takım önekli / main kimlikli ek pano düşer, en çok 7 ek', () => {
     const many = Array.from({ length: 12 }, (_, i) => ({ id: `d-${i}`, name: `P${i}`, widgets: [] }))
@@ -273,5 +288,29 @@ describe('takım panosu satırı ve kapsam çipi', () => {
     const hidden = chips.filter((c) => c.hidden)
     expect(hidden.length).toBe(1)
     expect(hidden[0].label).toContain('mydash.wscope.teamNotVisible')
+  })
+})
+
+describe('personalContentOf — yayımlama / içe aktarma uyarıları (inceleme 2026-12-25)', () => {
+  it('dolu not ve geçerli hızlı bağlantılar okunur; boş not ve bozuk bağlantı atlanır', () => {
+    const body = { v: 1, widgets: [
+      { id: 'n', type: 'note', size: 'md', note: 'Nöbet telefonu 0555 000 00 00' },
+      { id: 'q', type: 'quick_links', size: 'md', links: [
+        { label: 'Wiki', url: 'https://wiki.example.com/sayfa?gizli=1' },
+        { label: 'Alarm geçmişi', tab: 'alerthistory' },
+        { label: 'Yeni sürüm', tab: 'gelecek-sekme' },
+        { label: '', url: 'https://bos.example.com' },
+      ] },
+    ] }
+    const r = personalContentOf(body)
+    expect(r.hasNote).toBe(true)
+    expect(r.links).toEqual([
+      { label: 'Wiki', kind: 'url', host: 'wiki.example.com' },
+      { label: 'Alarm geçmişi', kind: 'tab', tab: 'alerthistory', known: true },
+      { label: 'Yeni sürüm', kind: 'tab', tab: 'gelecek-sekme', known: false },
+    ])
+    expect(personalContentOf({ v: 1, widgets: [{ id: 'n', type: 'note', size: 'md', note: '   ' }] }))
+      .toEqual({ hasNote: false, links: [] })
+    expect(personalContentOf(null)).toEqual({ hasNote: false, links: [] })
   })
 })

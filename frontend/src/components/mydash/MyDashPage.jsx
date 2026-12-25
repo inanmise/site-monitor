@@ -36,8 +36,8 @@ import {
   DASH_RANGES, PHONE_IDS_MAX, RANGE_TYPES, REFRESH_SECS, dashSettings, docPersonalized, phoneHidden, phoneOrder, pollMsOf, settingsLost, widgetLabel,
 } from './dashSettingsModel.js'
 import {
-  DOC_MAX_BYTES, EMPTY_UNDO, MAIN_ID, MAX_DASHBOARDS, TEAM_PREFIX, boardsLost, composeDoc, copyName, docBytes, exportBoard, exportFileName,
-  knownIdsOf, lastRedo, lastUndo, moveBoard, newBoardId, normalizeName, parseShareValue, readStoredActive, redoPop, resolveActive, sameBoardsDoc,
+  DOC_MAX_BYTES, EMPTY_UNDO, MAIN_ID, MAX_DASHBOARDS, PREFERENCES_TOO_LARGE, TEAM_PREFIX, boardsLost, composeDoc, copyName, docBytes, exportBoard, exportFileName,
+  knownIdsOf, lastRedo, lastUndo, moveBoard, newBoardId, parseShareValue, readStoredActive, redoPop, resolveActive, sameBoardsDoc,
   splitDoc, undoPop, undoPush, writeStoredActive,
 } from './dashboardsModel.js'
 import { useTeamDashboards } from './useTeamDashboards.js'
@@ -127,6 +127,8 @@ export default function MyDashPage({ nocConsole = false }) {
   const [dialog, setDialog] = useState(null)
   const [notice, setNotice] = useState(null)
   const [sizeRefused, setSizeRefused] = useState(false)
+  // Kayıt sunucuda kalıcı retle düştü (4xx, boyut dışı): ör. önceki sürüm podu yeni belge biçimini kabul etmedi
+  const [saveRejected, setSaveRejected] = useState(false)
   const [boardsLostShown, setBoardsLostShown] = useState(false)
   const [undo, setUndo] = useState(EMPTY_UNDO)
   const sentRef = useRef(null)
@@ -219,7 +221,20 @@ export default function MyDashPage({ nocConsole = false }) {
   }, [prefs.dashboard])
   // Kayıt kalıcı retle düştü (4xx): gönderdiğimiz belge sunucuya hiç yazılmadı — sonraki okuma sunucunun eski belgesini
   // getirir; bu "eski sürüm alanları düşürdü" DEĞİLDİR, denetim bırakılır (yanlış bant çıkmasın)
-  useEffect(() => { if (prefs.dashboardRejected) sentRef.current = null }, [prefs.dashboardRejected])
+  // Ret görünür bir bantla söylenir (inceleme 2026-12-25): değişiklik bu sekmede görünür ama saklanmadı, yenilenince kaybolur.
+  // 64 KB sınırı (PREFERENCES_TOO_LARGE, sunucu yeniden eklenen ek panolarla aştı) boyut bandını, oturumun bitmesi (401)
+  // hiçbir bandı açmaz (oturum yolu yönlendirir). Sayaç ilk çizimde okunur — yeniden takılan sayfa eski reddi söylemez.
+  const rejectSeenRef = useRef(prefs.dashboardRejected || 0)
+  useEffect(() => {
+    const n = prefs.dashboardRejected || 0
+    if (n === rejectSeenRef.current) return
+    rejectSeenRef.current = n
+    if (!n) return
+    sentRef.current = null
+    if (prefs.dashboardRejectStatus === 401) return
+    if (prefs.dashboardRejectCode === PREFERENCES_TOO_LARGE) setSizeRefused(true)
+    else setSaveRejected(true)
+  }, [prefs.dashboardRejected, prefs.dashboardRejectCode, prefs.dashboardRejectStatus])
   // Geri al yığını yalnız bu sekmenin değişikliklerini tutar: tercihler sunucudan FARKLI bir belgeyle yeniden okunursa
   // (başka sekme / cihaz) yığın bırakılır — eski bir gövdeyi geri getirmek oradaki değişikliği ezerdi
   const hydratedRef = useRef(prefs.hydratedKeys)
@@ -253,13 +268,13 @@ export default function MyDashPage({ nocConsole = false }) {
 
   // ── Kayıt ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  // Değişen parçalarla bütün belge: ilk pano adlandırılırken varsayılan düzende ve tek panoysa gövde somutlaştırılır (sunucu
-  // varsayılan düzende ek panosuz belgeyi null'a indirip adı atar)
-  const buildDoc = (over) => {
-    const p = { main: parts.main, mainName: parts.mainName, extras: parts.extras, active: activeId, known: knownIdsOf(prefs.dashboard), ...over }
-    if (!p.main && !p.extras.length && normalizeName(p.mainName)) p.main = toDoc(defaultLayout(canView), null)
-    return composeDoc(p)
-  }
+  // Değişen parçalarla bütün belge: ilk pano varsayılan düzendeyken liste (ek pano / ad / known) gönderiliyorsa ilk panonun
+  // gövdesi izleyicinin varsayılan düzeniyle somutlaştırılır — `widgets` her zaman dizi (önceki sürümün podu widgets'sız
+  // belgeyi kalıcı 400 ile reddeder; sunucu da varsayılan düzende ek panosuz belgeyi null'a indirip adı atardı)
+  const buildDoc = (over) => composeDoc({
+    main: parts.main, mainName: parts.mainName, extras: parts.extras, active: activeId, known: knownIdsOf(prefs.dashboard),
+    defaultMain: toDoc(defaultLayout(canView), null), ...over,
+  })
 
   // Belgeyi kaydeder (iyimser + gecikmeli PUT). 64 KB'ı aşacaksa reddeder ve söyler (sunucu da 400 verirdi; yerel değişiklik
   // sessizce kaybolmasın). `boardId` + gönderilen gövde "eski sunucu düşürdü mü" denetimi için saklanır.
@@ -272,6 +287,7 @@ export default function MyDashPage({ nocConsole = false }) {
     setScopeLostShown(false)
     setLostKinds([])
     setSizeRefused(false)
+    setSaveRejected(false)
     setBoardsLostShown(false)
     prefs.setDashboard(doc)
     return true
@@ -763,6 +779,14 @@ export default function MyDashPage({ nocConsole = false }) {
         </div>
       )}
 
+      {saveRejected && (
+        <div data-slot="mydash-save-rejected" className="mb-3">
+          <AlertBanner tone="warning" className="mb-0" onDismiss={() => setSaveRejected(false)} dismissLabel={t('mydash.close')}>
+            {t('mydash.boards.saveRejected')}
+          </AlertBanner>
+        </div>
+      )}
+
       {boardsLostShown && (
         <div data-slot="mydash-boards-lost" className="mb-3">
           <AlertBanner tone="warning" className="mb-0">{t('mydash.boards.lost')}</AlertBanner>
@@ -1086,7 +1110,7 @@ export default function MyDashPage({ nocConsole = false }) {
         <ShareDialog exported={exported()} onExport={() => { exportActive(); setDialog(null) }} onClose={() => setDialog(null)} />
       )}
       {dialog?.kind === 'publish' && (
-        <PublishDialog boardName={boardTitle(board)} manageable={team.manageable} onPublish={publish}
+        <PublishDialog boardName={boardTitle(board)} body={currentBody()} manageable={team.manageable} onPublish={publish}
           onDone={onPublished} onStale={team.reload} onClose={() => setDialog(null)} />
       )}
 

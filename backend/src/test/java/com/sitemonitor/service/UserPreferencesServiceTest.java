@@ -1,5 +1,6 @@
 package com.sitemonitor.service;
 
+import com.sitemonitor.config.GlobalExceptionHandler;
 import com.sitemonitor.model.UserPreference;
 import com.sitemonitor.repository.UserPreferenceRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -482,6 +483,55 @@ class UserPreferencesServiceTest {
                 .doesNotContainKey("dashboard");
         // ek pano listesi olmadan widgets bugünkü gibi zorunlu
         assertThatThrownBy(() -> savedDashboard(map("name", "Panom"))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("P-A inceleme: yamadaki GEÇERSİZ ek pano (ad / kutu) saklı kopyasıyla korunur — known'da olsa da silinmez; saklıda yoksa düşer")
+    void invalidPatchBoardKeepsStoredCopy() {
+        var main = List.<Object>of(map("id", "w1", "type", "alerts_open", "size", "md"));
+        savedDashboard(map("widgets", main, "dashboards", List.of(board("ops", "Operasyon", "storms"), board("sec", "Güvenlik", "activity")),
+                "known", List.of()));
+        // ops'un gövdesi bozuk, sec'in adı bozuk, yeni "neo" bozuk; istemci hepsini biliyor (known) → ops ve sec saklı kopyayla kalır
+        var d = savedDashboard(map("widgets", main, "known", List.of("ops", "sec", "neo"), "dashboards", List.of(
+                map("id", "ops", "name", "Operasyon 2", "widgets", List.of(map("id", "W 1", "type", "x", "size", "md"))),
+                board("sec", "   ", "oncall"),
+                map("id", "neo", "name", "Yeni", "widgets", "bozuk"))));
+        assertThat(boardsOf(d)).extracting(b -> b.get("id")).containsExactly("ops", "sec");
+        assertThat(boardsOf(d).get(0)).containsEntry("name", "Operasyon");
+        assertThat(widgetsOf(boardsOf(d).get(0))).extracting(w -> w.get("type")).containsExactly("storms");
+        assertThat(boardsOf(d).get(1)).containsEntry("name", "Güvenlik");
+        // geçerli yama saklı kopyanın yerine geçer (yedek yalnız geçersiz girdide)
+        var d2 = savedDashboard(map("widgets", main, "known", List.of("ops", "sec"), "dashboards", List.of(
+                board("ops", "Operasyon 3", "oncall"), board("sec", "Güvenlik", "activity"))));
+        assertThat(boardsOf(d2).get(0)).containsEntry("name", "Operasyon 3");
+        // saf normalleştirici: yedeksiz çağrı bugünkü gibi düşürür
+        assertThat(UserPreferencesService.normalizeExtraDashboards(List.of(board("ops", "   ", "oncall")))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("P-A inceleme: saklı ek panolar geri eklenince 64 KB aşılırsa kararlı kodlu 400 (PREFERENCES_TOO_LARGE); belge değişmez")
+    void tooLargeAfterStoredReAddIsCoded() {
+        List<Object> full = new ArrayList<>();
+        full.add(map("id", "n0", "type", "note", "size", "md", "note", "ş".repeat(1000)));
+        for (int i = 1; i < 24; i++) {
+            full.add(map("id", "w" + i, "type", "stat_alarms_critical", "size", "sm", "style", "stat",
+                    "title", "😀".repeat(60), "scope", map("team_ids", List.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), "types", List.of("http"))));
+        }
+        List<Object> tabA = new ArrayList<>();
+        for (int i = 0; i < 3; i++) tabA.add(map("id", "a" + i, "name", "A " + i, "widgets", full));
+        savedDashboard(map("widgets", full, "dashboards", tabA, "known", List.of()));
+        String before = db.get(3L).getPrefs();
+        // B sekmesi A'nın panolarını hiç görmedi (known boş): kendi 3 panosu tek başına sığar ama saklılar geri eklenince sığmaz
+        List<Object> tabB = new ArrayList<>();
+        for (int i = 0; i < 3; i++) tabB.add(map("id", "b" + i, "name", "B " + i, "widgets", full));
+        assertThat(UserPreferencesService.jsonBytes(map("dashboard", map("widgets", full, "dashboards", tabB))))
+                .isLessThan(UserPreferencesService.MAX_BYTES);
+        assertThatThrownBy(() -> savedDashboard(map("widgets", full, "dashboards", tabB, "known", List.of())))
+                .isInstanceOf(GlobalExceptionHandler.CodedBadRequestException.class)
+                .satisfies(e -> assertThat(((GlobalExceptionHandler.CodedBadRequestException) e).getCode())
+                        .isEqualTo(UserPreferencesService.PREFERENCES_TOO_LARGE))
+                .hasMessageContaining("64 KB");
+        assertThat(db.get(3L).getPrefs()).isEqualTo(before);
     }
 
     @Test

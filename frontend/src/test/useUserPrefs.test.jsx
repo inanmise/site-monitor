@@ -336,13 +336,16 @@ describe('motor — yenileme güvenliği (2026-10-12)', () => {
 describe('motor — kalıcı ret bildirimi (P-C inceleme 2026-12-24)', () => {
   it('4xx: reddedilen üst düzey anahtarlar onRejected ile bildirilir; geçici hata (503) ve başarı bildirmez', async () => {
     const rejected = []
-    let next = { success: false, status: 400 }
+    const responses = []
+    let next = { success: false, status: 400, code: 'PREFERENCES_TOO_LARGE' }
     const engine = createPrefsEngine({ storage: localStorage, debounceMs: 10, save: () => Promise.resolve(next),
-      onRejected: (keys) => rejected.push(keys) })
+      onRejected: (keys, res) => { rejected.push(keys); responses.push(res) } })
     engine.hydrate({}, { migrate: false })
     engine.setTop('dashboard', { v: 1, widgets: [] })
     await engine.flushNow()
     expect(rejected).toEqual([['dashboard']])
+    // Sunucu yanıtı da iletilir (Panom 64 KB kodunu eski sunucu biçim reddinden ayırır)
+    expect(responses[0]).toMatchObject({ status: 400, code: 'PREFERENCES_TOO_LARGE' })
     next = { success: false, status: 503 }
     engine.setTop('landingTab', 'alerts')
     await engine.flushNow()
@@ -363,9 +366,12 @@ describe('motor — kalıcı ret bildirimi (P-C inceleme 2026-12-24)', () => {
     await waitFor(() => expect(api.me.savePreferences).toHaveBeenCalledTimes(1))
     await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
     expect(result.current.dashboardRejected).toBe(0)
-    server.fail = { success: false, status: 400, error: 'bad' }
+    expect(result.current.dashboardRejectCode).toBeNull()
+    server.fail = { success: false, status: 400, code: 'PREFERENCES_TOO_LARGE', error: 'bad' }
     act(() => { result.current.setDashboard({ v: 1, widgets: [{ id: 'a', type: 'activity', size: 'md' }] }) })
     await waitFor(() => expect(result.current.dashboardRejected).toBe(1))
+    expect(result.current.dashboardRejectCode).toBe('PREFERENCES_TOO_LARGE')
+    expect(result.current.dashboardRejectStatus).toBe(400)
     unmount()
   })
 })
