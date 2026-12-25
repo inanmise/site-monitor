@@ -197,6 +197,38 @@ class OnCallRoutineEvidenceTest {
     }
 
     @Test
+    void unreadableCheckTimeIsNeverThisChecksEvidence() {
+        java.time.Instant notBefore = java.time.Instant.parse("2026-11-26T06:30:00Z");
+        OnCallRoutineMonitorEvidence ev = new OnCallRoutineMonitorEvidence();
+        ev.live = org.mockito.Mockito.mock(com.sitemonitor.service.AlertLiveContextService.class);
+        NocMonitorDirectory.Row http = row(NocType.HTTP, "Site", "https://x.example/");
+        for (String at : new String[] {null, "", "dün öğleden sonra"}) {
+            Map<String, Object> last = new HashMap<>();
+            last.put("last_check_at", at);
+            last.put("status", "up");
+            org.mockito.Mockito.when(ev.live.lastCheck("http", 42L)).thenReturn(last);
+            OnCallRoutineMonitorEvidence.Read r = ev.afterTrigger(http, notBefore);
+            assertThat(r.evidence()).as("zaman %s", at).isNull();
+            assertThat(r.pending()).isEqualTo("no_result");
+        }
+        // taze, okunabilir satır kanıt olur
+        org.mockito.Mockito.when(ev.live.lastCheck("http", 42L))
+                .thenReturn(new HashMap<>(Map.of("last_check_at", "2026-11-26T06:30:02", "status", "up")));
+        assertThat(ev.afterTrigger(http, notBefore).evidence()).containsEntry("status", "up");
+
+        // veritabanı sorgusu: kontrol zamanı okunamayan son satır da bu kontrolün sonucu sayılmaz
+        ev.dbQueryChecks = org.mockito.Mockito.mock(com.sitemonitor.repository.DbQueryCheckRepository.class);
+        DbQueryCheck c = new DbQueryCheck();
+        c.setStatus("OK");
+        c.setOk(true);
+        c.setCheckedAt(null);
+        org.mockito.Mockito.when(ev.dbQueryChecks.findTopByMonitorIdOrderByCheckedAtDesc(42L)).thenReturn(java.util.Optional.of(c));
+        OnCallRoutineMonitorEvidence.Read d = ev.afterTrigger(row(NocType.DBQUERY, "Sorgu", "q"), notBefore);
+        assertThat(d.evidence()).isNull();
+        assertThat(d.pending()).isEqualTo("no_result");
+    }
+
+    @Test
     void timeHelpers() {
         java.time.Instant t = java.time.Instant.parse("2026-11-26T06:30:00Z");
         assertThat(OnCallRoutineMonitorEvidence.olderThan("2026-11-26T06:29:00", t)).isTrue();
@@ -205,6 +237,9 @@ class OnCallRoutineEvidenceTest {
         assertThat(OnCallRoutineMonitorEvidence.within("2026-11-26T06:30:00", t, t.plusSeconds(60))).isTrue();
         assertThat(OnCallRoutineMonitorEvidence.within("2026-11-26T06:31:00", t, t.plusSeconds(60))).isFalse();
         assertThat(OnCallRoutineMonitorEvidence.within(null, t, t.plusSeconds(60))).isFalse();
+        assertThat(OnCallRoutineMonitorEvidence.freshSince("2026-11-26T06:29:58", t)).isTrue();
+        assertThat(OnCallRoutineMonitorEvidence.freshSince(null, t)).isFalse();
+        assertThat(OnCallRoutineMonitorEvidence.freshSince("bozuk", t)).isFalse();
         assertThat(Set.copyOf(OnCallRoutineEvidence.WIRE_KEYS)).hasSize(OnCallRoutineEvidence.WIRE_KEYS.size());
     }
 }

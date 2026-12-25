@@ -86,7 +86,7 @@ public class OnCallRoutineMonitorEvidence {
         }
         if (last == null) return Read.pending("no_result");
         String at = last.get("last_check_at") instanceof String s ? s : null;
-        if (notBefore != null && olderThan(at, notBefore)) return Read.pending("no_result");
+        if (notBefore != null && !freshSince(at, notBefore)) return Read.pending("no_result");
         Map<String, Object> m = base(row);
         m.put("checked_at", at);
         String status = OnCallRoutineEvidence.status(last.get("status"));
@@ -108,7 +108,7 @@ public class OnCallRoutineMonitorEvidence {
             return Read.of(unknown(row, "Kontrol sonucu okunamadı."));
         }
         if (c == null) return Read.pending("no_result");
-        if (notBefore != null && olderThan(c.getCheckedAt(), notBefore)) return Read.pending("no_result");
+        if (notBefore != null && !freshSince(c.getCheckedAt(), notBefore)) return Read.pending("no_result");
         return Read.of(dbQueryEvidence(row, c));
     }
 
@@ -355,6 +355,14 @@ public class OnCallRoutineMonitorEvidence {
     static boolean olderThan(String at, Instant notBefore) {
         Instant t = parse(at);
         return t != null && t.isBefore(notBefore.minusMillis(FRESH_SLACK_MS));
+    }
+
+    /**
+     * "Şimdi kontrol et" sonrası okunan satır bu kontrolün sonucu mu: zamanı OKUNABİLİR ve {@code notBefore − pay}'dan eski
+     * değil. Okunamayan / boş zaman taze sayılmaz (eski bir "up" satırı bu kontrolün kanıtı diye yazılmaz).
+     */
+    static boolean freshSince(String at, Instant notBefore) {
+        return parse(at) != null && !olderThan(at, notBefore);
     }
 
     static boolean within(String at, Instant start, Instant end) {
