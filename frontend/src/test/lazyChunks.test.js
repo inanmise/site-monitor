@@ -440,4 +440,13 @@ describe('tembel parça kapısı — açılış paketi ve ekran ön-yükleme gra
       && staticImports(src).some((s) => /(^|\/)annotate\/(annotateModel|annotateCanvas|annotateRender)(\.js)?$/.test(s))).map((x) => x.rel)
     expect(outside).toEqual([])
   })
+
+  it('Şablon düzenleyici (2026-12-25, paket D): form önizlemesi ve bölüm alma penceresi yalnız templateEditorLazy üzerinden import() ile', () => {
+    for (const name of ['TemplateFormPreview', 'TemplateSectionImport']) {
+      const users = FILES.filter(({ src }) => staticImports(src).some((s) => staticPathRe(name).test(s))).map((x) => x.rel)
+      expect(users).toEqual([])
+      expect(hasDynamic('components/techerror/templateEditorLazy.jsx', dynamicPathRe(name))).toBe(true)
+    }
+    expect(hasStatic('components/techerror/TemplateEditor.jsx', /templateEditorLazy(\.jsx)?$/)).toBe(true)
+  })
 })
