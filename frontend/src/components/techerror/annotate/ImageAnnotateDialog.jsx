@@ -484,32 +484,31 @@ export default function ImageAnnotateDialog({ file, image, label, onSave, onClos
     savingRef.current = true
     setSaving(true)
     setSaveError(null)
-    const current = histRef.current.present
-    let out = exportRef.current.list === current ? exportRef.current.file : null
-    if (!out) {
-      try {
-        out = await exportImage(decoded, current, { type: file?.type || image?.content_type, fileName: image?.file_name || file?.name })
-        exportRef.current = { list: current, file: out }
-        // Özgün çözünürlük sunucu sınırını aşıyor: yuvanın hazırlama yolu küçültecek — kullanıcı önceden bilsin
-        if (exceedsUploadLimit(out)) toast.info(t('te.ann.oversize', Math.round(EDIT_MAX_BYTES / (1024 * 1024))))
-      } catch (e) {
-        savingRef.current = false
-        if (!aliveRef.current) return
-        setSaving(false)
-        setSaveError(t(`te.ann.err.${e instanceof AnnotateError ? e.key : 'export'}`))
-        return
-      }
-    }
-    let res
     try {
-      res = await onSave?.(out)
-    } catch {
-      res = { ok: false }
+      const current = histRef.current.present
+      let out = exportRef.current.list === current ? exportRef.current.file : null
+      if (!out) {
+        try {
+          out = await exportImage(decoded, current, { type: file?.type || image?.content_type, fileName: image?.file_name || file?.name })
+          exportRef.current = { list: current, file: out }
+          // Özgün çözünürlük sunucu sınırını aşıyor: yuvanın hazırlama yolu küçültecek — kullanıcı önceden bilsin
+          if (exceedsUploadLimit(out)) toast.info(t('te.ann.oversize', Math.round(EDIT_MAX_BYTES / (1024 * 1024))))
+        } catch (e) {
+          if (aliveRef.current) setSaveError(t(`te.ann.err.${e instanceof AnnotateError ? e.key : 'export'}`))
+          return
+        }
+      }
+      let res
+      try {
+        res = await onSave?.(out)
+      } catch {
+        res = { ok: false }
+      }
+      if (aliveRef.current && !res?.ok) setSaveError(res?.message || t('te.ann.saveFailed'))
+    } finally {
+      savingRef.current = false
+      if (aliveRef.current) setSaving(false)
     }
-    savingRef.current = false
-    if (!aliveRef.current) return
-    setSaving(false)
-    if (!res?.ok) setSaveError(res?.message || t('te.ann.saveFailed'))
   }
 
   // ── Çizim: seçim çerçevesi ve tutamaklar (ekran koordinatı) ──────────────────────────────────────────
