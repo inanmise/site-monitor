@@ -26,7 +26,11 @@ import java.util.Locale;
  * <p>Nedenler ({@link #REASONS} sırası kalıcı, UI {@code pqc.reason.<KOD>}):
  * {@code CHROME_P256_CA}, {@code NO_TLS13}, {@code NO_PQ_KEX}, {@code LEAF_P256}, {@code KEX_UNMEASURED},
  * {@code CHAIN_UNKNOWN}, {@code PRIVATE_PKI}, {@code LARGE_HELLO_DROPPED} (2026-12-12, paket F4: hibrit ClientHello yolda
- * düşürülüyor — küçük klasik ClientHello cevap alıyor; {@code RISK}).
+ * düşürülüyor — küçük klasik ClientHello cevap alıyor; {@code RISK}), {@code PQ_DRAFT_GROUP} (2026-12-24, paket K-A:
+ * sunucu yalnız eski taslak X25519Kyber768Draft00 grubunu kabul ediyor, son ML-KEM grubu yok; {@code RISK}),
+ * {@code PQ_NODE_NOT_READY} (paket K-A: yük dengeleyicinin arkasındaki düğümlerden en az biri hazır değil — satır en kötü
+ * düğümün seviyesini alır; {@code RISK}), {@code PQ_NODE_UNMEASURED} (paket K-A: bir düğüm ölçülemedi — hazır diye
+ * gösterilmez; {@code UNKNOWN}).
  */
 public final class PqcReadiness {
 
@@ -48,9 +52,27 @@ public final class PqcReadiness {
     public static final String R_CHAIN_UNKNOWN = "CHAIN_UNKNOWN";
     public static final String R_PRIVATE_PKI = "PRIVATE_PKI";
     public static final String R_LARGE_HELLO_DROPPED = "LARGE_HELLO_DROPPED";
+    public static final String R_PQ_DRAFT_GROUP = "PQ_DRAFT_GROUP";
+    public static final String R_PQ_NODE_NOT_READY = "PQ_NODE_NOT_READY";
+    public static final String R_PQ_NODE_UNMEASURED = "PQ_NODE_UNMEASURED";
 
     public static final List<String> REASONS = List.of(R_CHROME_P256_CA, R_NO_TLS13, R_NO_PQ_KEX, R_LEAF_P256,
-            R_KEX_UNMEASURED, R_CHAIN_UNKNOWN, R_PRIVATE_PKI, R_LARGE_HELLO_DROPPED);
+            R_KEX_UNMEASURED, R_CHAIN_UNKNOWN, R_PRIVATE_PKI, R_LARGE_HELLO_DROPPED, R_PQ_DRAFT_GROUP,
+            R_PQ_NODE_NOT_READY, R_PQ_NODE_UNMEASURED);
+
+    /**
+     * Derin ölçüm gerçekleri (2026-12-24, paket K-A; {@link PqDeepFacts} üretir). Null / {@link #NONE} = derin ölçüm yok —
+     * sonuç paket K-A öncesiyle bayt bayt aynı.
+     *
+     * @param draftOnly    yalnız eski taslak grup (X25519Kyber768Draft00) kabul ediliyor; X25519MLKEM768 kesin "hayır",
+     *                     hiçbir son ML-KEM grubu "evet" değil
+     * @param nodesTotal   ölçülen düğüm sayısı (yalnız ≥ 2 ise düğüm nedenleri uygulanır)
+     * @param nodesBad     hazır olmayan düğüm sayısı (TLS 1.3 yok / PQ yok / büyük ClientHello düşürülüyor)
+     * @param nodesUnknown ölçülemeyen düğüm sayısı
+     */
+    public record Deep(boolean draftOnly, int nodesTotal, int nodesBad, int nodesUnknown) {
+        public static final Deep NONE = new Deep(false, 0, 0, 0);
+    }
 
     /** @param level  {@link #LEVELS} üyesi
      *  @param reasons {@link #REASONS} sırasında, tekrarsız */
@@ -79,6 +101,15 @@ public final class PqcReadiness {
      */
     public static Result evaluate(String chromeP256, String pqKex, Boolean tls13, String leafKeyAlg,
                                   Integer leafKeySize, boolean manual, String helloCompat) {
+        return evaluate(chromeP256, pqKex, tls13, leafKeyAlg, leafKeySize, manual, helloCompat, null);
+    }
+
+    /**
+     * @param deep derin ölçüm gerçekleri (paket K-A; null = yok). Taslak grup yalnız varsayılan sonda PQ'yu görmediyse
+     *             sayılır; düğüm nedenleri en az iki düğüm ölçüldüyse. Elle yüklenen sertifikada hiçbiri uygulanmaz.
+     */
+    public static Result evaluate(String chromeP256, String pqKex, Boolean tls13, String leafKeyAlg,
+                                  Integer leafKeySize, boolean manual, String helloCompat, Deep deep) {
         String chain = norm(chromeP256);
         String kex = norm(pqKex);
         List<String> reasons = new ArrayList<>();
@@ -100,12 +131,20 @@ public final class PqcReadiness {
         if (chainUnknown) reasons.add(R_CHAIN_UNKNOWN);
         if (ChromeP256CaRule.PRIVATE.equals(chain)) reasons.add(R_PRIVATE_PKI);
         if (helloDropped) reasons.add(R_LARGE_HELLO_DROPPED);
+        boolean draftOnly = !manual && deep != null && deep.draftOnly()
+                && !PqKeyExchangeProbe.Result.SUPPORTED.name().equals(kex);
+        if (draftOnly) reasons.add(R_PQ_DRAFT_GROUP);
+        boolean nodes = !manual && deep != null && deep.nodesTotal() >= 2;
+        boolean nodeBad = nodes && deep.nodesBad() > 0;
+        if (nodeBad) reasons.add(R_PQ_NODE_NOT_READY);
+        boolean nodeUnknown = nodes && deep.nodesUnknown() > 0;
+        if (nodeUnknown) reasons.add(R_PQ_NODE_UNMEASURED);
 
         String level;
         if (affected) level = CRITICAL;
         else if (manual) level = chainUnknown ? UNKNOWN : NOT_APPLICABLE;
-        else if (noTls13 || noPq || helloDropped) level = RISK;
-        else if (kexUnknown || chainUnknown) level = UNKNOWN;
+        else if (noTls13 || noPq || helloDropped || draftOnly || nodeBad) level = RISK;
+        else if (kexUnknown || chainUnknown || nodeUnknown) level = UNKNOWN;
         else if (leafP256) level = PARTIAL;
         else level = READY;
         return new Result(level, List.copyOf(reasons));

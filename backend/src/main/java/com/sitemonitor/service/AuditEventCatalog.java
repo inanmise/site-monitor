@@ -102,6 +102,7 @@ public final class AuditEventCatalog {
             "CERT_NOTE_DELETE",
             "CERT_NOTE_EDIT",
             "CERT_NOTE_RESTORE",
+            "CERT_PQ_DEEP_MEASURE",         // Derin PQ ölçümü (gruplar / düğümler) elle yapıldı (2026-12-24, paket K-A)
             "CERT_RENEWAL_CONFIRMED",
             "CERT_RENEWAL_PLANNED",
             "CERT_RENEWAL_PLAN_CLEARED",

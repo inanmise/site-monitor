@@ -132,6 +132,22 @@ public class LatestCheck {
     @Column(length = 8)
     private String pqStarttls;
 
+    /**
+     * Derin PQ ölçümü (2026-12-24, kuantum geçişi paket K-A): grup matrisi JSON'u ({@code service.crypto.PqGroupMatrix}:
+     * hangi hibrit / saf ML-KEM grupları, eski Kyber taslağı, HelloRetryRequest). Null = ölçülmedi. Hafif kontrolün
+     * tüm-varlık kaydı bu sütunları YAZMAZ (insertable / updatable false): yalnız {@code LatestCheckRepository#writePqDeep}.
+     */
+    @Column(length = 500, insertable = false, updatable = false)
+    private String pqGroups;
+
+    /** Derin ölçüm: IP başına düğüm sonuçları JSON'u ({@code service.crypto.PqDeepFacts.Nodes}); null = ölçülmedi. */
+    @Column(columnDefinition = "TEXT", insertable = false, updatable = false)
+    private String pqNodes;
+
+    /** Derin ölçümün UTC zamanı (aynı zamanda günlük işin sahiplenme damgası); null = hiç ölçülmedi. */
+    @Column(length = 30, insertable = false, updatable = false)
+    private String pqDeepAt;
+
     /** Uygulama katmanı sağlık kontrolleri — modal açılışında DEĞİL, kullanıcı isteğiyle koşar
      *  (K3/K4). Durum kısa bir etiket ("CLEAN"/"MIXED"/"ENABLED"/"MISSING"/"UNKNOWN"), yanında
      *  ne zaman bakıldığı; kanıt detayı gerekmiyor — satır tıklanınca canlı bakılabilir. */

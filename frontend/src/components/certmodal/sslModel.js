@@ -13,6 +13,7 @@
  * bozmaz. Metinler i18n anahtarı + argüman olarak döner; bileşen çevirir (model `t` almaz).
  */
 import { revocationReason } from '../../utils/revocationInfo.js'
+import { deepStale, groupsView, nodesView, pqSignatureOf } from '../pqc/pqDeepModel.js'
 
 /** Satır durumu — `data-status` değeri ve simge/ton seçimi. */
 export const ST = Object.freeze({ OK: 'ok', WARN: 'warn', FAIL: 'fail', UNKNOWN: 'unknown', INFO: 'info' })
@@ -191,7 +192,58 @@ export function pqRows(data) {
   if (STARTTLS_DIALECTS.includes(d.pq_starttls)) {
     rows.push(row('pqstarttls', ST.INFO, 'sslv.pqstarttls.dialect', [d.pq_starttls], { value: d.pq_starttls, mono: true }))
   }
+  rows.push(...pqDeepRows(d))
   return rows
+}
+
+/**
+ * Paket K-A (2026-12-25): saklanan derin kuantum ölçümü satırları — grup matrisi (BİLGİ: hangi grup kabul ediliyor),
+ * eski Kyber taslağı (yalnız taslak → DİKKAT, hükümde PQ_DRAFT_GROUP), HelloRetryRequest (BİLGİ: PQ var, bir tur fazla;
+ * asla "PQ yok" sayılmaz) ve yük dengeleyici düğümleri ("2 / 3 düğüm hazır"; vekil yolu ölçülemez → bilinmiyor, ölçülemeyen
+ * düğüm asla yeşil değil). Ölçüm {@code PQ_DEEP_MAX_AGE_DAYS} günden eskiyse satırlar BİLGİ olur (hükme girmez) ve
+ * "eski ölçüm" satırı eklenir. Alan yoksa (eski sunucu, ölçülmemiş) satır yok — bugünkü sayılar aynı kalır.
+ */
+export function pqDeepRows(data, now = Date.now()) {
+  const d = data || {}
+  const out = []
+  const gv = groupsView(d)
+  if (gv) {
+    const items = gv.groups.map((g) => ({ key: g.name, state: g.state, textKey: `sslv.pqgroups.item.${g.state}`, args: [g.name] }))
+    let textKey = 'sslv.pqgroups.failed'
+    let args = []
+    if (gv.status === 'no_tls13') textKey = 'sslv.pqgroups.noTls13'
+    else if (gv.status === 'ok' || gv.status === 'partial') {
+      if (gv.accepted.length) { textKey = gv.status === 'partial' ? 'sslv.pqgroups.acceptedPartial' : 'sslv.pqgroups.accepted'; args = [gv.accepted.join(', ')] }
+      else textKey = gv.status === 'partial' ? 'sslv.pqgroups.nonePartial' : 'sslv.pqgroups.none'
+    }
+    out.push(row('pqgroups', ST.INFO, textKey, args, {
+      value: gv.accepted.length ? gv.accepted.join(', ') : null, mono: true, items,
+    }))
+    if (gv.draftOnly) out.push(row('pqdraft', ST.WARN, 'sslv.pqdraft.only', [], { value: 'X25519Kyber768Draft00', mono: true, advice: true }))
+    else if (gv.draft === 'yes') out.push(row('pqdraft', ST.INFO, 'sslv.pqdraft.also', [], { value: 'X25519Kyber768Draft00', mono: true }))
+    if (gv.hrr === true) out.push(row('pqhrr', ST.INFO, 'sslv.pqhrr.yes'))
+  }
+  const nv = nodesView(d)
+  if (nv) {
+    const items = nv.nodes.map((n, i) => ({
+      key: `${n.ip}-${i}`, state: n.level.toLowerCase(), textKey: `sslv.pqnodes.item.${n.level}`, args: [n.ip, n.group ? ` · ${n.group}` : ''],
+      mono: true,
+    }))
+    if (nv.status === 'proxy') out.push(row('pqnodes', ST.UNKNOWN, 'sslv.pqnodes.proxy'))
+    else if (nv.status === 'unresolved') out.push(row('pqnodes', ST.UNKNOWN, 'sslv.pqnodes.unresolved'))
+    else if (nv.status === 'blocked') out.push(row('pqnodes', ST.UNKNOWN, 'sslv.pqnodes.blocked'))
+    else if (!nv.measured) out.push(row('pqnodes', ST.INFO, 'sslv.pqnodes.single', [], { items }))
+    else if (nv.risk > 0) {
+      out.push(row('pqnodes', ST.WARN, 'sslv.pqnodes.risk', [nv.ready, nv.total, nv.risk], { value: `${nv.ready} / ${nv.total}`, advice: true, items }))
+    } else if (nv.allReady) out.push(row('pqnodes', ST.OK, 'sslv.pqnodes.ok', [nv.total], { value: `${nv.ready} / ${nv.total}`, items }))
+    else out.push(row('pqnodes', ST.UNKNOWN, 'sslv.pqnodes.unknown', [nv.ready, nv.total, nv.unmeasured], { value: `${nv.ready} / ${nv.total}`, items }))
+  }
+  if (out.length && deepStale(d, now)) {
+    for (const r of out) { r.status = ST.INFO; r.advice = false }
+    const day = typeof d.pq_deep_at === 'string' ? d.pq_deep_at.slice(0, 10) : ''
+    out.push(row('pqdeep', ST.INFO, 'sslv.pqdeep.stale', [day]))
+  }
+  return out
 }
 
 export function buildSslGroups(data, now = Date.now()) {
@@ -243,6 +295,13 @@ export function buildSslGroups(data, now = Date.now()) {
   const sig = a.signature != null ? ruleStatus(a.signature) : ST.UNKNOWN
   cert.push(row('signature', sig, `sslv.sig.${sig === ST.WARN ? ST.UNKNOWN : sig}`, [],
     { value: d.signature_algorithm || null, mono: true }))
+  // Paket K-A: kuantum sonrası imza (ML-DSA / SLH-DSA) — BİLGİ (güven kuralı değişmez). Bu JVM imzayı doğrulayamıyorsa
+  // ayrı metin: "imza doğrulanamadı" — güven / zincir hükmü bugünkü kuraldan.
+  const pqs = pqSignatureOf(d)
+  if (pqs) {
+    cert.push(row('pqsig', ST.INFO, pqs.verifiable === false ? 'sslv.pqsig.unverified' : 'sslv.pqsig.ok', [pqs.label],
+      { value: pqs.label, mono: true }))
+  }
 
   const key = a.key_size != null ? ruleStatus(a.key_size) : ST.UNKNOWN
   const keyText = d.public_key_algorithm
@@ -357,6 +416,7 @@ export function buildChain(data) {
     extKeyUsage: Array.isArray(d.ext_key_usage) ? d.ext_key_usage : [],
     ocspUrl: d.ocsp_url || null,
     crlUrl: d.crl_url || null,
+    pqSig: pqSignatureOf(d),
   }]
   for (const c of chain) {
     if (c.is_leaf) continue
@@ -376,6 +436,7 @@ export function buildChain(data) {
       serial: c.serial_number || null,
       fingerprint: null,
       sigAlg: c.signature_algorithm || null,
+      pqSig: pqSignatureOf(c),
       san: [],
       subjectDn: c.subject || null,
       issuerDn: c.issuer || null,

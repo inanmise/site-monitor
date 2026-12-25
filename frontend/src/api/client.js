@@ -2031,6 +2031,11 @@ export const api = {
   // TLS yapılandırma notu (2026-10-10): not + nedenler + TLS profili (kalıcı veriden, ağ beklemez).
   getTlsGrade: (domain) => request(`/certificates/${encodeURIComponent(domain)}/tls-grade`),
   // TLS profilini ŞİMDİ yeniden tarar (protokol sürümleri, OCSP stapling) — uç başına ≤ 30 sn; sunucu süre sınırlı.
+  // Paket K-A (2026-12-25): elle derin kuantum ölçümü — grup matrisi (+ istenirse yük dengeleyici düğümleri).
+  // Sunucu en çok ~60 sn ölçer (grup 30 sn + düğüm 30 sn); istemci 90 sn bekler.
+  measurePqDeep: (domain, { nodes = true } = {}) =>
+    request(`/certificates/${encodeURIComponent(domain)}/pq-deep?nodes=${nodes ? 'true' : 'false'}`,
+      { method: 'POST', withStatus: true, timeoutMs: 90000 }),
   rescanTlsProfile: (domain) =>
     request(`/certificates/${encodeURIComponent(domain)}/tls-grade/rescan`, { method: 'POST' }),
   // Son not düşüşleri + profil kapsaması (kullanıcının izleme kapsamında).

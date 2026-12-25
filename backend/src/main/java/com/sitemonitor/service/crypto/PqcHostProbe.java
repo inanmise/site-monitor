@@ -28,14 +28,59 @@ public class PqcHostProbe {
     @Value("${site.monitor.pqc.scan.timeout-seconds:8}")
     int timeoutSeconds = 8;
 
+    /**
+     * Grup matrisinin ana bilgisayar başına süre bütçesi (ms; paket K-A). Toplu tarama / tedarikçi ana bilgisayar tavanı
+     * 90 sn; ana kontrol + matris + düğümler bu tavanın altında kalır.
+     */
+    static final long GROUPS_BUDGET_MS = 15_000L;
+    /** IP başına düğüm ölçümünün bütçesi (ms; yalnız istendiğinde). */
+    static final long NODES_BUDGET_MS = 20_000L;
+    /** Ana kontrol + derin ölçüm toplam tavanı (ms) — taramanın 90 sn ana bilgisayar sınırının altında. */
+    static final long HOST_TOTAL_MS = 80_000L;
+    /** Bu bütçenin altında yeni derin ölçüm başlatılmaz. */
+    static final long MIN_DEEP_BUDGET_MS = 1_500L;
+
     private static final Logger log = LoggerFactory.getLogger(PqcHostProbe.class);
     private final CertificateCheckerService checker;
+    private PqDeepProbe deepProbe;
+    private com.sitemonitor.service.AppSettingsService appSettings;
+    java.util.function.LongSupplier clock = System::currentTimeMillis;
 
     public PqcHostProbe(CertificateCheckerService checker) {
         this.checker = checker;
     }
 
+    /** İsteğe bağlı: yoksa (dar test dilimleri) derin ölçüm yapılmaz — paket K-A öncesi çıktı. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setDeepProbe(PqDeepProbe deepProbe) {
+        this.deepProbe = deepProbe;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAppSettings(com.sitemonitor.service.AppSettingsService appSettings) {
+        this.appSettings = appSettings;
+    }
+
+    /** Yönetici ayarı {@code site.monitor.pqc.deep.nodes} (varsayılan kapalı; okunamaz → kapalı). */
+    public boolean nodesSetting() {
+        if (appSettings == null) return false;
+        try {
+            return appSettings.getBoolean(PqDeepMeasureJob.KEY_NODES, false);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     public Map<String, Object> probe(String host, int port, boolean useProxy) {
+        return probe(host, port, useProxy, false);
+    }
+
+    /**
+     * Ana kontrol + (paket K-A) grup matrisi ve istenirse IP başına düğümler. Hata, STARTTLS ya da derin sonda bileşeni
+     * yoksa derin ölçüm yapılmaz (alanlar {@code null}).
+     */
+    public Map<String, Object> probe(String host, int port, boolean useProxy, boolean nodes) {
+        long started = clock.getAsLong();
         Map<String, Object> raw;
         try {
             raw = checker.check(host, port, useProxy, "default", Math.max(1, Math.min(timeoutSeconds, 60)));
@@ -44,11 +89,43 @@ public class PqcHostProbe {
             log.debug("PQC toplu ölçüm beklenmeyen hata ({}:{}): {}", SecretMask.logUrl(host), port, e.getClass().getSimpleName());
             return unmeasured(host, port, "error", "probe_failed");
         }
-        return compact(host, port, raw);
+        PqGroupMatrix.Result groups = null;
+        PqDeepFacts.Nodes nodeResult = null;
+        if (deepProbe != null && raw != null && !"error".equals(raw.get("status")) && raw.get("pq_starttls") == null) {
+            int timeoutMs = Math.max(1, Math.min(timeoutSeconds, 60)) * 1000;
+            Boolean tls13 = raw.get("tls13_supported") instanceof Boolean b ? b : null;
+            long left = HOST_TOTAL_MS - (clock.getAsLong() - started);
+            long gBudget = Math.min(GROUPS_BUDGET_MS, nodes ? left / 2 : left);
+            if (gBudget >= MIN_DEEP_BUDGET_MS) {
+                try {
+                    groups = deepProbe.measureGroups(host, port, "proxy".equals(raw.get("via")), str(raw.get("peer_ip")),
+                            timeoutMs, gBudget, tls13);
+                } catch (RuntimeException e) {
+                    log.debug("PQ grup matrisi atlandı ({}:{}): {}", SecretMask.logUrl(host), port, e.getClass().getSimpleName());
+                }
+            }
+            if (nodes) {
+                long nBudget = Math.min(NODES_BUDGET_MS, HOST_TOTAL_MS - (clock.getAsLong() - started));
+                if (nBudget >= MIN_DEEP_BUDGET_MS) {
+                    try {
+                        nodeResult = deepProbe.measureNodes(host, port, useProxy, timeoutMs, nBudget);
+                    } catch (RuntimeException e) {
+                        log.debug("PQ düğüm ölçümü atlandı ({}:{}): {}", SecretMask.logUrl(host), port, e.getClass().getSimpleName());
+                    }
+                }
+            }
+        }
+        return compact(host, port, raw, groups, nodeResult);
     }
 
     /** SAF: denetleyici haritası → sabit alanlı özet (+ seviye / nedenler). */
     static Map<String, Object> compact(String host, int port, Map<String, Object> raw) {
+        return compact(host, port, raw, null, null);
+    }
+
+    /** SAF: + paket K-A derin ölçümü (matris / düğümler; {@code null} = ölçülmedi). */
+    static Map<String, Object> compact(String host, int port, Map<String, Object> raw, PqGroupMatrix.Result groups,
+                                       PqDeepFacts.Nodes nodes) {
         Map<String, Object> r = raw == null ? Map.of() : raw;
         boolean error = "error".equals(r.get("status"));
         PqcReadiness.Result p = PqcReadiness.evaluate(
@@ -56,7 +133,7 @@ public class PqcHostProbe {
                 r.get("tls13_supported") instanceof Boolean b ? b : null,
                 str(r.get("public_key_algorithm")),
                 r.get("public_key_size") instanceof Number n ? Integer.valueOf(n.intValue()) : null, false,
-                str(r.get("pq_hello_compat")));
+                str(r.get("pq_hello_compat")), error ? PqcReadiness.Deep.NONE : PqDeepFacts.deepOf(groups, nodes));
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("host", host);
         m.put("port", port);
@@ -84,6 +161,10 @@ public class PqcHostProbe {
         m.put("elapsed_ms", r.get("elapsed_ms") instanceof Number n ? n.longValue() : null);
         m.put("error", error ? clip(str(r.get("error")), 200) : null);
         m.put("error_class", error ? str(r.get("error_class")) : null);
+        // Paket K-A: grup matrisi (+ HRR) ve IP başına düğümler; ölçülmediyse null (arayüz "ölçülmedi" der)
+        m.put("pq_groups", groups == null || error ? null : groups.asMap());
+        m.put("pq_hrr", groups == null || error ? null : groups.hrr());
+        m.put("pq_nodes", nodes == null || error ? null : nodes.asMap());
         return m;
     }
 

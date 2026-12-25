@@ -253,6 +253,8 @@ public class PqcOverviewService {
         Map<String, Integer> helloCounts = new LinkedHashMap<>();
         for (String k : List.of("ok", "failed", "unknown", "not_asked")) helloCounts.put(k, 0);
         List<CertificateDto> helloFailed = new ArrayList<>();
+        // Derin ölçüm dağılımı (paket K-A): grup matrisi, taslak grup, HelloRetryRequest ve düğümler — yalnız ağ satırları.
+        DeepTally deepTally = new DeepTally();
 
         for (CertificateDto c : list) {
             if (c == null) continue;
@@ -278,6 +280,7 @@ public class PqcOverviewService {
                 String g = c.pqcKexGroupValue();
                 if (g == null || g.isBlank()) kexUnknown++;
                 else kex.merge(g.trim(), 1, Integer::sum);
+                deepTally.add(c.getPqDeepRaw(), now);
             }
             String cp = c.pqcChainValue();
             String chainKey = ChromeP256CaRule.AFFECTED.equals(cp) ? "affected"
@@ -431,6 +434,7 @@ public class PqcOverviewService {
         out.put("critical_expiry", expiry);
         out.put("private_pki", privateSummary(privGroups, privTotal));
         out.put("hello_compat", helloSummary(helloCounts, helloFailed));
+        out.put("pq_groups", deepTally.summary());
         // Paket K-C: sabitlenmiş (pinning) ve P-256 kuralından etkilenen kayıtlar — geçmiş istemez
         out.put("pinned_affected", PqcRenewalInsights.pinnedSummary(list));
         if (history != null) {
@@ -590,14 +594,87 @@ public class PqcOverviewService {
             m.put("domains", new ArrayList<String>());
             m.put("teams", new java.util.LinkedHashSet<String>());
             m.put("teamless", 0);
+            m.put("pq_signed", 0);
             return m;
         });
         g.put("count", (Integer) g.get("count") + 1);
+        if (PqSignatureAlgs.family(c.getSignatureAlgorithm()) != null) g.put("pq_signed", (Integer) g.get("pq_signed") + 1);
         List<String> ds = (List<String>) g.get("domains");
         if (ds.size() < PRIVATE_SAMPLE_LIMIT && c.getDomain() != null) ds.add(c.getDomain());
         java.util.Set<String> ts = (java.util.Set<String>) g.get("teams");
         if (c.getTeamId() == null) g.put("teamless", (Integer) g.get("teamless") + 1);
         else ts.add(c.getTeamName() != null && !c.getTeamName().isBlank() ? c.getTeamName() : ("#" + c.getTeamId()));
+    }
+
+    /**
+     * Derin ölçüm dağılımı (2026-12-25, paket K-A). Sayılanlar ağ satırlarıdır: {@code measured} = taze (≤
+     * {@value PqDeepFacts#DEEP_MAX_AGE_DAYS} gün) ve okunabilir grup matrisi olanlar, {@code stale} = eski ölçüm (hükme
+     * girmez), {@code not_measured} = hiç ölçülmemiş ya da okunamayan. {@code groups} her grup için evet / hayır /
+     * bilinmiyor sayısı (yalnız taze ölçümler), {@code draft} taslak grubu kabul edenler, {@code draft_only} yalnız taslak
+     * konuşanlar, {@code hrr} HelloRetryRequest isteyenler. {@code nodes}: en az iki düğümü ölçülmüş satırlar; hepsi hazır /
+     * en az biri riskli / en az biri ölçülemedi (bilinmiyor asla "hazır" sayılmaz).
+     */
+    static final class DeepTally {
+        int measured, stale, notMeasured, draft, draftOnly, hrr, noTls13;
+        int nodesMeasured, nodesAllReady, nodesSomeRisk, nodesSomeUnknown, nodesProxy;
+        final Map<String, Map<String, Integer>> groups = new LinkedHashMap<>();
+
+        DeepTally() {
+            for (String g : PqGroupMatrix.GROUPS) {
+                Map<String, Integer> m = new LinkedHashMap<>();
+                m.put(PqGroupMatrix.YES, 0); m.put(PqGroupMatrix.NO, 0); m.put(PqGroupMatrix.UNKNOWN, 0);
+                groups.put(g, m);
+            }
+        }
+
+        void add(CertificateDto.PqDeepRaw raw, Instant now) {
+            PqGroupMatrix.Result g = raw == null ? null : PqGroupMatrix.Result.parse(raw.groupsJson());
+            PqDeepFacts.Nodes n = raw == null ? null : PqDeepFacts.Nodes.parse(raw.nodesJson());
+            if (g == null && n == null) { notMeasured++; return; }
+            if (!PqDeepFacts.fresh(raw.measuredAt(), now)) { stale++; return; }
+            if (g == null) notMeasured++;
+            else {
+                measured++;
+                if (PqGroupMatrix.ST_NO_TLS13.equals(g.status())) noTls13++;
+                for (Map.Entry<String, String> e : g.groups().entrySet()) {
+                    Map<String, Integer> m = groups.get(e.getKey());
+                    if (m != null) m.merge(e.getValue(), 1, Integer::sum);
+                }
+                if (PqGroupMatrix.YES.equals(g.draft())) draft++;
+                if (g.draftOnly()) draftOnly++;
+                if (Boolean.TRUE.equals(g.hrr())) hrr++;
+            }
+            if (n == null) return;
+            if (PqDeepFacts.N_PROXY.equals(n.status())) { nodesProxy++; return; }
+            if (!n.counts()) return;
+            nodesMeasured++;
+            int measuredNodes = n.nodes().size();
+            long unknown = n.count(PqcReadiness.UNKNOWN) + Math.max(0, n.total() - measuredNodes);
+            long bad = n.count(PqcReadiness.RISK);
+            if (bad > 0) nodesSomeRisk++;
+            else if (unknown > 0) nodesSomeUnknown++;
+            else nodesAllReady++;
+        }
+
+        Map<String, Object> summary() {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("measured", measured);
+            out.put("stale", stale);
+            out.put("not_measured", notMeasured);
+            out.put("no_tls13", noTls13);
+            out.put("groups", groups);
+            out.put("draft", draft);
+            out.put("draft_only", draftOnly);
+            out.put("hrr", hrr);
+            Map<String, Object> nodes = new LinkedHashMap<>();
+            nodes.put("measured", nodesMeasured);
+            nodes.put("all_ready", nodesAllReady);
+            nodes.put("some_risk", nodesSomeRisk);
+            nodes.put("some_unknown", nodesSomeUnknown);
+            nodes.put("proxy", nodesProxy);
+            out.put("nodes", nodes);
+            return out;
+        }
     }
 
     /** Büyük ClientHello sondasında yolun hibrit selamı düşürdüğü kayıtlar: en çok bu kadarı listelenir (paket G2). */
@@ -649,10 +726,14 @@ public class PqcOverviewService {
             m.put("teams", teams.size() > PRIVATE_SAMPLE_LIMIT ? List.copyOf(teams.subList(0, PRIVATE_SAMPLE_LIMIT)) : teams);
             m.put("teams_total", teams.size());
             m.put("teamless", g.get("teamless"));
+            m.put("pq_signed", g.get("pq_signed"));
             out.add(m);
         }
+        int pqSigned = 0;
+        for (Map<String, Object> g : all) pqSigned += (Integer) g.get("pq_signed");
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("total", total);
+        r.put("pq_signed", pqSigned);
         r.put("groups", out);
         r.put("groups_total", all.size());
         r.put("truncated", all.size() > out.size());

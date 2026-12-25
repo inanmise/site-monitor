@@ -1018,6 +1018,10 @@ public class SchedulerService {
         patch("ALTER TABLE certificate_checks ADD COLUMN pq_hello_compat VARCHAR(16)");
         patch("ALTER TABLE latest_checks ADD COLUMN pq_starttls VARCHAR(8)");
         patch("ALTER TABLE certificate_checks ADD COLUMN pq_starttls VARCHAR(8)");
+        // Kuantum geçişi paket K-A (2026-12-24): derin PQ ölçümü — grup matrisi, düğümler, ölçüm zamanı (yalnız son durum).
+        patch("ALTER TABLE latest_checks ADD COLUMN pq_groups VARCHAR(500)");
+        patch("ALTER TABLE latest_checks ADD COLUMN pq_nodes TEXT");
+        patch("ALTER TABLE latest_checks ADD COLUMN pq_deep_at VARCHAR(30)");
         // Kuantum geçişi paket K-B (2026-12-24): tedarikçi girdisinin ölçüm türü (ssh / mail / tls; NULL = port kuralı)
         patch("ALTER TABLE pqc_watch_hosts ADD COLUMN scan_kind VARCHAR(8)");
         // Uygulama katmanı satırları (istemli koşar, sonucu tarihiyle saklanır).
