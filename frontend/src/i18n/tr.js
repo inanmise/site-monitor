@@ -11766,6 +11766,8 @@ export const TR = {
   'dev.afterReportTitle':  'Hesabını korumak ister misin?',
   'dev.afterReportMsg':    'Bildirimin gönderildi. Şüpheli bir giriş varsa yapılacak ilk şey, tüm cihazlardaki kalıcı girişleri iptal etmek ve parolanı değiştirmektir.',
   'dev.afterReportMsgRef': 'Bildirimin gönderildi (referans: {0}). Şüpheli bir giriş varsa yapılacak ilk şey, tüm cihazlardaki kalıcı girişleri iptal etmek ve parolanı değiştirmektir.',
+  'dev.afterReportMsgDuplicate': 'Bu girişi daha önce bildirmiştin (referans: {0}); yeni bir bildirim gönderilmedi. Şüpheli bir giriş varsa yapılacak ilk şey, tüm cihazlardaki kalıcı girişleri iptal etmek ve parolanı değiştirmektir.',
+  'dev.reportDuplicate':   'Bu girişi zaten bildirmiştin — referans: {0}. Yeni bildirim gönderilmedi, ilk bildirimin geçerli.',
   'dev.afterReportRevoke': 'Hatırlanan girişleri iptal et',
   'dev.afterReportLater':  'Şimdi değil',
   'dev.changePasswordAction': 'Parolamı değiştir',

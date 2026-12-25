@@ -1210,7 +1210,13 @@ class AuthControllerTest {
                         .content("{\"auditId\":43}"))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"))
+                // bekleme süresi diğer 429'larla aynı biçimde (başlık + gövde); metin "kaydedildi" der, "yöneticiye ulaştı" demez
+                .andExpect(header().string("Retry-After", "3600"))
+                .andExpect(jsonPath("$.retry_after_seconds").value(3600))
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("kaydedildi")))
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("ulaştı"))));
 
         verify(loginIssueService, never()).save(any(), any(), any(), any(), any(), any(), any(), any(), any());
         verify(loginIssueMailService, never()).dispatchUserReport(any(), any(), any(), any(), any(),

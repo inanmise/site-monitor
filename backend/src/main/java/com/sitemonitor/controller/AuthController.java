@@ -268,6 +268,9 @@ public class AuthController {
     /** "Bu girişi ben yapmadım": kullanıcı başına saatlik YENİ bildirim sınırı (kayıtlı satırlardan sayılır, küme genelinde). */
     static final int MAX_LOGIN_DISPUTES_PER_HOUR = 10;
 
+    /** Saatlik sınır dolunca önerilen bekleme ({@code Retry-After} + {@code retry_after_seconds}) — sayım penceresi bir saat. */
+    static final int LOGIN_DISPUTE_RETRY_AFTER_SECONDS = 3600;
+
     /** Denetime yazılacak ad: sütuna sığacak şekilde kırpılır (≤ 100 karakterde AYNEN — bugünkü kayıt birebir). */
     static String auditName(String name) {
         return name == null || name.length() <= AUDIT_ACTOR_MAX ? name : name.substring(0, AUDIT_ACTOR_MAX);
@@ -1375,12 +1378,17 @@ public class AuthController {
         }
         if (loginIssueService.countLoginDisputesSince(user.getUsername(), java.time.Duration.ofHours(1))
                 >= MAX_LOGIN_DISPUTES_PER_HOUR) {
-            return ResponseEntity.status(429).body(Map.of("success", false, "code", "RATE_LIMITED",
-                    "error", com.sitemonitor.util.Msg.t(
-                            "Son bir saatte çok fazla şüpheli giriş bildirimi gönderildi. Bildirimleriniz yöneticiye "
-                                    + "ulaştı; acil bir durumda yöneticinize doğrudan başvurun ya da bir saat sonra tekrar deneyin.",
-                            "Too many suspicious sign-in reports in the last hour. Your reports have reached the "
-                                    + "administrator; for an emergency contact your administrator directly or try again in an hour.")));
+            // Metin "kaydedildi" der, "yöneticiye ulaştı" demez: yönetici adresi yoksa ya da günlük özet açıksa tekil posta
+            // gitmez (inceleme 2026-12-25). Bekleme süresi diğer 429'larla aynı biçimde: başlık + gövde alanı.
+            return ResponseEntity.status(429)
+                    .header("Retry-After", String.valueOf(LOGIN_DISPUTE_RETRY_AFTER_SECONDS))
+                    .body(Map.of("success", false, "code", "RATE_LIMITED",
+                            "retry_after_seconds", LOGIN_DISPUTE_RETRY_AFTER_SECONDS,
+                            "error", com.sitemonitor.util.Msg.t(
+                                    "Son bir saatte çok fazla şüpheli giriş bildirimi gönderildi. Bildirimleriniz kaydedildi; "
+                                            + "acil bir durumda yöneticinize doğrudan başvurun ya da bir saat sonra tekrar deneyin.",
+                                    "Too many suspicious sign-in reports in the last hour. Your reports were recorded; "
+                                            + "for an emergency contact your administrator directly or try again in an hour.")));
         }
 
         var a = row.get();

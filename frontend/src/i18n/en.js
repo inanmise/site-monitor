@@ -11750,6 +11750,8 @@ export const EN = {
   'dev.afterReportTitle':  'Protect your account?',
   'dev.afterReportMsg':    'Your report has been sent. If a sign-in looks wrong, the first things to do are clearing remembered sign-ins on every device and changing your password.',
   'dev.afterReportMsgRef': 'Your report has been sent (reference: {0}). If a sign-in looks wrong, the first things to do are clearing remembered sign-ins on every device and changing your password.',
+  'dev.afterReportMsgDuplicate': 'You reported this sign-in before (reference: {0}); no new report was sent. If a sign-in looks wrong, the first things to do are clearing remembered sign-ins on every device and changing your password.',
+  'dev.reportDuplicate':   'You already reported this sign-in — reference {0}. No new report was sent; your first report stands.',
   'dev.afterReportRevoke': 'Clear remembered sign-ins',
   'dev.afterReportLater':  'Not now',
   'dev.changePasswordAction': 'Change my password',

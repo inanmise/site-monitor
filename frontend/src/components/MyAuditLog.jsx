@@ -129,10 +129,14 @@ export default function MyAuditLog({ loginInfo = null, onChangePassword = null, 
     if (!ok) return
     const res = await api.me.reportSuspiciousLogin(row.id)
     if (!res?.success) { toast.error(res?.error || t('dev.reportFailed')); return }
-    toast.success(t('dev.reportDone'))
+    // Aynı giriş daha önce bildirildiyse (`duplicate: true`) "gönderildi" denmez; ilk bildirimin referansı gösterilir.
+    const duplicate = res.duplicate === true
+    if (duplicate) toast.info(t('dev.reportDuplicate', res.ref || '—'))
+    else toast.success(t('dev.reportDone'))
     const wantsRevoke = await showConfirm({
       title: t('dev.afterReportTitle'),
-      message: res.ref ? t('dev.afterReportMsgRef', res.ref) : t('dev.afterReportMsg'),
+      message: duplicate ? t('dev.afterReportMsgDuplicate', res.ref || '—')
+        : res.ref ? t('dev.afterReportMsgRef', res.ref) : t('dev.afterReportMsg'),
       confirmText: t('dev.afterReportRevoke'), cancelText: t('dev.afterReportLater'), variant: 'danger',
     })
     if (wantsRevoke) {
