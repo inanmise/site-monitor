@@ -209,6 +209,35 @@ function roundDigits({ int, frac }, scale) {
   return { int: i, frac: f.slice(0, end) }
 }
 
+/** Birim onayının (B2, 2026-12-25) en uzun metni — sunucudaki TechErrorScaleCheck.MAX_CHARS ile aynı. */
+export const SCALE_OK_MAX_CHARS = 100
+const SCALE_OK_SHAPE = /^-?\d+(?:\.\d+)?\|-?\d+(?:\.\d+)?$/
+
+/**
+ * Birim onayında saklanan sayının KANONİK metni — Java TechErrorScaleCheck.text ile birebir (tek doğruluk tablosu
+ * TechErrorScaleCheckTest.TEXT_TABLE): 6 ondalığa yarım yukarı, sondaki sıfırlar atılır, gruplama / üs yok, "-0" yok.
+ * Sayı değilse null.
+ */
+export function scaleText(x) {
+  if (typeof x !== 'number' || !Number.isFinite(x)) return null
+  if (x === 0) return '0'
+  const { int, frac } = roundDigits(shiftedDigits(x, 0), 6)
+  if (int === '0' && !frac) return '0'
+  return `${x < 0 ? '-' : ''}${int}${frac ? `.${frac}` : ''}`
+}
+
+/** "bu ay|geçen ay" onay metni (ikisi de sayıyken); aksi null. */
+export function scaleOkValue(cur, prev) {
+  const c = scaleText(cur)
+  const p = scaleText(prev)
+  return c != null && p != null ? `${c}|${p}` : null
+}
+
+/** Saklanan onay girdisinin biçimi doğru mu (dizgi, ≤ 100 karakter, "sayı|sayı")? */
+export function scaleOkWellFormed(s) {
+  return typeof s === 'string' && s.length <= SCALE_OK_MAX_CHARS && SCALE_OK_SHAPE.test(s)
+}
+
 /**
  * Basamakları dilin ondalık ayracıyla birleştirir — binlik GRUPLAMASI YOK (inceleme 2026-10-18: harften önceki gruplanmış
  * kısım "4.400M" geri okununca 4,4 milyon olurdu).
@@ -1519,6 +1548,9 @@ export function normalizeValues(values) {
     targets: { ...(values?.targets || {}) },
     // Kısaltmayla girilmiş sayıların üssü (2026-10-18): anahtar alan kimliği / issues.… / tables.…
     units: { ...(values?.units || {}) },
+    // Birim sorusu onayları (2026-12-25): alan kimliği → "<bu ay>|<geçen ay>" (scaleOkValue); taslakta kalmazsa yüklenen
+    // onay kaybolur ve soru geri gelir
+    scale_ok: { ...(values?.scale_ok || {}) },
   }
 }
 
@@ -1626,6 +1658,25 @@ export function canonicalValues(v, template = null) {
     if (n != null && abbreviable(n, e)) units[k] = e
   }
   if (Object.keys(units).length) out.units = units
+  // Birim onayı (B2, 2026-12-25): sunucudaki TechErrorScaleCheck.filter ile aynı süzgeç — biçimi doğru, şablonda sayı /
+  // yüzde olan ve bu ayın KANONİK değeriyle başlayan girdiler (geçen ay yarısını okurken scaleConfirmed denetler); girdi
+  // sayısı alan sayısını aşarsa hepsi düşer; boşsa anahtar hiç yazılmaz (onaysız raporun belgesi öncekiyle aynı)
+  const rawScale = v?.scale_ok
+  if (rawScale && typeof rawScale === 'object' && !Array.isArray(rawScale)) {
+    const entries = Object.entries(rawScale)
+    const tplFields = template ? allFields(template) : null
+    const scaleOk = {}
+    if (!tplFields || entries.length <= tplFields.length) {
+      for (const [k, s] of entries) {
+        if (!scaleOkWellFormed(s)) continue
+        if (tplFields && !tplFields.some((f) => f.id === k && (f.type === 'number' || f.type === 'percent'))) continue
+        const n = out.fields[k]
+        if (typeof n !== 'number' || !s.startsWith(`${scaleText(n)}|`)) continue
+        scaleOk[k] = s
+      }
+    }
+    if (Object.keys(scaleOk).length) out.scale_ok = scaleOk
+  }
   return out
 }
 

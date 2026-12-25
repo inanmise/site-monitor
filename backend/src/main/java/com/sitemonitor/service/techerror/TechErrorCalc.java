@@ -196,6 +196,17 @@ public final class TechErrorCalc {
                 }
             }
         }
-        return new Applied(TechErrorIssueShare.apply(t, v.withFields(fields)), statuses);
+        Values out = v.withFields(fields);
+        // B2 birim sorusunun onayı (2026-12-25): kullanılabilir hesabı olan alan sorulmaz (değeri sistemin) → onayı düşer;
+        // MANUAL / BAD_REF'te değer elle girilir, onay kalır
+        if (!out.scaleOk().isEmpty()) {
+            Map<String, String> keep = new LinkedHashMap<>();
+            for (var e : out.scaleOk().entrySet()) {
+                Status st = statuses.get(e.getKey());
+                if (st == null || st == Status.MANUAL || st == Status.BAD_REF) keep.put(e.getKey(), e.getValue());
+            }
+            if (keep.size() != out.scaleOk().size()) out = out.withScaleOk(keep);
+        }
+        return new Applied(TechErrorIssueShare.apply(t, out), statuses);
     }
 }

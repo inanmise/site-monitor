@@ -105,7 +105,15 @@ export function useSectionOpenValue(open, invalidCounts, readyCounts = null) {
     invalidCount: (id) => invalidCounts?.get(id) || 0,
     // Hazırlık rehberi (2026-11-20, B1): bölümdeki eksik / uyarı sayısı — kapalı başlıkta küçük rozet. `readyCounts` de
     // yalnız sayılar değişince yeni Map olmalı (her tuşta değil)
-    readyCount: (id) => readyCounts?.get(id) || 0,
+    // Değer sayı (eski çağıran) ya da `{ n, check }` (readinessCounts): `check` = o bölümdeki UYARI sayısı (B2 onayı, 2026-12-25)
+    readyCount: (id) => {
+      const x = readyCounts?.get(id)
+      return typeof x === 'number' ? x : (x?.n || 0)
+    },
+    readyCheck: (id) => {
+      const x = readyCounts?.get(id)
+      return typeof x === 'number' ? 0 : (x?.check || 0)
+    },
   }), [state, setOpen, openMany, closeMany, invalidCounts, readyCounts])
 }
 
@@ -164,6 +172,16 @@ const SIDE = 'flex min-h-[2.625rem] shrink-0 items-center'
 const SUB = 'flex flex-col gap-1.5 pb-3 pe-4'
 
 /**
+ * Kapalı bölüm başlığındaki hazırlık rozetinin metni: eksik (boş alan / yuva / konu cevabı) ile uyarı (B2 sorusu, eksik
+ * cümle…) ayrı söylenir — yalnız uyarısı kalan bölüm "eksik" demez (B2 onayı, 2026-12-25).
+ */
+export function sectionReadyText(t, missing, check) {
+  if (missing > 0 && check > 0) return t('te.ready.sectionBadgeBoth', missing, check)
+  if (check > 0) return t(check === 1 ? 'te.ready.sectionBadgeCheck.one' : 'te.ready.sectionBadgeCheck', check)
+  return t(missing === 1 ? 'te.ready.sectionBadge.one' : 'te.ready.sectionBadge', missing)
+}
+
+/**
  * Bölüm kartı. Başlık bir `h3` içindeki aç / kapat düğmesidir (WAI akordeon deseni); kopyalama ikonu başlığın kardeşi,
  * satırın sağında. `hint`: yalnız açıkken. `icon`: başlığın solunda (dekoratif, okun ardında). `headerEnd`: başlık
  * satırının sağı (ör. taşı / sil düğmeleri — kapalıyken de kullanılır). `toggleLabel`: düğmede başlık yerine gösterilecek
@@ -181,6 +199,7 @@ export function CollapsibleCard({
   const open = ctx ? ctx.isOpen(sectionId) : true
   const invalid = ctx && !open ? ctx.invalidCount(sectionId) : 0
   const ready = ctx && !open && typeof ctx.readyCount === 'function' ? ctx.readyCount(sectionId) : 0
+  const readyCheck = ready > 0 && typeof ctx.readyCheck === 'function' ? Math.min(ready, ctx.readyCheck(sectionId)) : 0
   const setOpen = ctx?.setOpen
   const copy = copyText === undefined ? title : copyText
   // `data-slot={undefined}` Card'ın kendi data-slot'unu siler (proje sıfırlaması `[data-slot] { border: 0 }`)
@@ -248,8 +267,8 @@ export function CollapsibleCard({
                   {/* Hazırlık rehberi (B1): eksik / uyarı sayısı — engellemez, yalnız söyler */}
                   {ready > 0 && (
                     <Badge variant="outline" className="w-fit rounded-md overflow-visible whitespace-normal border-warning/60"
-                      data-slot="te-section-ready" data-count={ready}>
-                      {t(ready === 1 ? 'te.ready.sectionBadge.one' : 'te.ready.sectionBadge', ready)}
+                      data-slot="te-section-ready" data-count={ready} data-check={readyCheck}>
+                      {sectionReadyText(t, ready - readyCheck, readyCheck)}
                     </Badge>
                   )}
                 </div>

@@ -97,24 +97,35 @@ public final class TechErrorValues {
      */
     public record Values(Map<String, Object> fields, Map<String, List<Issue>> issues, Map<String, String> texts,
                          Map<String, Map<String, Map<String, Object>>> tables, Map<String, Object> targets,
-                         Map<String, Integer> units) {
+                         Map<String, Integer> units, Map<String, String> scaleOk) {
+        public Values {
+            scaleOk = scaleOk == null ? Map.of() : scaleOk;
+        }
+
         public Values(Map<String, Object> fields, Map<String, List<Issue>> issues, Map<String, String> texts) {
-            this(fields, issues, texts, Map.of(), Map.of(), Map.of());
+            this(fields, issues, texts, Map.of(), Map.of(), Map.of(), Map.of());
+        }
+
+        /** Birim onaysız (2026-12-25 öncesi imza): {@code scaleOk} boş. */
+        public Values(Map<String, Object> fields, Map<String, List<Issue>> issues, Map<String, String> texts,
+                      Map<String, Map<String, Map<String, Object>>> tables, Map<String, Object> targets,
+                      Map<String, Integer> units) {
+            this(fields, issues, texts, tables, targets, units, Map.of());
         }
 
         /** Hedefsiz (2026-10-17 öncesi imza): {@code targets} boş. */
         public Values(Map<String, Object> fields, Map<String, List<Issue>> issues, Map<String, String> texts,
                       Map<String, Map<String, Map<String, Object>>> tables) {
-            this(fields, issues, texts, tables, Map.of(), Map.of());
+            this(fields, issues, texts, tables, Map.of(), Map.of(), Map.of());
         }
 
         /** Kısaltmasız (2026-10-18 öncesi imza): {@code units} boş. */
         public Values(Map<String, Object> fields, Map<String, List<Issue>> issues, Map<String, String> texts,
                       Map<String, Map<String, Map<String, Object>>> tables, Map<String, Object> targets) {
-            this(fields, issues, texts, tables, targets, Map.of());
+            this(fields, issues, texts, tables, targets, Map.of(), Map.of());
         }
 
-        public static Values empty() { return new Values(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of()); }
+        public static Values empty() { return new Values(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of()); }
 
         /**
          * Aynı değerler, başka alan haritasıyla ({@code targets} ve diğerleri korunur). Değeri kalmayan sayı alanının
@@ -129,7 +140,12 @@ public final class TechErrorValues {
                     if (!bare || f.get(e.getKey()) instanceof Number) u.put(e.getKey(), e.getValue());
                 }
             }
-            return new Values(f, issues, texts, tables, targets, u);
+            return new Values(f, issues, texts, tables, targets, u, TechErrorScaleCheck.keepWithValue(scaleOk, f));
+        }
+
+        /** Aynı değerler, başka birim onaylarıyla (B2 birim sorusu, 2026-12-25). */
+        public Values withScaleOk(Map<String, String> s) {
+            return new Values(fields, issues, texts, tables, targets, units, s);
         }
 
         /** Sayı alanının kısaltma üssü (yoksa null). */
@@ -222,6 +238,8 @@ public final class TechErrorValues {
         if (!v.targets().isEmpty()) m.put("targets", new LinkedHashMap<>(v.targets()));
         // Kısaltmayla girilmiş sayıların üssü (2026-10-18) — yoksa anahtar hiç yazılmaz (eski belgelerle bayt bayt aynı)
         if (!v.units().isEmpty()) m.put("units", new LinkedHashMap<>(v.units()));
+        // B2 birim sorusunun onayları (2026-12-25) — yoksa anahtar hiç yazılmaz (eski belgelerle bayt bayt aynı)
+        if (!v.scaleOk().isEmpty()) m.put("scale_ok", new LinkedHashMap<>(v.scaleOk()));
         return m;
     }
 
@@ -299,7 +317,7 @@ public final class TechErrorValues {
             }
         }
         Values out = new Values(fields, issues, texts, tables, targets,
-                units(root.get("units"), t, fields, issues, tables));
+                units(root.get("units"), t, fields, issues, tables), TechErrorScaleCheck.filter(root.get("scale_ok"), t, fields));
         if (strict && toJson(out).length() > MAX_JSON_CHARS) {
             throw bad("values", Msg.t("Rapor içeriği çok büyük (en çok 256 KB). Uzun açıklamaları kısaltın.",
                     "The report content is too large (at most 256 KB). Shorten the long descriptions."));

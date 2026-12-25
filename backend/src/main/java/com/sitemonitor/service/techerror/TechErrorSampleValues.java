@@ -212,7 +212,7 @@ public final class TechErrorSampleValues {
             }
             issues.put(s.id(), List.copyOf(next));
         }
-        return changed ? new Values(v.fields(), issues, v.texts(), v.tables(), v.targets(), v.units()) : v;
+        return changed ? new Values(v.fields(), issues, v.texts(), v.tables(), v.targets(), v.units(), v.scaleOk()) : v;
     }
 
     /**

@@ -1735,7 +1735,9 @@ public class TechErrorReportService {
         }
         // Kısaltma üssü (2026-10-18): yalnız değeri taşınan sayı yerinde kalır (aynı kimlik + tür; muaf / düşen değerle düşer)
         Values carried = new Values(fields, issues, texts, tables, targets);
-        return new Values(fields, issues, texts, tables, targets, TechErrorValues.units(before.units(), next, carried));
+        // B2 birim sorusunun onayı (2026-12-25): yalnız değeri aynı kimlik + türle taşınan sayı / yüzde alanında kalır
+        return new Values(fields, issues, texts, tables, targets, TechErrorValues.units(before.units(), next, carried),
+                TechErrorScaleCheck.filter(before.scaleOk(), next, fields));
     }
 
     /** Liste başlığı için kopyanın başlık kalıbı + dili (sütun sınırına sığdırılır). */

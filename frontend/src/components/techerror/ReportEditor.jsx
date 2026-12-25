@@ -43,8 +43,10 @@ import {
 import { bumpMailPreviewContent, mailPreviewContentRev } from './mailPreviewFetch.js'
 import RecipientsSummary from './RecipientsSummary.jsx'
 // Hazırlık rehberi (2026-11-20, B paketi): eksik / uyarı özeti, panel, onay özetleri; şablon onayında silineceklerin adları
-import { NextStepHint, ReadinessChip, ReadinessSheet, readinessConfirmText } from './ReadinessParts.jsx'
-import { approvalLockFingerprint, approvalLockState, isBlankReport, readinessKey, readinessTarget, reportReadiness } from './readinessModel.js'
+import { NextStepHint, ReadinessChip, ReadinessSheet, readinessConfirmText, readinessConfirmTitle } from './ReadinessParts.jsx'
+import {
+  approvalLockFingerprint, approvalLockState, isBlankReport, readinessCounts, readinessKey, readinessTarget, reportReadiness,
+} from './readinessModel.js'
 import TemplateLossList, { hasLossLists } from './TemplateLossList.jsx'
 // Kanal notları kartı (2026-11-20): hafif kabuk — görüntüleyici (react-markdown) kart İLK açıldığında tembel yüklenir
 import ChannelNotesCard from './notes/ChannelNotesCard.jsx'
@@ -637,7 +639,11 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
     markHot(blockOfFieldRef.current.get(id))
     setDraft((d) => {
       const units = withUnit(d.units, id, v == null ? null : exp)
-      return { ...d, fields: { ...d.fields, [id]: v }, ...(units === d.units ? {} : { units }) }
+      // Değer değişince birim sorusu onayı düşer (2026-12-25): onay "bu ay|geçen ay" metnine bağlıdır, yeni değer yeniden sorulur
+      const dropOk = d.scale_ok?.[id] != null && d.fields?.[id] !== v
+      let scaleOk = d.scale_ok
+      if (dropOk) { scaleOk = { ...d.scale_ok }; delete scaleOk[id] }
+      return { ...d, fields: { ...d.fields, [id]: v }, ...(units === d.units ? {} : { units }), ...(dropOk ? { scale_ok: scaleOk } : {}) }
     })
     clearServer((k) => k === `values.${id}`)
     if (v === false) {
@@ -648,6 +654,22 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
       }
     }
   }
+  /**
+   * Birim sorusu onayı (2026-12-25): "Evet, doğru" → alan kimliği → "<bu ay>|<geçen ay>" (scaleOkValue); null = onayı geri al.
+   * SABİT geri çağrı (alan kartları memo). Salt okunur / onay sürecinde kilitli raporda hiçbir şey yazılmaz.
+   */
+  const setScaleOk = useCallback((id, value) => {
+    if (readOnlyRef.current) return
+    markHot(blockOfFieldRef.current.get(id))
+    setDraft((d) => {
+      const cur = d.scale_ok?.[id] ?? null
+      if ((value ?? null) === cur) return d
+      const scaleOk = { ...(d.scale_ok || {}) }
+      if (value == null) delete scaleOk[id]
+      else scaleOk[id] = value
+      return { ...d, scale_ok: scaleOk }
+    })
+  }, [markHot])
   /** Raporun o aya özel hedefi (2026-10-17, 4b): boş = şablon hedefi (anahtar silinir, kayda gitmez). */
   const setTarget = (id, v) => {
     markHot(blockOfFieldRef.current.get(id))
@@ -1620,11 +1642,8 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
     recipientsReady?.approvalRequired, recipientsReady?.approverCount, recipientsReady?.teamEmailCount, recipientsReady?.teamEmailSet])
   const readinessRef = useRef(readiness)
   readinessRef.current = readiness
-  const readyKey = readinessKey(readiness?.bySection)
-  const readyCounts = useMemo(() => new Map(readyKey ? readyKey.split('|').map((p) => {
-    const i = p.lastIndexOf(':')
-    return [p.slice(0, i), Number(p.slice(i + 1))]
-  }) : []), [readyKey])
+  const readyKey = readinessKey(readiness?.bySection, readiness?.checkBySection)
+  const readyCounts = useMemo(() => readinessCounts(readyKey), [readyKey])
   const sectionCtx = useSectionOpenValue(openState, invalidCounts, readyCounts)
   // Hata YENİ gelen bölüm kendiliğinden açılır (sunucunun alan hatası, kapalı bölümdeki bağlı alan)
   const errSections = useRef(new Set())
@@ -2415,7 +2434,8 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
         if (s.kind === 'metrics') {
           return <MetricsBlock key={key} section={s} values={vals} resolve={resolve} uiLang={uiLang} previous={data.previous}
             readOnly={readOnly} errors={fieldErrors} onField={fieldOnChange} onFieldError={setFieldError} templateFields={tplFields}
-            calc={hot ? calc : viewCalc} onTarget={targetOnChange} outageConflict={hot ? outageConflict : viewOutageConflict} />
+            calc={hot ? calc : viewCalc} onTarget={targetOnChange} outageConflict={hot ? outageConflict : viewOutageConflict}
+            onScaleOk={setScaleOk} />
         }
         if (s.kind === 'issues') {
           return <IssuesBlock key={key} section={s} template={tpl} list={vals.issues?.[s.id] || NO_ISSUES} units={vals.units}
@@ -2433,7 +2453,7 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
             month={report?.month} resolve={resolve} readOnly={readOnly} errors={fieldErrors} onText={textOnChange} onClearText={textOnClear}
             embedded={embeddedBySid.get(s.id) || NO_ISSUES} fieldValues={vals} uiLang={uiLang} previous={data.previous}
             onField={fieldOnChange} onFieldError={setFieldError} templateFields={tplFields} calc={hot ? calc : viewCalc} onTarget={targetOnChange}
-            outageConflict={hot ? outageConflict : viewOutageConflict} />
+            outageConflict={hot ? outageConflict : viewOutageConflict} onScaleOk={setScaleOk} />
         }
         if (s.kind === 'table') {
           return <TableBlock key={key} section={s} values={vals} resolve={resolve} uiLang={uiLang} tplLang={tpl?.lang} readOnly={readOnly}
@@ -2495,6 +2515,7 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
         onConfirm={confirmSend} onCancel={() => { if (busy !== 'send') setSendDialog(null) }}
         // Hazırlık özeti (B1): eksik varsa pencerede söylenir — gönderimi engellemez
         readinessText={sendDialog ? readinessConfirmText(readiness, t, 'send') : null}
+        readinessTitle={sendDialog ? readinessConfirmTitle(readiness, t) : null}
         onEdit={(v) => {
           if (typeof v === 'string') ccCarry.current = v
           if (sendDialog?.error) setSendDialog((d) => (d ? { ...d, error: null } : d))

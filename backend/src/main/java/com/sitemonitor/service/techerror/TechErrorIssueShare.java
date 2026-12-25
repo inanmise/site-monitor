@@ -102,7 +102,7 @@ public final class TechErrorIssueShare {
             out.put(s.id(), List.copyOf(next));
         }
         if (out == null) return v;
-        return new Values(v.fields(), out, v.texts(), v.tables(), v.targets(), v.units());
+        return new Values(v.fields(), out, v.texts(), v.tables(), v.targets(), v.units(), v.scaleOk());
     }
 
     private static boolean sameNumber(Number a, Number b) {
