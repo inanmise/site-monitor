@@ -18,8 +18,8 @@ import { cn } from '@/lib/utils'
  * tam değer `title` ile görünür. Uzun değer (40 karakterlik SHA gibi boşluksuz metin) kutusundan TAŞMAZ: kap
  * `max-w-full min-w-0`, metin `break-all` (2026-09-27, sürüm penceresinde commit dışarı taşıyordu).
  *
- * `buttonClassName` / `codeClassName` (isteğe bağlı, 2026-09-28): kopya düğmesine / değer kutusuna ek sınıf — ör. telefonda
- * 40 px dokunma hedefi (`max-sm:size-10`) ya da uzun parmak izinde normal kalınlık. Verilmezse görünüm aynı.
+ * `buttonClassName` / `codeClassName` (isteğe bağlı, 2026-09-28): kopya düğmesine / değer kutusuna ek sınıf — ör.
+ * uzun parmak izinde normal kalınlık. Dokunmatikte (pointer-coarse) düğme varsayılan olarak 40 px (2026-12-25 — tablette 24 px'ti).
  */
 export default function CopyableRef({ value, display, copyLabel, copiedLabel, className = '', buttonClassName, codeClassName }) {
   const [copied, setCopied] = useState(false)
@@ -43,7 +43,7 @@ export default function CopyableRef({ value, display, copyLabel, copiedLabel, cl
         type="button"
         variant="ghost"
         size="icon-xs"
-        className={cn('shrink-0 text-muted-foreground hover:text-primary', buttonClassName)}
+        className={cn('shrink-0 text-muted-foreground hover:text-primary pointer-coarse:size-10', buttonClassName)}
         onClick={onCopy}
         aria-label={copied ? copiedLabel : copyLabel}
         title={copied ? copiedLabel : copyLabel}

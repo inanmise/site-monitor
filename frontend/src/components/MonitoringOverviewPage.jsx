@@ -532,7 +532,7 @@ export default function MonitoringOverviewPage() {
               {/* Telefonda 2 sütunlu ızgara (arama tam satır, seçiciler ikişer), ≥ 640 px sarmalı tek satır. NativeSelect
                   sarmalayıcısı `w-fit` → kap `[&>*]:w-full` ile genişletilir (yoksa en uzun seçenek kadar kalır). */}
               <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
-                <InputGroup className="col-span-2 w-full sm:w-auto sm:max-w-xs sm:flex-1">
+                <InputGroup className="col-span-2 w-full sm:w-auto sm:min-w-56 sm:max-w-xs sm:flex-1">
                   <InputGroupInput value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('mo.searchPlaceholder')} aria-label={t('mo.search')} data-page-search="" />
                   <InputGroupAddon><Search aria-hidden="true" className="size-4" /></InputGroupAddon>
                 </InputGroup>

@@ -14,6 +14,7 @@ import { mailPreviewSrcDoc, MAIL_PREVIEW_SANDBOX } from '../../utils/mailPreview
 import { sendOutcome, historyBadge } from './reportSendStatus.js'
 import { Button } from '@/components/shadcn/button'
 import { Badge } from '@/components/shadcn/badge'
+import { BADGE_WRAP } from '../ui/badgeWrap.js'
 import { Input } from '@/components/shadcn/input'
 import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table'
@@ -299,7 +300,7 @@ export default function CertInventoryReportSettings() {
           {(status.owner_recipients ?? []).length === 0
             ? <span className="text-xs text-muted-foreground">{t('cir.autoRecipientsEmpty')}</span>
             : (status.owner_recipients ?? []).map(r => (
-                <Badge key={r.email} variant="outline" className="max-w-full gap-1.5 font-normal whitespace-normal break-all">
+                <Badge key={r.email} variant="outline" className={`${BADGE_WRAP} gap-1.5 font-normal break-all`}>
                   <strong className="font-semibold">{r.team}</strong>
                   <span aria-hidden="true" className="text-muted-foreground">·</span>
                   {r.email}

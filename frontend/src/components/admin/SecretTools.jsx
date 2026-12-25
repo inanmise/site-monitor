@@ -138,7 +138,7 @@ function SecretRow({ row, left, onToggle, t }) {
                 {open ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
                 {open ? t('secret.hideShort') : t('secret.showShort')}
               </Button>
-              <CopyButton value={row.value ?? ''} size={15} buttonSize="icon-sm" className="max-sm:size-10"
+              <CopyButton value={row.value ?? ''} size={15} buttonSize="icon-sm" className="max-sm:size-10 pointer-coarse:size-10"
                 label={t('a11y.rowAction', t('secret.copyValue'), row.label)}
                 copiedLabel={t('a11y.rowAction', t('secret.copied'), row.label)} />
             </ItemActions>
@@ -315,7 +315,7 @@ export default function SecretTools() {
         <Field className="mb-0" hint={hint} hintTone={padded ? 'warn' : undefined}
           label={<><KeyRound size={13} aria-hidden="true" />{helpLabel(t('secret.keyLabel'), 'help.secret.key')}</>}>
           {({ id, describedBy }) => (
-            <InputGroup className="max-sm:h-11">
+            <InputGroup className="max-sm:h-11 pointer-coarse:h-11">
               <InputGroupInput id={id} aria-describedby={describedBy} type={showKey ? 'text' : 'password'} value={key}
                 autoComplete="new-password" data-1p-ignore data-lpignore="true" data-form-type="other"
                 spellCheck={false} autoCapitalize="off" autoCorrect="off" translate="no"
@@ -324,11 +324,11 @@ export default function SecretTools() {
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); verify(key) } }} />
               <InputGroupAddon align="inline-end">
                 {key && (
-                  <InputGroupButton size="icon-sm" className="max-sm:size-10" aria-label={t('secret.clearKey')} onClick={clearKey}>
+                  <InputGroupButton size="icon-sm" className="max-sm:size-10 pointer-coarse:size-10" aria-label={t('secret.clearKey')} onClick={clearKey}>
                     <X aria-hidden="true" />
                   </InputGroupButton>
                 )}
-                <InputGroupButton size="icon-sm" className="max-sm:size-10" aria-pressed={showKey}
+                <InputGroupButton size="icon-sm" className="max-sm:size-10 pointer-coarse:size-10" aria-pressed={showKey}
                   aria-label={showKey ? t('secret.hideKey') : t('secret.showKey')} onClick={() => setShowKey((v) => !v)}>
                   {showKey ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
                 </InputGroupButton>
@@ -404,7 +404,7 @@ export default function SecretTools() {
           {genKey && (
             <div data-slot="secret-generated" className="flex min-w-0 flex-col gap-1.5">
               <span className="text-xs font-semibold text-muted-foreground">{t('secret.genLabel')}</span>
-              <CopyableRef value={genKey} buttonClassName="max-sm:size-10" codeClassName="px-2 py-1 font-medium"
+              <CopyableRef value={genKey} buttonClassName="max-sm:size-10 pointer-coarse:size-10" codeClassName="px-2 py-1 font-medium"
                 copyLabel={t('a11y.rowAction', t('secret.copy'), t('secret.genLabel'))} copiedLabel={t('secret.copied')} />
               <p className="text-xs text-muted-foreground">{t('secret.genHint')}</p>
             </div>
@@ -414,7 +414,7 @@ export default function SecretTools() {
         {info?.dev_default_key && (
           <SettingsSection title={t('secret.devTitle')} description={t('secret.devDesc')} contentClassName="flex flex-col gap-1.5">
             <span className="text-xs font-semibold text-muted-foreground">{t('secret.devKeyLabel')}</span>
-            <CopyableRef value={info.dev_default_key} buttonClassName="max-sm:size-10" codeClassName="px-2 py-1 font-medium"
+            <CopyableRef value={info.dev_default_key} buttonClassName="max-sm:size-10 pointer-coarse:size-10" codeClassName="px-2 py-1 font-medium"
               copyLabel={t('a11y.rowAction', t('secret.copy'), t('secret.devKeyLabel'))} copiedLabel={t('secret.copied')} />
           </SettingsSection>
         )}

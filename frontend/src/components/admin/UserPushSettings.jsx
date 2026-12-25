@@ -145,10 +145,10 @@ function Section({ id, title, open, onToggle, help, description, className = '',
         <CardHeader className="flex items-center gap-1.5 px-4 py-2">
           <CollapsibleTrigger asChild>
             <Button type="button" variant="ghost" data-section-toggle={id}
-              className="h-auto min-w-0 flex-1 justify-start gap-2 px-1 py-1 text-[1.02em] font-bold hover:bg-transparent hover:text-primary dark:hover:bg-transparent">
+              className="h-auto min-w-0 flex-1 justify-start gap-2 px-1 py-1 text-left text-[1.02em] font-bold whitespace-normal hover:bg-transparent hover:text-primary dark:hover:bg-transparent pointer-coarse:min-h-10">
               <ChevronDown aria-hidden="true"
                 className={cn('text-muted-foreground transition-transform motion-reduce:transition-none', !open && '-rotate-90')} />
-              <span className="truncate">{title}</span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
             </Button>
           </CollapsibleTrigger>
           {help}
@@ -810,7 +810,7 @@ export default function UserPushSettings() {
       {/* ── Başlık (SettingsHeader) + KPI şeridi ── */}
       <SettingsHeader icon={BellRing} title={t('userpush.title')} description={t('userpush.desc')}
         actions={(
-          <Button type="button" variant="outline" size="sm" className="flex-none" onClick={() => setAllSections(!allOpen)}>
+          <Button type="button" variant="outline" size="sm" className="flex-none pointer-coarse:h-10" onClick={() => setAllSections(!allOpen)}>
             {allOpen ? t('userpush.collapseAll') : t('userpush.expandAll')}
           </Button>
         )}>
@@ -837,11 +837,11 @@ export default function UserPushSettings() {
                     {winName}
                   </Button>
                   <span className="relative z-10 flex items-baseline gap-1 self-start">
-                    <Button type="button" variant="ghost" size="xs" className="h-auto px-1 py-0 text-[1.25em] font-bold text-success hover:text-success"
+                    <Button type="button" variant="ghost" size="xs" className="h-auto px-1 py-0 text-[1.25em] font-bold text-success hover:text-success pointer-coarse:min-h-10 pointer-coarse:min-w-10"
                       aria-label={t('a11y.rowAction', winName, `SENT ${c.SENT || 0}`)}
                       onClick={(e) => { e.stopPropagation(); pickWindow(key, 'SENT') }}>{c.SENT || 0}</Button>
                     <small className="mr-2 text-[0.68em] text-muted-foreground">SENT</small>
-                    <Button type="button" variant="ghost" size="xs" className="h-auto px-1 py-0 text-[1.25em] font-bold text-destructive hover:text-destructive"
+                    <Button type="button" variant="ghost" size="xs" className="h-auto px-1 py-0 text-[1.25em] font-bold text-destructive hover:text-destructive pointer-coarse:min-h-10 pointer-coarse:min-w-10"
                       aria-label={t('a11y.rowAction', winName, `FAILED ${c.FAILED || 0}`)}
                       onClick={(e) => { e.stopPropagation(); pickWindow(key, 'FAILED') }}>{c.FAILED || 0}</Button>
                     <small className="text-[0.68em] text-muted-foreground">FAILED</small>

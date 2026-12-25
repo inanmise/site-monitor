@@ -780,7 +780,7 @@ export default function SqlPlayground() {
     const resultCount = art.result && !art.result.error && !art.result.cancelled ? (art.result.rowCount ?? art.result.rows?.length ?? 0) : null
     body = (
       <Tabs value={phoneTab} onValueChange={setPhoneTab} className="gap-3">
-        <TabsList aria-label={t('sql.pg.sections')} className="grid h-11 w-full grid-cols-3">
+        <TabsList aria-label={t('sql.pg.sections')} className="grid h-12! w-full grid-cols-3">
           <TabsTrigger value="editor" className="h-full"><FileCode2 /> {t('sql.ed.tab')}</TabsTrigger>
           <TabsTrigger value="results" className="h-full">
             <ListTree /> {t('sql.res.tab')}

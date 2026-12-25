@@ -231,7 +231,7 @@ export default function CertHealthPanel({ domain, canRefresh = true, canConfirm 
         {issueCount > 0 && (
           <Button type="button"
             variant={onlyIssues ? 'default' : 'secondary'} size="sm"
-            aria-pressed={onlyIssues}
+            aria-pressed={onlyIssues} className="pointer-coarse:h-10"
             onClick={() => setOnlyIssues(v => !v)}>
             <TriangleAlert size={13} />
             {onlyIssues ? t('hlth.showAll') : t('hlth.onlyIssues', issueCount)}
@@ -239,7 +239,7 @@ export default function CertHealthPanel({ domain, canRefresh = true, canConfirm 
         )}
 
         {canRefresh && (
-          <Button type="button" variant="secondary" size="sm" className="hlth-refresh"
+          <Button type="button" variant="secondary" size="sm" className="hlth-refresh pointer-coarse:h-10"
             onClick={refresh} disabled={refreshing}>
             <RefreshCw size={13} className={refreshing ? 'hlth-spin' : undefined} />
             {refreshing ? t('hlth.checking') : t('hlth.checkNow')}

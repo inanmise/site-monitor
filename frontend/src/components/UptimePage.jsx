@@ -313,7 +313,7 @@ export default function UptimePage() {
   }
   const statusKey = (status) => (status === 'up' ? 'up' : status === 'down' ? 'down' : 'unknown')
   // Kart meta satırındaki grup/etiket düğmesi (eski .inv-tag): tıklayınca o değere süzer.
-  const META_CHIP = 'h-auto gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium'
+  const META_CHIP = 'relative h-auto gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2.5'
 
   return (
     <div className="upt-page">

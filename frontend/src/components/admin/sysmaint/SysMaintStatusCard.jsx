@@ -73,7 +73,7 @@ export default function SysMaintStatusCard({ current, impact, offsetMs = 0, busy
           </div>
           {onRefresh && (
             <Button type="button" variant="ghost" size="sm" onClick={onRefresh} aria-busy={refreshing || undefined}
-              className="min-h-10 self-start sm:min-h-9">
+              className="min-h-10 self-start sm:min-h-9 pointer-coarse:min-h-10">
               <RefreshCw aria-hidden="true" className={cn(refreshing && 'animate-spin motion-reduce:animate-none')} />{t('sysmaint.refresh')}
             </Button>
           )}
