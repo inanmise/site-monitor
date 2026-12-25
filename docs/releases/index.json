@@ -1,9 +1,51 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T22:55:42Z",
+  "generatedAt": "2026-12-25T04:44:32Z",
   "repo": "inanmise/site-monitor",
-  "count": 946,
+  "count": 947,
   "releases": [
+    {
+      "version": "20.276.0",
+      "tag": "v20.276.0",
+      "releasedAt": "2026-12-25T04:44:22Z",
+      "commit": "2b87cadedceb9016242d78741943925b1f08a5d1",
+      "prevVersion": "20.275.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "kuantum",
+          "breaking": false,
+          "sha": "8b28266a",
+          "subject": "K-B inceleme düzeltmeleri — port penceresinin vekil / IP sürümü, MX sayımı, PQ adı, MX çözücüsü, yuva bırakma"
+        },
+        {
+          "type": "style",
+          "scope": "kuantum",
+          "breaking": false,
+          "sha": "e2800832",
+          "subject": "yeni SSH ve e-posta sonda dosyaları LF satır sonuna çevrildi"
+        },
+        {
+          "type": "feat",
+          "scope": "kuantum",
+          "breaking": false,
+          "sha": "673f9c12",
+          "subject": "SSH ve e-posta sunucularında kuantum dayanıklı anahtar değişimi denetimi"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.275.0",
       "tag": "v20.275.0",
