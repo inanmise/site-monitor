@@ -2842,8 +2842,9 @@ body[data-sticky-bar] .app-body { padding-bottom: 12px; }
 
 
 /* ── "Sizin için — bugün" paneli (dashboard üstü, 2026-09-12 #3) ───────────────────────────── */
-.today { border: 1px solid var(--border); border-radius: 12px; background: var(--bg-surface); margin: 0 0 16px; }
-.today--clear { border-color: #86efac; }
+/* 2026-12-25: kenar / köşe / zemin TodayPanel'deki Tailwind sınıflarında (İstatistikler şeridiyle aynı kart dili);
+   App.css katmansız olduğundan burada yazılsa Tailwind'i ezerdi — burada yalnız alt boşluk kalır. */
+.today { margin: 0 0 16px; }
 .today-head { width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: none; border: 0;
   color: var(--text); font: inherit; font-weight: 600; cursor: pointer; text-align: left; border-radius: 12px; }
 .today-head:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }

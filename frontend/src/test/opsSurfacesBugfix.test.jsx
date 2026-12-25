@@ -142,6 +142,7 @@ describe('UIM-36 — ham kodlar yerine etiketler', () => {
   })
   it('Bugün paneli açık alarm satırı: seviye ve tür etiketli', async () => {
     localStorage.setItem('site-monitor-lang', 'tr')
+    localStorage.setItem('today-panel-open', 'false')   // 2026-12-25: konu varken varsayılan açık — test kapalıdan açar
     api.me.today.mockResolvedValue({ success: true, data: {
       certs: { count: 0, items: [] },
       alerts: { count: 1, critical: 1, items: [{ id: 9, domain: 'down.example.com', type: 'HTTP_DOWN', level: 'CRITICAL', acknowledged: false }] },

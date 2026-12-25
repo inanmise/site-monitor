@@ -13288,6 +13288,8 @@ export const TR = {
   'today.title': 'Sizin için — bugün',
   'today.clear': 'Bugün ilgilenilecek bir şey yok',
   'today.summary': '{0} konu ilgi bekliyor',
+  // Kapalı başlık özet çiplerinin fazlalığı (2026-12-25, ui/SectionSummaryChips)
+  'stats.chipsMore': '+{0} daha',
   'today.go': 'Tümünü gör',
   'today.goPage': 'Sayfaya git',
   'today.search': 'Listede ara…',

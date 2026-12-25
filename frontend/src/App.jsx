@@ -50,6 +50,8 @@ import {
   serverOffset,
 } from './utils/systemMaintenance.js'
 import { OWNER_KEY, claimPersonalStorage, clearPersonalStorage, storageOwner } from './utils/personalStorage.js'
+import { useRememberedOpen } from './hooks/useRememberedOpen.js'
+import { dashboardStatsChips } from './components/ui/sectionSummary.js'
 // Bekleyen sunucu çıkışı (2026-10-22, UIM-1): /logout düşse de istemci oturumu kapatır; sunucu çıkışı sonra yeniden denenir
 import {
   clearIdleRemembered, clearLogoutPending, idleRememberedFresh, isLogoutPending, markIdleRemembered, markLogoutPending, pendingLogoutKeepsRemember, settlePendingLogout, startPendingLogoutRetry,
@@ -610,7 +612,12 @@ export default function App() {
   // İstatistik takım listesinin durumu (2026-11-13): loading | failed | ok — matris "yükleniyor" ile "okunamadı"yı ayırsın
   const [teamStatsStatus, setTeamStatsStatus] = useState('loading')
   const [weakAlgStats, setWeakAlgStats] = useState(null)
-  const [statsVisible, setStatsVisible] = useState(false)
+  // Pano istatistik şeridi (2026-12-25, kullanıcı: "istatistikler alanını daha görünür hâle getirelim"): seçim yoksa AÇIK;
+  // kullanıcının aç/kapa seçimi kişisel depoda (`sm.stats.open.dashboard`, çıkışta silinir). Giriş / açılışta başka
+  // kullanıcının seçimi okunmasın diye claimPersonalStorage'dan SONRA resync.
+  const [statsVisible, setStatsVisible, resyncStatsVisible] = useRememberedOpen('dashboard', true)
+  // Kapalı şeridin özet çipleri (toplam · kritik · uyarılı · süresi geçmiş); stats yokken boş → ipucu (asla "0")
+  const dashStatsChips = useMemo(() => dashboardStatsChips(stats, t), [stats, t])
   const [selfPwdModalOpen, setSelfPwdModalOpen] = useState(false)
   const [mustChangePwd, setMustChangePwd] = useState(false)
   // Kişisel tercihler (2026-10-02, öneri 23): girişten sonra BİR KEZ yüklenir, ilk boyamayı bekletmez; favoriler, açılış
@@ -749,6 +756,7 @@ export default function App() {
       if (res?.success) {
         prefsMigrateRef.current = sameStorageOwner(res.username)   // öneri 23: claim'den ÖNCE okunur
         claimPersonalStorage(res.username)   // B9: başka kullanıcının tarayıcıda kalan kişisel kayıtları silinir
+        resyncStatsVisible()   // istatistik şeridi: bu kullanıcının saklı seçimi (ya da varsayılan açık)
         setUser(res.username)
         setSystemRole(res.system_role || 'USER')
         setGlobalAdmin(!!res.global_admin)
@@ -1891,6 +1899,7 @@ export default function App() {
     landingRef.current = { eligible: landingEligibleFromUrl(), done: false }
     setTab(initialTabOrNotFound() || 'dashboard')
     setUser(userData.username)
+    resyncStatsVisible()   // claim'den sonra: bu kullanıcının saklı istatistik seçimi
     coldViewRef.current = { eligible: searchHasOnlyTab(window.location.search), done: false, tab: initialTabFromUrl() }
     setSystemRole(userData.system_role || 'USER')
     setGlobalAdmin(!!userData.global_admin)
@@ -2433,7 +2442,7 @@ export default function App() {
             <div className="stats-section" data-tour="dash-stats">
               {/* shadcn Collapsible (ui/CollapsibleSection) — eski el yapımı div.stats-collapse-bar[role=button] */}
               <CollapsibleSection open={statsVisible} onOpenChange={setStatsVisible}
-                icon={BarChart3} label={t('app.statistics')} hint={t('app.expandStats')}
+                icon={BarChart3} label={t('app.statistics')} hint={t('app.expandStats')} summary={dashStatsChips}
                 toggleLabel={statsVisible ? t('app.collapseStats') : t('app.expandStats')}
                 triggerClassName="mb-2" contentClassName="pt-1">
                 <StatsPanel stats={stats} visible={statsVisible}

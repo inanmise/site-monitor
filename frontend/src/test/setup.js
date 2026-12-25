@@ -99,7 +99,9 @@ beforeEach(() => {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i)
       // + düzen tercihleri (2026-12-24): "Ayrıntılı döküm ve trend" açık / kapalı ve trend kipi bir testten ötekine taşınmasın
-      if (k && (k.startsWith('sm.ih.draft.') || k === 'sm.ih.analysisOpen' || k === 'sm.ih.trendMode')) doomed.push(k)
+      // + İstatistikler şeridinin hatırlanan aç/kapa seçimi (2026-12-25, `sm.stats.open.<sayfa>`)
+      if (k && (k.startsWith('sm.ih.draft.') || k === 'sm.ih.analysisOpen' || k === 'sm.ih.trendMode'
+        || k.startsWith('sm.stats.open.'))) doomed.push(k)
     }
     doomed.forEach((k) => localStorage.removeItem(k))
   } catch { /* depolama yok */ }

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useId, useMemo, useState } from 'react'
 import { CalendarClock, Siren, CalendarDays, ArrowRight, ChevronDown, Sparkles, Activity, Gauge, BellOff, Globe, MailX, ShieldAlert, PauseCircle, CheckCircle2 } from 'lucide-react'
 import { api } from '../api/client'
 import { useT } from '../i18n/index.jsx'
@@ -18,6 +18,9 @@ import { Badge } from '@/components/shadcn/badge'
 import { Card as UiCard } from '@/components/shadcn/card'
 import { Skeleton } from '@/components/shadcn/skeleton'
 import { cn } from '@/lib/utils'
+import SectionSummaryChips from './ui/SectionSummaryChips.jsx'
+import { SECTION_ICON_TILE, SECTION_LABEL, SECTION_CHEVRON_BOX } from './ui/CollapsibleSection.jsx'
+import { BADGE_WRAP } from './ui/badgeWrap.js'
 
 // Kart tonu (ok|warn|bad|info) — başlık simgesi ve sayı rozetinin rengi. Kartta SOL RENK ŞERİDİ YOK (kullanıcı kuralı
 // 2026-09-26; eski .today-card--* border-left'i). Test kancası: `data-slot="today-card"` + `data-tone`.
@@ -28,13 +31,52 @@ const TONE_BADGE = {
   bad: 'bg-destructive/10 text-destructive dark:bg-destructive/20',
   info: 'bg-primary/10 text-primary dark:bg-primary/20',
 }
+// Kart tonu → özet çipi / başlık rozeti tonu (ui/SectionSummaryChips ailesi)
+const CHIP_TONE = { ok: 'success', warn: 'warning', bad: 'danger', info: 'info' }
+const TONE_RANK = { ok: 0, info: 1, warn: 2, bad: 3 }
+
+/** Açık/kapalı tercihi (mirrored kullanıcı tercihi `today-panel-open`): true | false | null (seçim yok / okunamadı). */
+const TODAY_OPEN_KEY = 'today-panel-open'
+function readTodayOpen() {
+  try { const v = localStorage.getItem(TODAY_OPEN_KEY); return v === 'true' ? true : v === 'false' ? false : null } catch { return null }
+}
+
+/**
+ * Kartların tonu ve sayısı — başlık rozeti ve kapalı başlığın çipleri ile kart ızgarası AYNI kuralı okur (2026-12-25).
+ * Sayısı 0 olan kart listede yer almaz. Sıra = ızgara sırası.
+ */
+export function todayCards(data, t) {
+  if (!data) return []
+  const alertsHidden = data.alerts?.visible === false
+  const certs = data.certs || {}, alerts = alertsHidden ? {} : (data.alerts || {}), weekly = data.weekly || {}
+  const flapping = data.flapping || {}, slow = data.slow || {}, stale = data.stale || {}, domains = data.domains || {}
+  const notif = data.notifications || {}, health = data.health || {}, quiet = data.quiet || {}
+  const rows = [
+    ['certs', t('today.certs'), certs.count, certs.expired > 0 ? 'bad' : 'warn'],
+    ['alerts', t('today.alerts'), alerts.count, alerts.critical > 0 ? 'bad' : 'warn'],
+    ['flapping', t('today.flapping'), flapping.count, 'warn'],
+    ['slow', t('today.slow'), slow.count, 'warn'],
+    ['stale', t('today.stale'), stale.count, 'warn'],
+    ['domains', t('today.domains'), domains.count, domains.expired > 0 ? 'bad' : 'warn'],
+    ['notifications', t('today.notif'), notif.count, 'bad'],
+    ['health', t('today.health'), health.count, health.critical > 0 ? 'bad' : 'warn'],
+    ['quiet', t('today.quiet'), quiet.count, quiet.paused_long > 0 || quiet.exceptions > 0 ? 'warn' : 'info'],
+    // Haftalık rapor: başlıktaki toplam `weekly.missing`'i her durumda sayar → çip de aynı kuralla
+    ['weekly', t('today.weekly', weekly.week), weekly.missing, 'warn'],
+  ]
+  return rows
+    .filter(([, , count]) => typeof count === 'number' && count > 0)
+    .map(([key, title, count, tone]) => ({ key, title, count, tone }))
+}
 
 /**
  * "Sizin için — bugün" (2026-09-12, zenginleştirme #3): dashboard'un üstünde kartlar —
  * 30 gün altı sertifika · açık alarm · bu haftanın raporu · ve dört İZLEME kartı (2026-09-19, zayıf-algoritma
  * istisnası kartının yerine, kullanıcı seçimi): kararsız · yavaşlayan · sessiz/bayat · alan adı kaydı dolan;
  * ikinci tur: teslim edilemeyen bildirim (24 sa) · sertifika sağlık bulguları. Her kart doğru sayfaya süzülmüş bağlantı. Hepsi sıfırsa tek satır yeşil "bugün ilgilenilecek bir şey yok".
- * 2 dk'da bir görünürken tazelenir; VARSAYILAN KAPALI, açık/kapalı tercihi localStorage'da.
+ * 2 dk'da bir görünürken tazelenir; açık/kapalı tercihi localStorage'da (`today-panel-open`); seçim yoksa ilgilenilecek
+ * bir şey varken AÇIK, her şey temizken kapalı (2026-12-25 — önceden her zaman kapalıydı). Kapalı başlık kart başına
+ * sayı çiplerini ve en kötü tonu taşıyan sayı rozetini gösterir (İstatistikler şeridiyle aynı görsel dil).
  * 2026-09-23: "Susturulmuş ve bakımda" kartı (süren/yaklaşan bakım · duraklatılmış izleme · dolacak istisna) ve
  * "dünden bugüne": kart sayısının yanında dün bu saate göre ▲/▼ fark (sunucu `prev`), başlığın altında son 24 saat şeridi.
  */
@@ -46,12 +88,13 @@ const TONE_BADGE = {
 function TodayPanelSkeleton({ label }) {
   return (
     <section data-slot="today-skeleton" aria-label={label} aria-busy="true"
-      className="mb-4 rounded-[12px] border bg-(--bg-surface)">
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3.5 py-2.5 sm:flex-nowrap">
-        <Skeleton className="size-4 shrink-0 rounded-full" />
+      className="mb-4 rounded-[10px] border border-border bg-card shadow-xs">
+      <div className="flex min-h-11 flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 py-2.5 sm:px-4">
+        <Skeleton className="size-8 shrink-0 rounded-md" />
         <Skeleton className="h-5 w-40 max-w-[50%] flex-1 sm:flex-none" />
-        <Skeleton className="order-3 h-[18px] w-full sm:order-none sm:w-auto sm:flex-1" />
-        <Skeleton className="size-4 shrink-0" />
+        <Skeleton className="h-6 w-8 shrink-0 rounded-md" />
+        <Skeleton className="order-3 ml-[42px] h-[18px] basis-full sm:order-none sm:ml-1 sm:basis-auto sm:flex-1" />
+        <Skeleton className="size-8 shrink-0 rounded-md" />
       </div>
     </section>
   )
@@ -62,8 +105,11 @@ export default function TodayPanel({ onOpenDomain }) {
   const [data, setData] = useState(null)
   // "Tümünü gör" pop-up'ı (2026-09-18): { section, title, icon, onOpen, onGo }
   const [listModal, setListModal] = useState(null)
-  // Varsayılan KAPALI (2026-09-12, kullanıcı: "otomatik kapalı olsun"); açan kullanıcı tercihi saklanır.
-  const [open, setOpen] = useState(() => { try { return localStorage.getItem('today-panel-open') === 'true' } catch { return false } })
+  // Açık/kapalı (2026-12-25, kullanıcı: "sizin için bugün alanını daha iyi görünür yapalım"): kullanıcının saklı seçimi
+  // (`today-panel-open`, cihazlar arası aynalanan tercih) her zaman geçer; seçim YOKSA ilgilenilecek bir şey varken AÇIK,
+  // her şey temizken kapalı. (Önceki varsayılan 2026-09-12'den beri "her zaman kapalı" idi.)
+  const [stored, setStored] = useState(readTodayOpen)
+  const headId = useId()
 
   // İlk yanıt geldi mi (başarılı ya da değil). Gelene kadar başlık boyunda iskelet: eskiden panel ilk yanıta kadar HİÇ
   // çizilmiyor, gelince Pano ızgarası bir başlık boyu aşağı kayıyordu (2026-10-09). Uç başarısızsa panel eskisi gibi
@@ -74,6 +120,10 @@ export default function TodayPanel({ onOpenDomain }) {
     try { const r = await api.me.today(); if (r?.success && r.data) setData(r.data) } catch { /* panel süs */ } finally { setSettled(true) }
   }, [])
   useVisibleInterval(load, 120_000, true)
+
+  // Kapalı başlığın çipleri + rozet tonu kart kuralından türetilir (her yanıtta bir kez; saniyelik durum yok)
+  const cards = useMemo(() => todayCards(data, t), [data, t])
+  const chips = useMemo(() => cards.map((c) => ({ key: c.key, label: c.title, value: c.count, tone: CHIP_TONE[c.tone] || 'neutral' })), [cards])
 
   if (!data) return settled ? null : <TodayPanelSkeleton label={t('today.title')} />
   // Alarm okuma izni yoksa (2026-10-22, L-H8 / PKG-5): sunucu `alerts.visible === false` döner — kart çizilmez, toplama ve
@@ -86,9 +136,14 @@ export default function TodayPanel({ onOpenDomain }) {
     + (flapping.count || 0) + (slow.count || 0) + (stale.count || 0) + (domains.count || 0)
     + (notif.count || 0) + (health.count || 0) + (quiet.count || 0)
 
+  const open = stored ?? total > 0
   function toggle() {
-    setOpen((o) => { try { localStorage.setItem('today-panel-open', String(!o)) } catch { /* yoksay */ } return !o })
+    const next = !open
+    try { localStorage.setItem(TODAY_OPEN_KEY, String(next)) } catch { /* yoksay */ }
+    setStored(next)
   }
+  // Başlık rozeti: en kötü kart tonu (kötü → kırmızı, dikkat → amber, yalnız bilgi → mavi), hepsi temizse yeşil ✓
+  const worst = cards.reduce((w, c) => (TONE_RANK[c.tone] > TONE_RANK[w] ? c.tone : w), 'ok')
 
   // prev: ~24 saat önceki görünür sayı (sunucu; görüntü yoksa alan hiç gelmez → gösterge yok). Artış kötü (▲ kırmızı),
   // azalış iyi (▼ yeşil) — kartların hepsi "ilgilenilecek şey" sayar. Renk tek sinyal değil: ok + sayı + başlık metni.
@@ -116,7 +171,7 @@ export default function TodayPanel({ onOpenDomain }) {
       {children}
       {/* "Tümünü gör" → sayfaya gitmek yerine POP-UP: listenin tamamı sayfalı (2026-09-18); "Sayfaya git" pop-up'ın altında */}
       {onGo && (
-        <Button type="button" variant="link" size="sm" className="mt-auto h-auto self-start p-0 text-[.8em]"
+        <Button type="button" variant="link" size="sm" className="mt-auto h-auto self-start p-0 text-[.8em] pointer-coarse:min-h-10"
           onClick={() => setListModal({ section, title, icon: Icon, onOpen: onOpenItem, onGo })}>{t('today.go')} <ArrowRight size={12} aria-hidden="true" /></Button>
       )}
     </UiCard>
@@ -153,16 +208,43 @@ export default function TodayPanel({ onOpenDomain }) {
   ].filter(Boolean) : []
 
   return (
-    <section className={`today${open ? ' is-open' : ''}${total === 0 ? ' today--clear' : ''}`} aria-label={t('today.title')}>
-      {/* Aç/kapa başlığı — shadcn Button (tam genişlik); telefonda özet alt satıra sarar */}
-      <Button type="button" variant="ghost" data-slot="today-head" aria-expanded={open} onClick={toggle}
-        className="h-auto w-full flex-wrap justify-start gap-x-2.5 gap-y-1 rounded-[10px] px-3.5 py-2.5 text-left font-semibold whitespace-normal hover:bg-muted/50 has-[>svg]:px-3.5 sm:flex-nowrap">
-        <Sparkles size={16} aria-hidden="true" className={total === 0 ? 'text-success' : 'text-primary'} />
-        <span className="flex-1 sm:flex-none">{t('today.title')}</span>
-        <span className="order-3 w-full min-w-0 text-[.88em] font-medium text-muted-foreground sm:order-none sm:w-auto sm:flex-1">
+    // Çerçeve İstatistikler başlığıyla AYNI görsel dil (2026-12-25): kart kenarı + gölge, açıkken birincil renk kenar.
+    // Kenar/zemin App.css `.today`da değil burada (App.css katmansız, Tailwind'i ezerdi). Sol renk şeridi YOK.
+    <section data-state={open ? 'open' : 'closed'} aria-label={t('today.title')}
+      className={cn('today mb-4 min-w-0 rounded-[10px] border border-border bg-card shadow-xs',
+        'data-[state=open]:border-primary/40', open && 'is-open', total === 0 && 'today--clear')}>
+      {/* Aç/kapa başlığı — shadcn Button (tam genişlik), İstatistikler şeridiyle aynı satır düzeni: ikon kutucuğu ·
+          başlık · tonlu sayı rozeti · özet · ok; KAPALIYKEN alt satırda kart başına sayı çipleri. Dokunmatikte ≥ 44 px. */}
+      <Button type="button" variant="ghost" data-slot="today-head" data-state={open ? 'open' : 'closed'} aria-expanded={open}
+        // Ad = başlık + özet cümlesi (çipler düğmenin İÇİNDE; adlarına karışıp iki kez okunmasın diye labelledby),
+        // kapalıyken çipler açıklama olarak okunur
+        aria-labelledby={`${headId}-title ${headId}-sum`}
+        aria-describedby={!open && chips.length ? `${headId}-chips` : undefined} onClick={toggle}
+        className={cn('h-auto min-h-11 w-full flex-wrap justify-start gap-x-2.5 gap-y-1.5 rounded-[9px] px-3 py-2.5 text-left font-normal whitespace-normal sm:px-4',
+          'hover:bg-accent/40 data-[state=open]:rounded-b-none data-[state=open]:bg-primary/[0.04]')}>
+        <span data-slot="today-icon" aria-hidden="true"
+          className={cn(SECTION_ICON_TILE, total === 0 && 'bg-success/15 text-success dark:bg-success/20')}>
+          <Sparkles className="size-[18px]" />
+        </span>
+        <span id={`${headId}-title`} data-slot="today-title" className={SECTION_LABEL}>{t('today.title')}</span>
+        {/* Sayı rozeti: ekran okuyucu sayıyı yanındaki özet cümlesinden okur (rozet aria-hidden — sayı iki kez okunmasın) */}
+        <Badge variant="secondary" data-slot="today-badge" data-tone={total === 0 ? 'success' : CHIP_TONE[worst]} aria-hidden="true"
+          className={cn(BADGE_WRAP, 'min-h-6 gap-1 rounded-md px-2 text-xs font-extrabold tabular-nums',
+            total === 0 ? TONE_BADGE.ok : TONE_BADGE[worst])}>
+          {total === 0 && <CheckCircle2 aria-hidden="true" />}
+          {total}
+        </Badge>
+        <span id={`${headId}-sum`} data-slot="today-summary"
+          className={cn('order-3 min-w-0 basis-full text-[13px] font-medium break-words sm:order-none sm:ml-1 sm:basis-auto sm:flex-1',
+            total === 0 ? 'text-success' : 'text-muted-foreground', 'ml-[42px]')}>
           {total === 0 ? t('today.clear') : t('today.summary', total)}
         </span>
-        <ChevronDown size={16} aria-hidden="true" className={cn('transition-transform motion-reduce:transition-none', open && 'rotate-180')} />
+        <span aria-hidden="true" className={SECTION_CHEVRON_BOX}>
+          <ChevronDown className={cn('size-[18px] transition-transform duration-200 motion-reduce:transition-none', open && 'rotate-180')} />
+        </span>
+        {!open && chips.length > 0 && (
+          <SectionSummaryChips id={`${headId}-chips`} chips={chips} max={10} className="order-4 basis-full ml-[42px]" />
+        )}
       </Button>
       {/* Son 24 saat şeridi (2026-09-23): panel temizken de görünür — çözülen alarm / yenilenen sertifika iyi haberdir. */}
       {open && recent && (
@@ -177,10 +259,11 @@ export default function TodayPanel({ onOpenDomain }) {
           <Card icon={CalendarClock} tone={certs.expired > 0 ? 'bad' : certs.count > 0 ? 'warn' : 'ok'} title={t('today.certs')} count={certs.count || 0} prev={certs.prev}
             sub={certs.expired > 0 ? t('today.certsExpired', certs.expired) : t('today.certsSub')}
             onGo={certs.count ? () => navigateTo('renewal') : null} section="certs" onOpenItem={(c) => onOpenDomain?.(c.domain)}>
+            {/* Alan adı / hedef sarar, kesilmez (2026-12-25 — panel artık konu varken açık başlıyor) */}
             <ul className="today-list">
               {(certs.items || []).map((c) => (
                 <li key={c.domain}>
-                  <Button type="button" variant="link" className="h-auto min-w-0 max-w-full justify-start p-0 font-semibold" onClick={() => onOpenDomain?.(c.domain)}><span className="truncate">{c.domain}</span></Button>
+                  <Button type="button" variant="link" className="h-auto min-w-0 max-w-full justify-start p-0 text-left font-semibold whitespace-normal pointer-coarse:min-h-10 pointer-coarse:min-w-10" onClick={() => onOpenDomain?.(c.domain)}><span className="min-w-0 [overflow-wrap:anywhere]">{c.domain}</span></Button>
                   <span className={`today-days${c.days < 0 ? ' is-bad' : c.days <= 7 ? ' is-warn' : ''}`}>{c.days < 0 ? t('today.daysPast', -c.days) : t('today.daysLeft', c.days)}</span>
                   {c.team_name && <TeamBadge teamId={c.team_id} teamName={c.team_name} />}
                 </li>
@@ -195,7 +278,7 @@ export default function TodayPanel({ onOpenDomain }) {
               {(alerts.items || []).map((a) => (
                 <li key={a.id}>
                   <span className={`today-level today-level--${(a.level || '').toLowerCase()}`} title={a.level || undefined}>{levelText(t, a.level)}</span>
-                  <Button type="button" variant="link" className="h-auto min-w-0 max-w-full justify-start p-0 font-semibold" onClick={() => navigateTo('alerthistory', alertNavParams({ id: a.id, alert_type: a.type, domain: a.domain }))}><span className="truncate">{a.domain || alertTypeLabel(t, a.type)}</span></Button>
+                  <Button type="button" variant="link" className="h-auto min-w-0 max-w-full justify-start p-0 text-left font-semibold whitespace-normal pointer-coarse:min-h-10 pointer-coarse:min-w-10" onClick={() => navigateTo('alerthistory', alertNavParams({ id: a.id, alert_type: a.type, domain: a.domain }))}><span className="min-w-0 [overflow-wrap:anywhere]">{a.domain || alertTypeLabel(t, a.type)}</span></Button>
                   <span className="today-muted">{alertTypeLabel(t, a.type)}{a.acknowledged ? ` · ${t('today.acked')}` : ''}</span>
                 </li>
               ))}

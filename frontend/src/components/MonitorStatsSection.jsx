@@ -1,7 +1,11 @@
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BarChart3 } from 'lucide-react'
 import MonitorStatsBar from './MonitorStatsBar.jsx'
 import AlertBanner from './ui/AlertBanner.jsx'
 import CollapsibleSection from './ui/CollapsibleSection.jsx'
+import { monitorStatsChips } from './ui/sectionSummary.js'
+import { readRememberedOpen, writeRememberedOpen } from '../hooks/useRememberedOpen.js'
+import { tabFromSearch, NOT_FOUND_TAB } from '../utils/appRoutes.js'
 import { useT } from '../i18n/index.jsx'
 import { Button } from '@/components/shadcn/button'
 
@@ -32,18 +36,42 @@ import { Button } from '@/components/shadcn/button'
  * @param {Function} onStatClick   kart tıklaması (toggle filtre)
  * @param {Function} onClearFilter "filtreyi temizle" düğmesi
  * @param {number}   shownCount    filtre uygulandıktan SONRA görünen monitör sayısı
+ * @param {string|null} [storageKey] açık/kapalı seçiminin hatırlandığı sayfa anahtarı (`sm.stats.open.<anahtar>`);
+ *                      verilmezse adresteki sekme (`?tab=http` → `http`); ikisi de yoksa hatırlanmaz
+ *
+ * <p>2026-12-25 (kullanıcı: "istatistikler alanını daha görünür hâle getirelim"): kapalı başlık toplamı ve değeri 0'dan
+ * büyük sorun / uyarı kartlarını çip olarak gösterir (ui/sectionSummary `monitorStatsChips`); açık/kapalı seçimi sayfa
+ * başına hatırlanır. Varsayılan değişmedi: seçim yoksa sayfa nasıl açtıysa (kapalı, `stat=` süzgeci varsa açık). Saklı
+ * seçim "açık" ise bağlanırken (boyamadan önce) bir kez açılır; `stat=` süzgeci şeridi saklı "kapalı"ya rağmen açık tutar.
  */
 export default function MonitorStatsSection({
   loading, total, statsVisible, onToggle,
-  items, activeFilter, onStatClick, onClearFilter, shownCount,
+  items, activeFilter, onStatClick, onClearFilter, shownCount, storageKey,
 }) {
   const t = useT()
   const hasMonitors = !loading && total > 0
   const toggleLabel = statsVisible ? t('app.collapseStats') : t('app.expandStats')
+  // Sayfa anahtarı bağlanırken bir kez belirlenir (sekme değişince sayfa zaten sökülür)
+  const [pageKey] = useState(() => {
+    const k = storageKey !== undefined ? storageKey : (typeof window !== 'undefined' ? tabFromSearch(window.location.search) : null)
+    return k && k !== NOT_FOUND_TAB ? k : null
+  })
+  // Saklı "açık" seçimi: boyamadan önce BİR KEZ uygula (StrictMode'un çift efekti ikinci kez çevirmesin — ref)
+  const restoredRef = useRef(false)
+  useLayoutEffect(() => {
+    if (restoredRef.current) return
+    restoredRef.current = true
+    if (!statsVisible && readRememberedOpen(pageKey) === true) onToggle?.()
+    // yalnız bağlanırken
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const chips = useMemo(() => monitorStatsChips(items), [items])
   // Başlık = projenin tek katlanır şeridi (ui/CollapsibleSection; Pano/İstatistikler/Sistem Sağlığı ile aynı)
   return (
-    <CollapsibleSection open={statsVisible} onOpenChange={() => onToggle()} showTrigger={hasMonitors}
+    <CollapsibleSection open={statsVisible} showTrigger={hasMonitors}
+      onOpenChange={(next) => { writeRememberedOpen(pageKey, next); onToggle() }}
       icon={BarChart3} label={t('app.statistics')} hint={t('app.expandStats')} toggleLabel={toggleLabel}
+      summary={hasMonitors ? chips : null}
       triggerClassName="mb-2">
       {hasMonitors && (
         <MonitorStatsBar items={items} activeFilter={activeFilter} onStatClick={onStatClick} />
