@@ -7,7 +7,7 @@ import { readJavaMain } from './helpers/javaTable.js'
 import {
   KEY_ENV, KEY_HEADER, RUN_ID_HEADER, EXIT_CODE_HEADER, PLACEHOLDER_URL, BODY_MAX_KB, RUN_ID_MAX,
   EXAMPLE_GROUPS, EXAMPLE_IDS, KEYLESS_EXAMPLES, DEFAULT_EXAMPLE, groupOfExample, normalizeExampleId,
-  SIGNAL_METHODS, OPTIONAL_FIELDS, RESPONSE_FIELDS, GUIDE_RESPONSES, guideResponseKey, EXAMPLE_PREF_BASE,
+  SIGNAL_METHODS, OPTIONAL_FIELDS, RESPONSE_FIELDS, RESPONSE_OPTIONAL_FIELDS, GUIDE_RESPONSES, guideResponseKey, EXAMPLE_PREF_BASE,
   buildExample, buildExamples, simplestExample, recommendedExample, firstSignalTest,
 } from '../components/heartbeat/heartbeatExamplesModel.js'
 import { PERSONAL_PREFIXES } from '../utils/personalStorage.js'
@@ -316,8 +316,11 @@ describe('kılavuz verisi sunucuyla aynı', () => {
   it('başarılı yanıt alanları sunucunun Accepted.body alanlarıyla aynı sırada', () => {
     const body = ingest.match(/record Accepted[\s\S]*?body\(\)\s*\{([\s\S]*?)return m;/)
     expect(body).toBeTruthy()
-    const keys = [...body[1].matchAll(/m\.put\("([a-z_]+)"/g)].map((x) => x[1])
-    expect(RESPONSE_FIELDS).toEqual(keys)
+    // Her zaman yazılan alanlar RESPONSE_FIELDS; yalnız koşulla (`if (…) m.put`) yazılanlar RESPONSE_OPTIONAL_FIELDS.
+    const lines = body[1].split('\n').filter((l) => /m\.put\("([a-z_]+)"/.test(l))
+    const key = (l) => l.match(/m\.put\("([a-z_]+)"/)[1]
+    expect(RESPONSE_FIELDS).toEqual(lines.filter((l) => !/\bif\s*\(/.test(l)).map(key))
+    expect(RESPONSE_OPTIONAL_FIELDS).toEqual(lines.filter((l) => /\bif\s*\(/.test(l)).map(key))
   })
 
   it('başlık adları, gövde sınırı ve çalıştırma kimliği sınırı sunucuyla aynı', () => {

@@ -51,7 +51,8 @@ import { cn } from '@/lib/utils'
  *  - canWrite + onNew + newLabel → birincil "Yeni Monitör" (`data-tour="mon-new"`)
  *  - extraActions: ek eylem düğümü (Şimdi Kontrol Et'in sağında)
  *  - csv (2026-11-19): true → "İçe / dışa aktar" menüsü (izleme CSV'si; on türde). İçe aktarım yalnız `canWrite` ile;
- *    içe aktarım penceresi kapanınca `onRefresh` (liste yenilemesi)
+ *    içe aktarım penceresi kapanınca `onRefresh` (liste yenilemesi). `csvExtraItems` (2026-12-25): menüye sayfaya özgü
+ *    ek ögeler (MonitorCsvMenu `extraItems`; Nabız "crontab'dan içe aktar"); verilmezse menü bugünkü gibi
  *  - showActions: false → meta + eylemler çizilmez (Sentetik izleme Şablonlar görünümü)
  *  - children: başlığın altına tam genişlik (ör. görünüm anahtarı)
  * Test kancaları: PageHeader'ınkiler + data-slot="monitor-header-tools|monitor-count|monitor-down|monitor-refresh".
@@ -81,6 +82,7 @@ export default function MonitorPageHeader({
   canWrite = false, onNew, newLabel,
   extraActions = null,
   csv = false,
+  csvExtraItems,
   showActions = true,
   className,
   children,
@@ -183,7 +185,7 @@ export default function MonitorPageHeader({
         )}
         {extraActions}
         {csv && (
-          <MonitorCsvMenu type={type} canImport={!!canWrite} onImported={onRefresh} className={H} />
+          <MonitorCsvMenu type={type} canImport={!!canWrite} onImported={onRefresh} className={H} extraItems={csvExtraItems} />
         )}
         {/* Kayıtlı görünümler (2026-10-02, öneri 23) — yalnız dokuz izleme türünde; tercihler hazır değilse çizilmez.
             lg altında yalnız ikon (+ sayı); ad aria-label'da. */}

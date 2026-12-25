@@ -83,7 +83,7 @@ class MonitorCsvBodyKeyGateTest {
         assertThat(spec.nameUniqueGlobal()).isTrue();
         assertThat(spec.permission()).isEqualTo("monitoring.crud");
         assertThat(spec.headers()).contains("purpose", "schedule_mode", "interval_seconds", "cron_expression", "windows",
-                "blackouts", "skip_holidays", "skip_dates", "grace_seconds", "max_runtime_seconds", "allowed_sources",
+                "blackouts", "skip_holidays", "skip_dates", "grace_seconds", "max_runtime_seconds", "min_runtime_seconds", "allowed_sources",
                 "alert_level", "notify_email", "notify_webhook", "notification_group", "noc_notify", "noc_groups",
                 MonitorCsvSpec.H_KEY_SET, MonitorCsvSpec.H_PUBLIC_ID, MonitorCsvSpec.H_PING_URL);
         for (String h : spec.headers()) {

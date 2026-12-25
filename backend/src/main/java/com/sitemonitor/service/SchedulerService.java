@@ -2262,6 +2262,9 @@ public class SchedulerService {
         // Nabız anahtarı yeniden görülebilir (2026-12-25): güncel anahtarın SecretCipher kopyası. NULL = eski anahtar
         // (bir kez yenilenince görülebilir olur); yalnız anahtar CAS'ları yazar.
         patch("ALTER TABLE heartbeat_monitors ADD COLUMN key_enc TEXT");
+        // Nabız "çok kısa bitti" (2026-12-25, varsayılan KAPALI): izlemenin en kısa süresi ve olayın yeniden yorum gerekçesi.
+        patch("ALTER TABLE heartbeat_monitors ADD COLUMN min_runtime_seconds INTEGER");
+        patch("ALTER TABLE heartbeat_events ADD COLUMN reason VARCHAR(32)");
 
         // ── Filtrelenen alanlara eksik indeksler (2026-10-08 denetimi) — ERTELENMİŞ kurulum ──
         // Büyük, sürekli büyüyen tablolarda (uptime_checks, audit_log, activity_log, alert_events, push / bildirim

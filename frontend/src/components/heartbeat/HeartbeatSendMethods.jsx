@@ -2,7 +2,7 @@ import { useLanguage, useT } from '../../i18n/index.jsx'
 import { cn } from '@/lib/utils'
 import { CodeBlock } from './HeartbeatExamples.jsx'
 import {
-  BODY_MAX_KB, KEY_HEADER, OPTIONAL_FIELDS, RESPONSE_FIELDS, SIGNAL_METHODS, recommendedExample, simplestExample,
+  BODY_MAX_KB, KEY_HEADER, OPTIONAL_FIELDS, RESPONSE_FIELDS, RESPONSE_OPTIONAL_FIELDS, SIGNAL_METHODS, recommendedExample, simplestExample,
 } from './heartbeatExamplesModel.js'
 
 const SUB = 'm-0 text-xs font-semibold text-foreground'
@@ -67,6 +67,9 @@ export default function HeartbeatSendMethods({ pingUrl, className }) {
         {t('hbm.methods.response')}{' '}
         {RESPONSE_FIELDS.map((f, i) => (
           <span key={f}>{i > 0 && ', '}<code className={CODE}>{f}</code></span>
+        ))}
+        {RESPONSE_OPTIONAL_FIELDS.map((f) => (
+          <span key={f}>, <code className={CODE}>{f}</code> {t('hbm.guide.resp.optionalField')}</span>
         ))}
       </p>
 

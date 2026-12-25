@@ -91,6 +91,10 @@ public class HeartbeatIngestService {
     @Autowired(required = false)
     private ActivityLogService activity;
 
+    /** İsteğe bağlı (2026-12-25) — reddedilen isteklerin izleme başına kaydı; yoksa (elle kurulan testler) hiçbir şey yazılmaz. */
+    @Autowired(required = false)
+    private HeartbeatRejectionRecorder rejections;
+
     public HeartbeatIngestService(HeartbeatMonitorRepository monitorRepo, HeartbeatEventRepository eventRepo,
                                   RateLimitCounterService rateLimits, HeartbeatClock clock, AppSettingsService settings,
                                   HolidayCalendarService holidays, PlatformTransactionManager txManager) {
@@ -110,6 +114,25 @@ public class HeartbeatIngestService {
         this.activity = activity;
     }
 
+    void setRejections(HeartbeatRejectionRecorder rejections) {
+        this.rejections = rejections;
+    }
+
+    /** Var olan izlemenin reddi (izleme okunduktan sonra) — hata yutulur, ret yanıtı değişmez. */
+    private void noteRejected(HeartbeatMonitor m, String reason, Request r, String ip) {
+        if (rejections == null || m == null) return;
+        rejections.rejectedKnown(m.getId(), reason, r.signal(), ip, r.userAgent(), r.key());
+    }
+
+    /** İzleme okunmadan önceki ret (anahtar yok / adreste): kimlik var olan bir izlemeyse kaydedilir. */
+    private void noteRejectedByPublicId(String reason, Request r, String ip) {
+        if (rejections == null) return;
+        rejections.rejectedByPublicId(r.publicId(), reason, r.signal(), ip, r.userAgent(), r.key(), id -> {
+            HeartbeatMonitor mm = monitorRepo.findByPublicId(id).orElse(null);
+            return mm == null ? null : mm.getId();
+        });
+    }
+
     // ── İstek / yanıt ────────────────────────────────────────────────────────
 
     /**
@@ -121,7 +144,13 @@ public class HeartbeatIngestService {
 
     /** Kabul (200): tekrar mı, izleme duraklatılmış mı, alındığı an ve yeni beklenti (UTC ISO). */
     public record Accepted(String signal, boolean duplicate, boolean paused, String receivedAt, String nextExpectedAt,
-                           String deadlineAt) {
+                           String deadlineAt, String reason) {
+        /** Eski biçim (gerekçesiz) — 2026-12-25 öncesi çağıranlar. */
+        public Accepted(String signal, boolean duplicate, boolean paused, String receivedAt, String nextExpectedAt,
+                        String deadlineAt) {
+            this(signal, duplicate, paused, receivedAt, nextExpectedAt, deadlineAt, null);
+        }
+
         public Map<String, Object> body() {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("success", true);
@@ -131,6 +160,7 @@ public class HeartbeatIngestService {
             m.put("received_at", receivedAt);
             m.put("next_expected_at", nextExpectedAt);
             m.put("deadline_at", deadlineAt);
+            if (reason != null) m.put("reason", reason);   // yalnız bir gerekçe varsa (örn. SHORT_RUN) — eski yanıt aynı
             return m;
         }
     }
@@ -204,7 +234,8 @@ public class HeartbeatIngestService {
                     "Too many heartbeat signals from this address (at most " + ipMax + " per minute) · Jobs on the same host "
                             + "share the limit · Wait a little and retry; an administrator can change it in Settings → Heartbeat monitoring."));
         // 3. URL'de anahtar
-        if (keyInQuery(r.queryString()))
+        if (keyInQuery(r.queryString())) {
+            noteRejectedByPublicId(HeartbeatRejectionRecorder.REASON_KEY_IN_URL, r, ip);
             throw new Refusal(400, CODE_KEY_IN_URL, null, Msg.t(
                     "Anahtar adreste gönderildi · Anahtar yalnız X-Heartbeat-Key başlığında gönderilmeli; adresteki değer "
                             + "sunucu ve vekil günlüklerine yazılmış olabilir · Sinyal kaydedilmedi — anahtarı SiteMonitor'den "
@@ -213,15 +244,18 @@ public class HeartbeatIngestService {
                             + "the address may have been written to server and proxy logs · The signal was not recorded — rotate "
                             + "the key in SiteMonitor and send it only in the header."),
                     0, "key_in_url");
+        }
         // 4. Başlık yok
         String key = r.key() == null ? "" : r.key().strip();
-        if (key.isEmpty())
+        if (key.isEmpty()) {
+            noteRejectedByPublicId(HeartbeatRejectionRecorder.REASON_KEY_MISSING, r, ip);
             throw new Refusal(401, CODE_KEY_MISSING, null, Msg.t(
                     "Nabız anahtarı yok · İstek X-Heartbeat-Key başlığını taşımıyor · Anahtarı bu başlıkta gönderin "
                             + "(SiteMonitor'deki örnek komutlara bakın).",
                     "The heartbeat key is missing · The request carries no X-Heartbeat-Key header · Send the key in this "
                             + "header (see the example commands in SiteMonitor)."),
                     0, "key_missing");
+        }
         // 5–6. Tek SELECT + sabit zamanlı doğrulama (bilinmeyen kimlik de bir karşılaştırma yapar)
         long now = clock.nowMs();
         HeartbeatMonitor m = HeartbeatKeys.validPublicId(r.publicId())
@@ -234,6 +268,7 @@ public class HeartbeatIngestService {
             ok = HeartbeatKeys.verify(key, m.getKeyHash(), m.getPrevKeyHash(), m.getPrevKeyExpiresMs(), now);
         }
         if (!ok) {
+            noteRejected(m, HeartbeatRejectionRecorder.REASON_KEY_INVALID, r, ip);
             int failMax = clamp(settings.getInt(KEY_AUTH_FAIL, 30), 5, 1000);
             RateLimitCounterService.State fs = rateLimits.hit(RateLimitCounterService.key(SCOPE_AUTH_FAIL, ip),
                     new RateLimitCounterService.Limit(600_000L, failMax, 600_000L));
@@ -258,6 +293,7 @@ public class HeartbeatIngestService {
         List<String> sources = allowedSources(m.getAllowedSourcesJson());
         if (!sources.isEmpty() && !IpAllowList.allowed(sources, ip)) {
             log.info("Nabız sinyali reddedildi: kaynak izinli değil (izleme={}, ip={})", m.getId(), ip);
+            noteRejected(m, HeartbeatRejectionRecorder.REASON_SOURCE_DENIED, r, ip);
             throw new Refusal(403, CODE_SOURCE_DENIED, null, Msg.t(
                     "Bu adresten nabız kabul edilmiyor · İzlemenin izinli kaynak listesinde bu IP yok · Listeyi SiteMonitor'deki "
                             + "izlemenin Güvenlik bölümünde güncelleyin ya da işi izinli makineden çalıştırın.",
@@ -268,12 +304,14 @@ public class HeartbeatIngestService {
         // 8. İzleme başına sınır (kendi satırlarının sayısı — ek yazım yok)
         int monMax = clamp(settings.getInt(KEY_MONITOR_PER_MINUTE, 30), 1, 600);
         long recent = eventRepo.countPingsSince(m.getId(), HeartbeatAlarmText.iso(now - 60_000L));
-        if (recent >= monMax)
+        if (recent >= monMax) {
+            noteRejected(m, HeartbeatRejectionRecorder.REASON_RATE_LIMITED, r, ip);
             throw rateLimited(60_000L, Msg.t(
                     "Bu izlemeye çok sık nabız gönderiliyor (dakikada en çok " + monMax + ") · Fazlası kaydedilmez · İşin "
                             + "döngüde sinyal göndermediğini denetleyin.",
                     "Heartbeats are sent to this monitor too often (at most " + monMax + " per minute) · The excess is not "
                             + "recorded · Check that the job does not signal in a loop."));
+        }
         // 9. Gövde
         Body b = parseBody(r, key);
         String signal = r.signal();
@@ -427,17 +465,32 @@ public class HeartbeatIngestService {
         boolean terminal = SIGNAL_SUCCESS.equals(signal) || SIGNAL_FAIL.equals(signal);
         // Aynı çalışmanın tekrar gönderimi (aynı run_id + sinyal, yarım periyot içinde, araya yeni çalışma girmemiş): satır
         // yazılmaz, durum değişmez — çift sayılmaz. Aynı run_id SONRAKİ çalışmada yeni satırdır (inceleme 2026-12-03).
-        if (b.runId() != null && isRetry(m, before, signal, b.runId(), paused, now)) {
+        HeartbeatEvent retryOf = b.runId() == null ? null : retryOf(m, before, signal, b.runId(), paused, now);
+        if (retryOf != null) {
             Long due = paused ? null : HeartbeatSchedule.dueMs(before.spec(),
                     HeartbeatSchedule.anchor(before.lastTerminalMs(), before.armedMs()), before.graceSeconds(), days);
-            return new Accepted(signal, true, paused, HeartbeatAlarmText.iso(now), HeartbeatAlarmText.iso(due),
-                    HeartbeatAlarmText.iso(HeartbeatSchedule.deadlineMs(due, before.graceSeconds())));
+            return new Accepted(retryOf.getSignal() == null ? signal : retryOf.getSignal(), true, paused,
+                    HeartbeatAlarmText.iso(now), HeartbeatAlarmText.iso(due),
+                    HeartbeatAlarmText.iso(HeartbeatSchedule.deadlineMs(due, before.graceSeconds())), retryOf.getReason());
         }
         Long runStart = terminal ? pairedStart(m, before, b.runId(), now) : null;
         // Duraklatılmış izleme: yalnız geçmiş — beklenti yok, sonuç SAYILMAZ (ok / late / beklenen an boş)
         HeartbeatEvaluator.Answer ans = terminal && !paused ? HeartbeatEvaluator.answer(before, now, runStart, days) : null;
         boolean late = ans != null && ans.late();
         Long durationMs = runStart == null ? null : Math.max(0L, now - runStart);
+        // "Çok kısa bitti" (2026-12-25, varsayılan kapalı): yalnız eşik tanımlı VE süre biliniyorsa (eşleşen START) başarı
+        // FAIL olarak yazılır — mevcut FAIL alarmı / sayımı / postaları kendiliğinden izler. Tekillik anahtarı ÖZGÜN sinyalle.
+        String stored = signal;
+        String reason = null;
+        String message = b.message();
+        if (SIGNAL_SUCCESS.equals(signal) && !paused
+                && HeartbeatEvaluator.shortRun(m.getMinRuntimeSeconds(), durationMs)) {
+            stored = SIGNAL_FAIL;
+            reason = HeartbeatEvent.REASON_SHORT_RUN;
+            message = shortRunMessage(durationMs, m.getMinRuntimeSeconds(), b.message());
+        }
+        final String storedSignal = stored;
+        final String storedMessage = message;
         Long newDue = terminal ? HeartbeatSchedule.dueMs(before.spec(), HeartbeatSchedule.anchor(now, before.armedMs()),
                 before.graceSeconds(), days) : null;
 
@@ -445,14 +498,15 @@ public class HeartbeatIngestService {
         e.setMonitorId(m.getId());
         e.setReceivedMs(now);
         e.setReceivedAt(HeartbeatAlarmText.iso(now));
-        e.setSignal(signal);
-        e.setOk(ans != null ? (SIGNAL_SUCCESS.equals(signal) && !late) : null);
+        e.setSignal(storedSignal);
+        e.setReason(reason);
+        e.setOk(ans != null ? (SIGNAL_SUCCESS.equals(storedSignal) && !late) : null);
         e.setLate(ans != null ? late : null);
         e.setExpectedAt(ans == null ? null : HeartbeatAlarmText.iso(ans.expectedMs()));
         e.setDurationMs(durationMs);
         e.setRunId(b.runId());
         e.setExitCode(b.exitCode());
-        e.setMessage(b.message());
+        e.setMessage(storedMessage);
         e.setSourceIp(fit(ip, 50));
         e.setUserAgent(userAgent);
         e.setDedupeKey(runKey(m.getId(), signal, b.runId(), before, paused, now));
@@ -465,10 +519,10 @@ public class HeartbeatIngestService {
             duplicate = Boolean.TRUE.equals(inTx(() -> {
                 eventRepo.saveAndFlush(e);
                 if (paused) return false;   // duraklatılmış izleme: yalnız geçmiş, canlı durum ve karar yok
-                switch (signal) {
+                switch (storedSignal) {
                     case SIGNAL_SUCCESS -> monitorRepo.recordSuccess(m.getId(), now, late, b.runId(), durationMs, b.exitCode(),
-                            b.message(), fit(ip, 50), newDue);
-                    case SIGNAL_FAIL -> monitorRepo.recordFail(m.getId(), now, b.runId(), durationMs, b.exitCode(), b.message(),
+                            storedMessage, fit(ip, 50), newDue);
+                    case SIGNAL_FAIL -> monitorRepo.recordFail(m.getId(), now, b.runId(), durationMs, b.exitCode(), storedMessage,
                             fit(ip, 50), newDue);
                     default -> monitorRepo.recordStart(m.getId(), now, b.runId(), fit(ip, 50));
                 }
@@ -481,8 +535,15 @@ public class HeartbeatIngestService {
         }
         if (!duplicate && terminal) recordActivity(m, e);
         Long due = paused ? null : (terminal ? newDue : m.getDueMs());
-        return new Accepted(signal, duplicate, paused, HeartbeatAlarmText.iso(now), HeartbeatAlarmText.iso(due),
-                HeartbeatAlarmText.iso(HeartbeatSchedule.deadlineMs(due, before.graceSeconds())));
+        return new Accepted(storedSignal, duplicate, paused, HeartbeatAlarmText.iso(now), HeartbeatAlarmText.iso(due),
+                HeartbeatAlarmText.iso(HeartbeatSchedule.deadlineMs(due, before.graceSeconds())), reason);
+    }
+
+    /** "Çok kısa bitti" iletisi: sistem cümlesi + (varsa) işin kendi iletisi; saklama sınırına sığdırılır. */
+    static String shortRunMessage(long durationMs, int minSeconds, String jobMessage) {
+        String head = "Çalıştırma çok kısa sürdü (" + (durationMs / 1000) + " sn < en az " + minSeconds + " sn)";
+        String all = jobMessage == null || jobMessage.isBlank() ? head : head + " · " + jobMessage;
+        return HeartbeatMessage.clip(all, HeartbeatMessage.MAX_STORED_CHARS);
     }
 
     private Object inTx(java.util.function.Supplier<Object> body) {
@@ -512,25 +573,35 @@ public class HeartbeatIngestService {
      * o başlangıç). Duraklatılmış izlemede durum ilerlemediği için yalnız pencereye bakılır. Okuma hatası = tekrar değil (satır
      * yazılır; yarışan kopyayı tekil anahtar keser).
      */
-    private boolean isRetry(HeartbeatMonitor m, HeartbeatEvaluator.Row before, String signal, String runId, boolean paused,
-                            long now) {
+    private HeartbeatEvent retryOf(HeartbeatMonitor m, HeartbeatEvaluator.Row before, String signal, String runId,
+                                   boolean paused, long now) {
         long window = HeartbeatSchedule.retryWindowMs(before.spec());
         HeartbeatEvent prev;
         try {
-            List<HeartbeatEvent> rows = eventRepo.latestRunSignal(m.getId(), signal, runId,
-                    HeartbeatAlarmText.iso(now - window - 1_000L));
+            String since = HeartbeatAlarmText.iso(now - window - 1_000L);
+            List<HeartbeatEvent> rows = eventRepo.latestRunSignal(m.getId(), signal, runId, since);
             prev = rows == null || rows.isEmpty() ? null : rows.get(0);
+            // Gerçek bir /fail, "çok kısa bitti" diye FAIL yazılmış başarının tekrarı değildir (özgün sinyal başkaydı)
+            if (prev != null && SIGNAL_FAIL.equals(signal) && HeartbeatEvent.REASON_SHORT_RUN.equals(prev.getReason())) prev = null;
+            // "Çok kısa bitti" FAIL olarak yazılmış başarının tekrarı da tekrardır — yoksa ikinci kopya (süre artık
+            // eşleşmediği için) başarı olarak yazılırdı. Yalnız eşik tanımlıysa okunur (ek sorgu yok).
+            if (prev == null && SIGNAL_SUCCESS.equals(signal) && m.getMinRuntimeSeconds() != null) {
+                List<HeartbeatEvent> fails = eventRepo.latestRunSignal(m.getId(), SIGNAL_FAIL, runId, since);
+                HeartbeatEvent f = fails == null || fails.isEmpty() ? null : fails.get(0);
+                if (f != null && HeartbeatEvent.REASON_SHORT_RUN.equals(f.getReason())) prev = f;
+            }
         } catch (RuntimeException ex) {
             log.debug("nabız tekrar denetimi okunamadı (izleme={}): {}", m.getId(), ex.getClass().getSimpleName());
-            return false;
+            return null;
         }
-        if (prev == null || prev.getReceivedMs() == null || now - prev.getReceivedMs() > window) return false;
+        if (prev == null || prev.getReceivedMs() == null || now - prev.getReceivedMs() > window) return null;
         long p = prev.getReceivedMs();
-        if (paused) return true;
+        if (paused) return prev;
         if (SIGNAL_START.equals(signal)) {
-            return HeartbeatEvaluator.runOpen(before.lastStartMs(), before.lastTerminalMs()) && before.lastStartMs() <= p;
+            return HeartbeatEvaluator.runOpen(before.lastStartMs(), before.lastTerminalMs()) && before.lastStartMs() <= p
+                    ? prev : null;
         }
-        return before.lastStartMs() == null || before.lastStartMs() <= p;
+        return before.lastStartMs() == null || before.lastStartMs() <= p ? prev : null;
     }
 
     /**

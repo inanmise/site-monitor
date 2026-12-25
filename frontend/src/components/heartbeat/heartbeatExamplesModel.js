@@ -65,6 +65,8 @@ export const OPTIONAL_FIELDS = Object.freeze([
 
 /** Başarılı yanıtın alanları (sunucu `HeartbeatIngestService.Accepted.body`). */
 export const RESPONSE_FIELDS = Object.freeze(['success', 'signal', 'duplicate', 'paused', 'received_at', 'next_expected_at', 'deadline_at'])
+/** Yalnız bir gerekçe olduğunda eklenen yanıt alanları (H1 D2: `reason` = `SHORT_RUN`); kapı Java'daki koşullu `m.put` ile karşılaştırır. */
+export const RESPONSE_OPTIONAL_FIELDS = Object.freeze(['reason'])
 
 /**
  * Yanıt tablosu — sunucunun gerçekten döndürdüğü durum + kod çiftleri (kapı `heartbeatExamples.test.js` Java

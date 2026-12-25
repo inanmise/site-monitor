@@ -95,4 +95,14 @@ public class HeartbeatEvent {
 
     @Column(name = "dedupe_key", length = 120)
     private String dedupeKey;
+
+    /**
+     * Sinyalin sistemce yeniden yorumlanma gerekçesi (2026-12-25, nullable): {@link #REASON_SHORT_RUN} = başarı sinyali
+     * izlemenin en kısa çalışma süresinden kısa sürdüğü için FAIL kaydedildi. Eski satırlar null.
+     */
+    @Column(name = "reason", length = 32)
+    private String reason;
+
+    /** "Çok kısa bitti" gerekçesi — KALICI (ön yüz {@code hbm.reason.SHORT_RUN}). */
+    public static final String REASON_SHORT_RUN = "SHORT_RUN";
 }

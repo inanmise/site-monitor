@@ -17,7 +17,7 @@ const HeartbeatUsageGuide = lazy(() => import('./HeartbeatUsageGuide.jsx'))
  * yüklenemezse hata sınırı (bayat paket → bir kez yenileme) devreye girer.
  */
 export default function HeartbeatGuideButton({
-  monitor = null, label, variant = 'outline', size = 'sm', slot = 'hbm-guide-open', className,
+  monitor = null, label, variant = 'outline', size = 'sm', slot = 'hbm-guide-open', className, openSection = null,
 }) {
   const t = useT()
   const [open, setOpen] = useState(false)
@@ -31,7 +31,7 @@ export default function HeartbeatGuideButton({
       {open && (
         <LazySection sectionKey="hbm-guide"
           fallback={<span data-slot="hbm-guide-loading" role="status" className="sr-only">{t('hbm.guide.loading')}</span>}>
-          <HeartbeatUsageGuide monitor={monitor} onClose={() => setOpen(false)} />
+          <HeartbeatUsageGuide monitor={monitor} openSection={openSection} onClose={() => setOpen(false)} />
         </LazySection>
       )}
     </>

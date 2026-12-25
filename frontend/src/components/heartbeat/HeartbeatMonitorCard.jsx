@@ -1,4 +1,4 @@
-import { AlertTriangle, CalendarClock, Hourglass, KeyRound, Loader, Timer, TimerReset } from 'lucide-react'
+import { AlertTriangle, CalendarClock, Hourglass, KeyRound, Loader, ShieldAlert, Timer, TimerReset } from 'lucide-react'
 import { formatDateSec } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import { relativeTime } from '../admin/audit/auditFormat.js'
@@ -17,7 +17,7 @@ import { PingTags } from '../ping/PingCardParts.jsx'
 import { durationText, istanbulTime, scheduleSummary, untilText } from '../dbquery/dbqueryPageModel.js'
 import { durationText as secondsText } from '../dbquery/scheduleModel.js'
 import HeartbeatSignalStrip from './HeartbeatSignalStrip.jsx'
-import { signalLabelKey, stateOf } from './heartbeatModel.js'
+import { rejectionsLastHour, signalLabelKey, stateOf } from './heartbeatModel.js'
 
 /**
  * Nabız İzleme KARTI (12. tür, 2026-11-26) — paylaşılan MonitorCard ailesinden (stretched button, sol şerit YOK).
@@ -64,6 +64,7 @@ export default function HeartbeatMonitorCard({
         {compact ? (
           <>
             <ProblemNote monitor={m} compact canCreateKey={canEdit && !!onCreateKey} onCreateKey={onCreateKey} />
+            <RejectedNote monitor={m} compact />
             {never && !paused && stateOf(m) !== 'NO_KEY'
               ? <MonitorCardPending slot="hbm-pending" compact idle={t('hbm.card.waitingFirst')} className="mt-0 mb-2.5" />
               : <CompactSummary monitor={m} />}
@@ -82,6 +83,7 @@ export default function HeartbeatMonitorCard({
               </div>
             )}
             <ProblemNote monitor={m} canCreateKey={canEdit && !!onCreateKey} onCreateKey={onCreateKey} />
+            <RejectedNote monitor={m} />
             {never && !paused && stateOf(m) !== 'NO_KEY' && <MonitorCardPending slot="hbm-pending" idle={t('hbm.card.waitingFirst')} />}
             <Metrics monitor={m} />
             <div className={CARD_LAYER}>
@@ -175,6 +177,34 @@ export function ProblemNote({ monitor: m, compact = false, canCreateKey = false,
             <KeyRound aria-hidden="true" />{t('hbm.card.createKey')}
           </Button>
         </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * "Sinyal geliyor ama reddediliyor" uyarısı (H1 A3, 2026-12-25): son 1 saatte bu izlemeye gelen ve reddedilen istek sayısı
+ * (`rejections_1h`) sıfırdan büyükse çizilir. Alan yoksa (eski sunucu, okunamadı) BİLİNMİYOR — hiçbir şey çizilmez, 0
+ * sayılmaz. Gerekçeler Bağlantı sekmesindeki "Son reddedilen istekler" kartında. `onOpen` verilirse (detay) bir düğme
+ * o sekmeyi açar. Test kancası: `hbm-rejected` (+ `data-count`), düğme `hbm-rejected-open`.
+ */
+export function RejectedNote({ monitor: m, compact = false, onOpen }) {
+  const t = useT()
+  const n = rejectionsLastHour(m)
+  if (n == null || n <= 0) return null
+  return (
+    <div data-slot="hbm-rejected" data-count={n} className={cn('flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1.5 text-xs leading-snug text-amber-700 dark:text-amber-400',
+      compact ? 'mb-2' : 'mb-2.5')}>
+      <p className="m-0 flex min-w-0 flex-1 basis-56 items-start gap-1.5">
+        <ShieldAlert aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          <span className="font-medium">{n === 1 ? t('hbm.card.rejectedOne') : t('hbm.card.rejected', n)}</span>
+          {!compact && <span className="mt-0.5 block text-muted-foreground [overflow-wrap:anywhere]">{t('hbm.card.rejectedHint')}</span>}
+        </span>
+      </p>
+      {onOpen && (
+        <Button type="button" size="sm" variant="outline" data-slot="hbm-rejected-open" className="pointer-coarse:h-10"
+          onClick={onOpen}>{t('hbm.card.rejectedOpen')}</Button>
       )}
     </div>
   )
