@@ -79,8 +79,47 @@ class PqcReadinessTest {
     @Test
     @DisplayName("Yeni neden listenin SONUNA eklendi (sıra kalıcı)")
     void largeHelloReasonAppended() {
-        assertEquals("LARGE_HELLO_DROPPED", PqcReadiness.REASONS.get(PqcReadiness.REASONS.size() - 1));
+        // Paket K-A (2026-12-24) üç nedeni LARGE_HELLO_DROPPED'in ARKASINA ekledi; sıra kalıcı.
+        assertEquals(List.of("LARGE_HELLO_DROPPED", "PQ_DRAFT_GROUP", "PQ_NODE_NOT_READY", "PQ_NODE_UNMEASURED"),
+                PqcReadiness.REASONS.subList(PqcReadiness.REASONS.size() - 4, PqcReadiness.REASONS.size()));
         assertEquals(PqcReadiness.evaluate("OK", "SUPPORTED", true, "RSA", 2048, false),
                 PqcReadiness.evaluate("OK", "SUPPORTED", true, "RSA", 2048, false, null));
+    }
+
+    @Test
+    @DisplayName("Paket K-A: derin ölçüm yok / NONE → sonuç bayt bayt aynı")
+    void deepNoneIsByteIdentical() {
+        for (String kex : new String[] {"SUPPORTED", "NOT_SUPPORTED", "UNKNOWN", null}) {
+            PqcReadiness.Result plain = PqcReadiness.evaluate("OK", kex, true, "RSA", 2048, false, null);
+            assertEquals(plain, PqcReadiness.evaluate("OK", kex, true, "RSA", 2048, false, null, null));
+            assertEquals(plain, PqcReadiness.evaluate("OK", kex, true, "RSA", 2048, false, null,
+                    PqcReadiness.Deep.NONE));
+        }
+    }
+
+    @ParameterizedTest(name = "[{index}] kex={0} draftOnly={1} total={2} bad={3} unknown={4} manual={5} → {6}")
+    @DisplayName("Paket K-A: taslak grup ve düğüm doğruluk tablosu")
+    @CsvSource(delimiter = '|', nullValues = "-", value = {
+            // taslak: varsayılan sonda PQ görmediyse RISK; PQ görüldüyse taslak sayılmaz
+            "NOT_SUPPORTED|true|0|0|0|false|RISK|NO_PQ_KEX;PQ_DRAFT_GROUP",
+            "UNKNOWN|true|0|0|0|false|RISK|KEX_UNMEASURED;PQ_DRAFT_GROUP",
+            "SUPPORTED|true|0|0|0|false|READY|",
+            // düğümler: en kötü düğüm satırı belirler; ulaşılamayan düğüm asla hazır değil
+            "SUPPORTED|false|3|0|0|false|READY|",
+            "SUPPORTED|false|3|1|0|false|RISK|PQ_NODE_NOT_READY",
+            "SUPPORTED|false|3|0|1|false|UNKNOWN|PQ_NODE_UNMEASURED",
+            "SUPPORTED|false|3|1|1|false|RISK|PQ_NODE_NOT_READY;PQ_NODE_UNMEASURED",
+            // tek düğüm satır hükmüne girmez
+            "SUPPORTED|false|1|1|0|false|READY|",
+            // elle yüklenen sertifikada derin ölçüm uygulanmaz
+            "-|true|3|1|1|true|NOT_APPLICABLE|",
+    })
+    void deepTable(String kex, boolean draftOnly, int total, int bad, int unknown, boolean manual, String level,
+                   String reasons) {
+        PqcReadiness.Result r = PqcReadiness.evaluate("OK", kex, manual ? null : Boolean.TRUE, "RSA", 2048, manual,
+                null, new PqcReadiness.Deep(draftOnly, total, bad, unknown));
+        assertEquals(level, r.level());
+        List<String> want = reasons == null || reasons.isBlank() ? List.of() : Arrays.asList(reasons.split(";"));
+        assertEquals(want, r.reasons());
     }
 }

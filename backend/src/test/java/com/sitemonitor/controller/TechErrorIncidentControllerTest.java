@@ -238,15 +238,34 @@ class TechErrorIncidentControllerTest {
     @DisplayName("olay okuma kuralı servise geçer: üye kendi takımının olayını okur, başka takımınkini okuyamaz; incidents.view yoksa hiç")
     @SuppressWarnings("unchecked")
     void incidentReaderFollowsIncidentRule() throws Exception {
-        when(importer.candidates(any(), any(), any(), any(), eq(false), any())).thenReturn(Map.of("items", List.of(), "total", 0));
+        when(importer.candidates(any(), any(), any(), any(), eq(false), any(), any())).thenReturn(Map.of("items", List.of(), "total", 0));
         mvc.perform(get(BASE + "/reports/100/incident-candidates?q=x&page=0&size=20").session(member()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(0));
         ArgumentCaptor<BiPredicate<Long, Long>> cap = ArgumentCaptor.forClass(BiPredicate.class);
-        verify(importer).candidates(any(), eq("x"), eq(0), eq(20), eq(false), cap.capture());
+        verify(importer).candidates(any(), eq("x"), eq(0), eq(20), eq(false), org.mockito.ArgumentMatchers.isNull(), cap.capture());
         assertThat(cap.getValue().test(A, A)).isTrue();
         assertThat(cap.getValue().test(B, B)).isFalse();
         assertThat(cap.getValue().test(B, A)).isTrue();                // girenin takımı da olur (olay kaydı kuralı)
+    }
+
+    @Test
+    @DisplayName("kanal süzgeci servise geçer (2026-12-25): channel parametresi olduğu gibi iletilir; servisin alan hatası 400 field=channel")
+    void candidatesChannelParam() throws Exception {
+        when(importer.candidates(any(), any(), any(), any(), eq(true), eq("Mobil Şube"), any()))
+                .thenReturn(Map.of("items", List.of(), "total", 0, "channels", List.of(Map.of("name", "Mobil Şube", "count", 3)),
+                        "report_channel_match", "Mobil Şube"));
+        mvc.perform(get(BASE + "/reports/100/incident-candidates").param("overlap", "true").param("channel", "Mobil Şube")
+                        .session(member()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.channels[0].name").value("Mobil Şube"))
+                .andExpect(jsonPath("$.data.report_channel_match").value("Mobil Şube"));
+        when(importer.candidates(any(), any(), any(), any(), eq(false), eq("x".repeat(201)), any()))
+                .thenThrow(new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("channel", "uzun"));
+        mvc.perform(get(BASE + "/reports/100/incident-candidates").param("channel", "x".repeat(201)).session(member()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.field").value("channel"));
     }
 
     // ── İstek ayrıştırma ve servis kodları ───────────────────────────────────────────────────────────

@@ -137,6 +137,21 @@ class TechErrorTilesTest {
     }
 
     @Test
+    @DisplayName("fark rozeti tonu: yön, alanın iyi yönüyle aynıysa iyi, tersiyse kötü; yönsüz alan ya da değişim yoksa nötr, fark yoksa yok")
+    void deltaToneRule() {
+        assertThat(TechErrorTiles.deltaTone("up", "higher")).isEqualTo("good");
+        assertThat(TechErrorTiles.deltaTone("down", "lower")).isEqualTo("good");
+        assertThat(TechErrorTiles.deltaTone("up", "lower")).isEqualTo("bad");
+        assertThat(TechErrorTiles.deltaTone("down", "higher")).isEqualTo("bad");
+        assertThat(TechErrorTiles.deltaTone("flat", "higher")).isEqualTo("neutral");
+        assertThat(TechErrorTiles.deltaTone("up", "none")).isEqualTo("neutral");
+        assertThat(TechErrorTiles.deltaTone(null, "higher")).isNull();
+        // Kurulan kutucuk taşır: geçen ay yoksa fark tonu da yok
+        Template t = template();
+        assertThat(TechErrorTiles.build(t, t.sections().get(0), Map.of("rate", 1.5), Map.of(), null, "K", 2026, 1).get(0).deltaTone()).isNull();
+    }
+
+    @Test
     @DisplayName("şablonda olmayan kimlik, sayı / yüzde olmayan alan ve boş liste kutucuk üretmez; kutucuksuz özet boş liste")
     void skipsAndLimits() {
         Template t = template();

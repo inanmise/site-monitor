@@ -8,6 +8,7 @@ import PqcFixDialog from './PqcFixDialog.jsx'
 import PqcPlanBlock from './PqcPlanBlock.jsx'
 import PqcLatestChange from './levelChanges/PqcLatestChange.jsx'
 import PqcCertInsight from './PqcCertInsight.jsx'
+import PqDeepMeasure from './PqDeepMeasure.jsx'
 import { planFromExtra } from './pqcPlanModel.js'
 import { PQC_TONE } from './pqcModel.js'
 import {
@@ -85,6 +86,8 @@ export default function PqcCertSection({ data, now, plan: planIn = null, history
       {history?.domain && !input.upload && <PqcLatestChange domain={history.domain} onLeave={history.onLeave} />}
       {/* Paket K-C: yenileme tuzağı + veren CA rehberi + sabitleme uyarısı + ömür hazırlığı (tek okuma, sekme açılınca) */}
       {history?.domain && !input.upload && <PqcCertInsight domain={history.domain} port={input.port} />}
+      {/* Paket K-A: elle derin ölçüm (grup matrisi + düğümler) — yalnız sunucu izin verdiyse (`pq_deep_can_measure`) */}
+      {history?.domain && !input.upload && data?.pq_deep_can_measure === true && <PqDeepMeasure domain={history.domain} data={data} />}
 
       {plan?.plan && (
         <PqcPlanBlock plan={plan.plan} level={level} canPlan={!!plan.canPlan} onPlan={plan.onPlan} domain={input.domain} />
