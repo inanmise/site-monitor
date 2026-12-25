@@ -64,7 +64,10 @@ class TechErrorAnomalyFieldsMigrationTest {
             Template old = TechErrorTestTemplates.beforeAnomaly(lang);
             assertThat(issues(old).options()).isNull();
             Template m = TechErrorAnomalyFieldsMigration.migrate(old).orElseThrow();
-            assertThat(TechErrorTemplate.toJson(m)).as(lang).isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults(lang)));
+            assertThat(TechErrorTemplate.toJson(m)).as(lang).isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum(lang)));
+            // … → kesinti adedi toplamı (2026-12-25) = bugünkü varsayılan, bayt bayt
+            assertThat(TechErrorTemplate.toJson(TechErrorOutageErrorsSumMigration.migrate(m).orElseThrow())).as(lang + " zincir")
+                    .isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults(lang)));
             TechErrorTemplate.normalize(TechErrorTemplate.toMap(m));                    // katı doğrulamadan geçer
             assertThat(TechErrorAnomalyFieldsMigration.migrate(m)).isEmpty();
             assertThat(TechErrorAnomalyFieldsMigration.migrate(TechErrorTemplate.defaults(lang))).isEmpty();
@@ -233,8 +236,8 @@ class TechErrorAnomalyFieldsMigrationTest {
             assertThat(migration.migrateLocked()).isEqualTo(2);
             TechErrorChannel afterA = channels.findById(a.getId()).orElseThrow();
             assertThat(afterA.getTemplateVersion()).isEqualTo(2);
-            assertThat(afterA.getTemplateJson()).isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults("tr")));
-            assertThat(channels.findById(b.getId()).orElseThrow().getTemplateJson()).isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults("en")));
+            assertThat(afterA.getTemplateJson()).isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum("tr")));
+            assertThat(channels.findById(b.getId()).orElseThrow().getTemplateJson()).isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum("en")));
             assertThat(channels.findById(fresh.getId()).orElseThrow().getTemplateVersion()).isEqualTo(1);
             assertThat(channels.findById(own.getId()).orElseThrow().getTemplateVersion()).isEqualTo(1);
             assertThat(versions.findAll()).anySatisfy(v -> {
@@ -283,11 +286,11 @@ class TechErrorAnomalyFieldsMigrationTest {
 
             assertThat(migration.migrateLocked()).isEqualTo(2);
             var a = library.findById(oldTr.getId()).orElseThrow();
-            assertThat(a.getTemplateJson()).isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults("tr")));
+            assertThat(a.getTemplateJson()).isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum("tr")));
             assertThat(a.getVersion()).isEqualTo(before + 1);
             assertThat(a.getUpdatedByName()).isEqualTo(TechErrorAnomalyFieldsMigration.ACTOR);
             assertThat(library.findById(oldEn.getId()).orElseThrow().getTemplateJson())
-                    .isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults("en")));
+                    .isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum("en")));
             var c = library.findById(custom.getId()).orElseThrow();
             assertThat(c.getTemplateJson()).isEqualTo(customJson);
             assertThat(c.getVersion()).isEqualTo(custom.getVersion());

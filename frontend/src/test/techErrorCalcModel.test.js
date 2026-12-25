@@ -2,8 +2,9 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  applyCalc, calcFieldsUsing, calcRefIssues, calcResult, calcResults, calcShapeError, canonCalc, canonicalTemplate,
-  derivedRates, formatPercent, roundCalc, sanitizeSkipRefs, templateDiff, templateErrors,
+  applyCalc, calcFieldsUsing, calcRatioRef, calcRefIssues, calcResult, calcResults, calcResultsWithSum, calcShapeError, canonCalc,
+  canonicalTemplate, derivedRates, formatPercent, issueSumResult, roundCalc, sanitizeSkipRefs, templateDiff, templateErrors,
+  zeroOk,
 } from '../components/techerror/techErrorModel.js'
 
 // Otomatik oranlar (2026-10-16, kullanıcı isteği: "kullanıcı adetleri girer, yüzdeleri sistem hesaplar"). İstemci
@@ -186,5 +187,133 @@ describe('otomatik hesap (TechErrorCalc aynası)', () => {
     delete changed.sections[0].fields[1].calc
     expect(templateDiff(base, changed).filter((d) => d.op === 'calc')).toHaveLength(1)
     expect(templateDiff(base, base).filter((d) => d.op === 'calc')).toHaveLength(0)
+  })
+})
+
+// Anomali konularından toplam (2026-12-25, kullanıcı isteği: "anormal artış gösteren hatalardaki teknik hata adetlerinin
+// toplamı kesinti kaynaklı teknik hata adedine otomatik yazılsın"). İki taraf AYNI tabloyu okur (TechErrorCalcTest.ISSUE_SUM_TABLE).
+const issueSections = (spec) => (spec ? spec.split(',') : []).map((part) => {
+  const [id, mode] = part.split('=')
+  return { id, kind: 'issues', title: 'Anomali', item_title: '{konu}: Hata Artışı', ask_time: true,
+    ask_outage: mode.startsWith('ask'), ask_impact: true, no_impact_display: mode.endsWith('+hide') ? 'hide_topic' : 'hide_count' }
+})
+const issueTopics = (spec) => {
+  const out = {}
+  for (const part of spec ? spec.split(',') : []) {
+    const [sid, rest] = part.split(':')
+    const [id, answer] = rest.split('=')
+    const [o, e, imp] = answer.split('/')
+    const topic = { id, topic: 'Konu ' + id, outage: o === 'y' ? true : o === 'n' ? false : undefined }
+    if (e !== '') topic.errors = Number(e)
+    if (imp === 'i0') topic.impact = false
+    ;(out[sid] ||= []).push(topic)
+  }
+  return out
+}
+const SUM_TPL = {
+  lang: 'tr',
+  title: 'x',
+  sections: [
+    { id: 'summary', kind: 'metrics', title: 'Veriler', fields: [
+      { id: 'total-tx', label: 'Toplam işlem adedi', type: 'number' },
+      { id: 'error-count', label: 'Teknik hata adedi', type: 'number' },
+      { id: 'had-outage', label: 'Dönemde kesinti oldu mu?', type: 'yesno' },
+      { id: 'outage-errors', label: 'Kesinti kaynaklı teknik hata adedi', type: 'number', skip_if_no: 'had-outage',
+        calc: { kind: 'issue_sum' } },
+    ] },
+    { id: 'rates', kind: 'metrics', title: 'Oranlar', fields: [
+      { id: 'error-rate-excl', label: 'Kesinti hariç', type: 'percent', skip_if_no: 'had-outage',
+        calc: { kind: 'ratio', num: 'error-count', minus: 'outage-errors', den: 'total-tx' } },
+      { id: 'outage-share', label: 'Kesinti payı', type: 'percent', skip_if_no: 'had-outage',
+        calc: { kind: 'ratio', num: 'outage-errors', den: 'error-count' } },
+      { id: 'outage-change', label: 'Kesinti değişimi', type: 'percent', calc: { kind: 'change', of: 'outage-errors' } },
+    ] },
+    ...issueSections('issues=ask'),
+  ],
+}
+
+describe('anomali konularından toplam (TechErrorCalc.issueSum aynası)', () => {
+  it('doğruluk tablosu Java testindekinin AYNISI (TechErrorCalcTest.ISSUE_SUM_TABLE kaynaktan okunur)', () => {
+    const java = fs.readFileSync(path.join(ROOT, 'backend/src/test/java/com/sitemonitor/service/techerror/TechErrorCalcTest.java'), 'utf8')
+    const block = /ISSUE_SUM_TABLE = \{([\s\S]*?)\n\s*\};/.exec(java)[1]
+    const rows = [...block.matchAll(/\{\s*"([^"]*)",\s*"([^"]*)",\s*"([^"]*)",\s*"([^"]*)",\s*"([^"]*)"\s*\}/g)].map((m) => m.slice(1))
+    expect(rows.length).toBeGreaterThanOrEqual(10)
+    for (const [sections, topics, status, value, missing] of rows) {
+      const tpl = { lang: 'tr', title: 'x', sections: issueSections(sections) }
+      const r = issueSumResult(tpl, issueTopics(topics))
+      const label = [sections, topics].join(' | ')
+      expect(r.status, label).toBe(status)
+      if (!value) expect(r.value, label).toBeNull()
+      else expect(r.value, label).toBe(Number(value))
+      expect(r.missing, label).toEqual(missing ? missing.split(',') : [])
+    }
+  })
+
+  it('eksik adetli konular adıyla anılır (başlıksız konu sırasıyla); elle durumunun nedeni ayrı', () => {
+    const tpl = { lang: 'tr', title: 'x', sections: issueSections('issues=ask') }
+    const r = issueSumResult(tpl, { issues: [
+      { id: 'a', topic: 'Kart ödemesi', outage: true },
+      { id: 'b', outage: true },
+      { id: 'c', topic: 'EFT', outage: true, errors: 10 },
+    ] })
+    expect(r.status).toBe('MISSING')
+    expect(r.count).toBe(3)
+    expect(r.missingTopics).toEqual([
+      { id: 'a', title: 'Kart ödemesi: Hata Artışı', index: 1 },
+      { id: 'b', title: null, index: 2 },
+    ])
+    expect(issueSumResult(tpl, { issues: [{ id: 'a', outage: false, errors: 5 }] }).reason).toBe('no_outage_topic')
+    expect(issueSumResult({ lang: 'tr', sections: issueSections('issues=noask') }, {}).reason).toBe('no_question')
+    expect(issueSumResult(null, {}).status).toBe('MANUAL')
+  })
+
+  it('calcResults: toplam önce hesaplanır, girilen değer yok sayılır; oranlar toplamı okur; değişim toplama başvuramaz', () => {
+    const fields = { 'total-tx': 100000, 'error-count': 2000, 'had-outage': true, 'outage-errors': 99 }
+    const issues = { issues: [{ id: 'a', outage: true, errors: 1200 }, { id: 'b', outage: true, errors: 300 }, { id: 'c', outage: false, errors: 5000 }] }
+    const r = calcResults(SUM_TPL, fields, null, null, issues)
+    expect(r['outage-errors']).toMatchObject({ status: 'OK', value: 1500, count: 2 })
+    expect(r['error-rate-excl']).toMatchObject({ status: 'OK', value: 0.5 })
+    expect(r['outage-share']).toMatchObject({ status: 'OK', value: 75 })
+    expect(r['outage-change'].status).toBe('BAD_REF')
+    const shown = applyCalc(SUM_TPL, fields, null, r)
+    expect(shown['outage-errors']).toBe(1500)
+    // Konular verilmezse (eski çağrı) toplam elle: girilen 99 kalır ve oranlar onu okur
+    const legacy = calcResults(SUM_TPL, fields, null)
+    expect(legacy['outage-errors'].status).toBe('MANUAL')
+    expect(legacy['outage-share'].value).toBe(4.95)
+    expect(calcResultsWithSum(SUM_TPL, fields, null, null, null)['outage-errors'].status).toBe('MANUAL')
+  })
+
+  it('elle (kesinti kaynaklı konu yok) girilen değer kalır; eksik adet değeri kaldırır; "Hayır" cevabında muaf', () => {
+    const fields = { 'total-tx': 100000, 'error-count': 2000, 'had-outage': true, 'outage-errors': 400 }
+    const manual = calcResults(SUM_TPL, fields, null, null, { issues: [{ id: 'a', outage: false, errors: 7 }] })
+    expect(manual['outage-errors'].status).toBe('MANUAL')
+    expect(manual['outage-share'].value).toBe(20)
+    expect(applyCalc(SUM_TPL, fields, null, manual)['outage-errors']).toBe(400)
+    const missing = calcResults(SUM_TPL, fields, null, null, { issues: [{ id: 'a', outage: true }] })
+    expect(missing['outage-errors'].status).toBe('MISSING')
+    expect(missing['outage-share'].status).toBe('MISSING')
+    expect('outage-errors' in applyCalc(SUM_TPL, fields, null, missing)).toBe(false)
+    const exempt = calcResults(SUM_TPL, { ...fields, 'had-outage': false }, null, null, { issues: [{ id: 'a', outage: true, errors: 5 }] })
+    expect(exempt['outage-errors']).toBeUndefined()
+  })
+
+  it('şablon kuralları: yalnız sayı alanında, başvurusuz; oranın girdisi olabilir, değişimin olamaz; kanonik biçim; sıfır işareti kalır', () => {
+    expect(calcShapeError({ id: 'x', type: 'number', calc: { kind: 'issue_sum' } })).toBeNull()
+    expect(calcShapeError({ id: 'x', type: 'percent', calc: { kind: 'issue_sum' } })).toBe('te.err.calcIssueSumType')
+    expect(canonCalc({ kind: 'issue_sum', num: 'a', of: 'b' })).toEqual({ kind: 'issue_sum' })
+    const sumField = SUM_TPL.sections[0].fields[3]
+    expect(calcRatioRef(sumField)).toBe(true)
+    expect(calcRatioRef({ id: 'p', type: 'percent', calc: { kind: 'ratio', num: 'a', den: 'b' } })).toBe(false)
+    const rates = SUM_TPL.sections[1].fields
+    expect(calcRefIssues(SUM_TPL, rates[0])).toEqual([])
+    expect(calcRefIssues(SUM_TPL, rates[2]).map((x) => x.status)).toEqual(['computed'])
+    expect(zeroOk(sumField, 0)).toBe(true)
+    expect(zeroOk({ ...sumField, better: 'higher' }, 0)).toBe(false)
+    expect(zeroOk({ id: 'p', type: 'number', calc: { kind: 'ratio', num: 'a', den: 'b' } }, 0)).toBe(false)
+    const without = JSON.parse(JSON.stringify(SUM_TPL))
+    delete without.sections[0].fields[3].calc
+    expect(templateDiff(without, SUM_TPL).filter((d) => d.op === 'calc')).toHaveLength(1)
+    expect(templateErrors(SUM_TPL)).toEqual({})
   })
 })

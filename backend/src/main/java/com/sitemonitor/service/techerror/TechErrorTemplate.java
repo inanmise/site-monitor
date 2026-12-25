@@ -75,9 +75,13 @@ public final class TechErrorTemplate {
     public static final List<String> WIDTHS = List.of("half", "full");
     /**
      * Otomatik hesap türleri (2026-10-16): {@code ratio} / {@code change} yüzde alanında, {@code increase} evet/hayır alanında;
-     * {@code compare} (2026-10-17, 4b) evet/hayır alanında — hedefi olan bir yüzde alanı hedefi tutturdu mu.
+     * {@code compare} (2026-10-17, 4b) evet/hayır alanında — hedefi olan bir yüzde alanı hedefi tutturdu mu;
+     * {@code issue_sum} (2026-12-25) sayı alanında — anomali konularından kesinti kaynaklı olanların teknik hata adetleri
+     * toplamı (başvurusu yok). Adlar KALICI.
      */
-    public static final List<String> CALC_KINDS = List.of("ratio", "change", "increase", "compare");
+    public static final List<String> CALC_KINDS = List.of("ratio", "change", "increase", "compare", "issue_sum");
+    /** Anomali konularından toplam hesabının adı (2026-12-25, kalıcı). */
+    public static final String ISSUE_SUM = "issue_sum";
     /** "Daha iyi" yönü (2026-10-17, 4b): {@code lower} düşük iyi (hata oranı), {@code higher} yüksek iyi (SLA), {@code none} yönsüz (adet). */
     public static final List<String> BETTER = List.of("lower", "higher", "none");
     /** Yönetici özetinin başındaki renkli kutucuk şeridinde en çok bu kadar alan (kullanıcı kararı 2026-10-17: 4–6). */
@@ -157,7 +161,10 @@ public final class TechErrorTemplate {
      *   <li>{@code ratio} (yüzde alanı) — ({@code num} − {@code minus}) ÷ {@code den} × 100; {@code minus} isteğe bağlı;</li>
      *   <li>{@code change} (yüzde alanı) — bu ayın {@code of} değerinin GEÇEN AYIN raporundaki değerine göre değişimi,
      *       işaretsiz (yönü {@code increase} alanı söyler);</li>
-     *   <li>{@code increase} (evet/hayır alanı) — bu ayın {@code of} değeri geçen aydan büyük mü.</li>
+     *   <li>{@code increase} (evet/hayır alanı) — bu ayın {@code of} değeri geçen aydan büyük mü;</li>
+     *   <li>{@code issue_sum} (sayı alanı, 2026-12-25) — kesinti sorusunu soran BÜTÜN anomali bölümlerinde "kesinti
+     *       kaynaklı: Evet" konuların teknik hata adetleri toplamı; başvurusu yoktur. Oran hesapları böyle bir alana
+     *       başvurabilir (zincirin tek istisnası — toplam önce hesaplanır).</li>
      * </ul>
      * Başvurular ({@code num} / {@code minus} / {@code den} / {@code of}) aynı şablonun hesaplanmayan SAYI alanlarıdır.
      * Kayıtta türüne göre REDDEDİLMEZ (alan silmek / türünü değiştirmek kilitlenmesin — özet ve trend ile aynı kural):
@@ -176,6 +183,9 @@ public final class TechErrorTemplate {
          * düşük iyi → değer ≤ hedef (eşitlik hedef tutturuldu — kullanıcı kararı).
          */
         public static Calc compare(String of) { return new Calc("compare", null, null, null, of); }
+
+        /** Anomali konularından kesinti kaynaklı teknik hata toplamı (2026-12-25; sayı alanı, başvurusuz). */
+        public static Calc issueSum() { return new Calc(ISSUE_SUM, null, null, null, null); }
 
         /** Formülün başvurduğu alan kimlikleri (sırayla, boşlar atlanır). */
         public List<String> refs() {
@@ -1100,6 +1110,15 @@ public final class TechErrorTemplate {
             if (strict) throw invalid(at + Msg.t("otomatik hesap türü tanınmadı.", "the automatic calculation type isn't recognised."));
             return null;
         }
+        if (ISSUE_SUM.equals(kind)) {
+            // Başvurusuz: kesinti sorusunu soran anomali bölümlerinin konuları toplanır (TechErrorCalc.issueSum)
+            if (!"number".equals(type)) {
+                if (strict) throw invalid(at + Msg.t("anomali konularından toplam yalnız sayı alanında kullanılabilir.",
+                        "a sum from the anomaly topics can only be used on a number field."));
+                return null;
+            }
+            return Calc.issueSum();
+        }
         boolean percentKind = !"increase".equals(kind) && !"compare".equals(kind);
         if (percentKind ? !"percent".equals(type) : !"yesno".equals(type)) {
             if (strict) throw invalid(at + (percentKind
@@ -1303,7 +1322,7 @@ public final class TechErrorTemplate {
                 new Field("quota-note", "Kota hataları hakkında açıklama", "textarea", null),
                 new Field("had-outage", "Dönemde kesinti oldu mu?", "yesno",
                         "“Hayır” işaretlenirse kesinti kaynaklı hata adedi ve kesinti günleri hariç oran istenmez, PDF'e girmez"),
-                new Field("outage-errors", "Kesinti kaynaklı teknik hata adedi", "number", null, "had-outage"),
+                new Field("outage-errors", "Kesinti kaynaklı teknik hata adedi", "number", null, "had-outage", Calc.issueSum()),
                 new Field("sla-rate", "Kritik fonksiyonların SLA oranı", "percent",
                         "SLA taahhüdü kapsamındaki kritik fonksiyonlar (elle girilir)", null, null, DEFAULT_SLA_TARGET, "higher"),
                 new Field("sla-above", "SLA hedefin üstünde mi?", "yesno", DEFAULT_HINT_SLA_TR, null, Calc.compare("sla-rate")))));
@@ -1364,7 +1383,7 @@ public final class TechErrorTemplate {
                 new Field("quota-note", "About the quota errors", "textarea", null),
                 new Field("had-outage", "Was there an outage in the period?", "yesno",
                         "If “No”, the outage-caused errors and the rate excluding outage days aren't asked or printed"),
-                new Field("outage-errors", "Technical errors caused by outages", "number", null, "had-outage"),
+                new Field("outage-errors", "Technical errors caused by outages", "number", null, "had-outage", Calc.issueSum()),
                 new Field("sla-rate", "SLA rate of critical functions", "percent",
                         "Critical functions covered by the SLA commitment (entered by hand)", null, null, DEFAULT_SLA_TARGET, "higher"),
                 new Field("sla-above", "Above the SLA target?", "yesno", DEFAULT_HINT_SLA_EN, null, Calc.compare("sla-rate")))));

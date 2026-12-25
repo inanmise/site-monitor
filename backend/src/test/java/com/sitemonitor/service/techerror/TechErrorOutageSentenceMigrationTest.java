@@ -55,7 +55,7 @@ class TechErrorOutageSentenceMigrationTest {
 
     /** Bu sürüm öncesi varsayılan: bugünkü varsayılanın kesinti cümlesi çıkarılmış hâli (kehanet {@code OLD_LINES_*} ayrıca sabitlenir). */
     static Template oldDefault(String lang) {
-        Template d = TechErrorTemplate.defaults(lang);
+        Template d = TechErrorTestTemplates.beforeOutageErrorsSum(lang);
         String line = "en".equals(lang) ? TechErrorTemplate.OUTAGE_LINE_EN : TechErrorTemplate.OUTAGE_LINE_TR;
         List<Section> secs = new ArrayList<>();
         for (Section s : d.sections()) {
@@ -110,7 +110,7 @@ class TechErrorOutageSentenceMigrationTest {
         for (String lang : List.of("tr", "en")) {
             Optional<Template> m = TechErrorOutageSentenceMigration.migrate(oldDefault(lang));
             assertThat(m).as(lang).isPresent();
-            assertThat(TechErrorTemplate.toJson(m.get())).as(lang).isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults(lang)));
+            assertThat(TechErrorTemplate.toJson(m.get())).as(lang).isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum(lang)));
             assertThat(TechErrorOutageSentenceMigration.migrate(m.get())).as(lang + " ikinci kez").isEmpty();
             assertThat(TechErrorOutageSentenceMigration.migrate(TechErrorTemplate.defaults(lang))).as(lang + " bugünkü").isEmpty();
         }
@@ -130,7 +130,10 @@ class TechErrorOutageSentenceMigrationTest {
             List<String> lines = outaged.sections().get(0).lines();
             assertThat(lines).as(lang).hasSize(anomaly.sections().get(0).lines().size() + 1);
             assertThat(lines.get(TechErrorOutageSentenceMigration.OUTAGE_ERRORS_LINE)).as(lang).isEqualTo(line);
-            assertThat(TechErrorTemplate.toJson(outaged)).as(lang).isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults(lang)));
+            assertThat(TechErrorTemplate.toJson(outaged)).as(lang).isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum(lang)));
+            // Zincirin son halkası (2026-12-25): kesinti adedi toplamı → bugünkü varsayılan, bayt bayt
+            Template summed = TechErrorOutageErrorsSumMigration.migrate(outaged).orElseThrow();
+            assertThat(TechErrorTemplate.toJson(summed)).as(lang + " son halka").isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults(lang)));
             // Sıra bozuk olsa da (kesinti önce) sonuç aynı: iki adım birbirinin alanına dokunmaz
             Template reversed = TechErrorAnomalyFieldsMigration.migrate(TechErrorOutageSentenceMigration.migrate(start).orElseThrow())
                     .orElseThrow();
@@ -263,8 +266,8 @@ class TechErrorOutageSentenceMigrationTest {
             assertThat(migration.migrateLocked()).isEqualTo(4);         // 2 kanal + 2 kütüphane kaydı (biri yetim)
             TechErrorChannel afterA = channels.findById(a.getId()).orElseThrow();
             assertThat(afterA.getTemplateVersion()).isEqualTo(2);
-            assertThat(afterA.getTemplateJson()).isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults("tr")));
-            assertThat(channels.findById(b.getId()).orElseThrow().getTemplateJson()).isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults("en")));
+            assertThat(afterA.getTemplateJson()).isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum("tr")));
+            assertThat(channels.findById(b.getId()).orElseThrow().getTemplateJson()).isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum("en")));
             assertThat(channels.findById(fresh.getId()).orElseThrow().getTemplateVersion()).isEqualTo(1);
             assertThat(channels.findById(mine.getId()).orElseThrow().getTemplateVersion()).isEqualTo(1);
             assertThat(versions.findAll()).anySatisfy(v -> {
@@ -273,14 +276,14 @@ class TechErrorOutageSentenceMigrationTest {
                 assertThat(v.getSavedByName()).isEqualTo(TechErrorOutageSentenceMigration.ACTOR);
             });
             TechErrorTeamTemplate libAfter = libraryRepo.findById(libOld.getId()).orElseThrow();
-            assertThat(libAfter.getTemplateJson()).isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults("en")));
+            assertThat(libAfter.getTemplateJson()).isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum("en")));
             assertThat(libAfter.getVersion()).isGreaterThan(libOld.getVersion());
             assertThat(libAfter.getUpdatedByName()).isEqualTo(TechErrorOutageSentenceMigration.ACTOR);
             assertThat(libAfter.isDefaultEntry()).isTrue();             // yalnız şablon değişti
             assertThat(libraryRepo.findById(libMine.getId()).orElseThrow().getVersion()).isEqualTo(libMine.getVersion());
             // Tek yol (anomali göçüyle aynı: findMigrationRows + koşullu migrateTemplate): takım bakılmaz, yetim kayıt da göçer
             assertThat(libraryRepo.findById(libGone.getId()).orElseThrow().getTemplateJson())
-                    .isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults("tr")));
+                    .isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum("tr")));
             // Açılmış rapor kopyasını korur; "şablonun son hâlini uygula" farkı görür, değer kaybı yok
             TechErrorReport r = reports.findById(opened.getId()).orElseThrow();
             assertThat(r.getTemplateJson()).isEqualTo(openedTemplate);

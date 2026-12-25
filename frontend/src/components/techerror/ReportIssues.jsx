@@ -25,7 +25,7 @@ import { postImagesChanged } from './capture/imageSync.js'
 import { IncidentOpContext, IncidentSourceBar, PinnedMarker } from './incidents/IncidentLinkParts.jsx'
 import { canWriteFromIncident } from './incidents/incidentImportModel.js'
 import {
-  ISSUE_IMAGES, ISSUE_LIMITS, LIMITS, allFields, formatCount, formatPercent, issueDayLabel, issueDisplayTitle, issueHidden,
+  ISSUE_IMAGES, ISSUE_LIMITS, LIMITS, allFields, calcIssueSumField, fieldExempt, formatCount, formatPercent, issueDayLabel, issueDisplayTitle, issueHidden,
   issueLeadText, issueLegacy, issueOptions, issueRangeLabel, issueShare, issueSlotId, issueUnitKey, move, newIssue, reportMonthBounds,
   resolveIssueTitle, topicOpenId,
 } from './techErrorModel.js'
@@ -484,6 +484,9 @@ const IssueCard = memo(function IssueCard({ section, template, opts, legacy, iss
   const share = issueShare(section, iss, template, shownFields)
   const totalField = opts.ratioOf ? allFields(template).find((f) => f.id === opts.ratioOf) : null
   const totalLabel = resolve(totalField?.label || opts.ratioOf || '')
+  // Anomali konularından toplam (2026-12-25): kesinti kaynaklı konunun adedi "kesinti kaynaklı teknik hata adedi"ne eklenir
+  const sumField = !legacy && opts.askOutage && iss.outage === true
+    ? allFields(template).find((f) => calcIssueSumField(f) && !fieldExempt(f, shownFields)) || null : null
   // Kısaltmayla girilmiş adet (2026-10-18): "1,25M" çipte ve giriş metninde de "1,25M"; pay SAYIYLA (issueShare)
   const lead = legacy ? '' : issueLeadText(section, iss, share?.status === 'OK' ? share.value : null, tplLang, resolve, errorsUnit, customersUnit)
   const isHidden = issueHidden(section, iss, tplLang)
@@ -553,9 +556,10 @@ const IssueCard = memo(function IssueCard({ section, template, opts, legacy, iss
   }
   if (isHidden) chips.push({ key: 'hidden', icon: EyeOff, tone: 'muted', text: t('te.iss.chip.hidden') })
 
-  const numberField = (key, label, extra = {}) => {
+  const numberField = (key, label, extra = {}, note = null) => {
     const fe = err(key)
     const errId = fe ? `${base}-${key}-e` : undefined
+    const noteId = note ? `${base}-${key}-n` : undefined
     return (
       <div className="flex min-w-0 flex-col gap-1.5" data-field={fieldKey(key)} ref={key === 'customers' ? customersRef : undefined}
         {...extra}>
@@ -564,7 +568,8 @@ const IssueCard = memo(function IssueCard({ section, template, opts, legacy, iss
           <CopyTextButton text={resolve(label)} />
         </div>
         <NumberInput id={`${base}-${key}`} value={iss[key] ?? null} lang={uiLang} disabled={readOnly}
-          invalid={fe || legacyErr ? true : undefined} describedBy={errId || (legacyErr ? `${base}-e` : undefined)}
+          invalid={fe || legacyErr ? true : undefined}
+          describedBy={[errId || (legacyErr ? `${base}-e` : undefined), noteId].filter(Boolean).join(' ') || undefined}
           // Kısaltma üssü (2026-10-18): "1,25M" kayıtta da kısaltmasıyla kalır; sıfır işareti konu adedinde YOK (karar)
           unit={onUnit ? (key === 'errors' ? errorsUnit : customersUnit) : undefined}
           onChange={(n, exp) => {
@@ -572,6 +577,9 @@ const IssueCard = memo(function IssueCard({ section, template, opts, legacy, iss
             onUnit?.(issueUnitKey(sid, iid, key), n == null ? null : exp)
           }} pendingKey={fieldKey(key)}
           onError={(k) => onFieldError(fieldKey(key), k ? t(k) : null)} />
+        {note && (
+          <p id={noteId} className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="te-issue-sum-note">{note}</p>
+        )}
         <FieldError id={errId} text={fe} />
       </div>
     )
@@ -741,7 +749,7 @@ const IssueCard = memo(function IssueCard({ section, template, opts, legacy, iss
         <Group icon={Hash} title={t('te.iss.groupCount')} slot="te-issue-count"
           marker={(legacy || !opts.askImpact) ? markers('errors', 'impact') : markers('errors')}>
           <div className={cn('grid gap-3', (shareBlock || (legacy || !opts.askImpact)) && 'sm:grid-cols-2')}>
-            {numberField('errors', section.errors_label)}
+            {numberField('errors', section.errors_label, {}, sumField ? t('te.iss.addsToSum', resolve(sumField.label)) : null)}
             {shareBlock}
             {(legacy || !opts.askImpact) && numberField('customers', section.customers_label)}
           </div>

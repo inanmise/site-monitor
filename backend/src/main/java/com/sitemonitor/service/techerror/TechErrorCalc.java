@@ -2,6 +2,7 @@ package com.sitemonitor.service.techerror;
 
 import com.sitemonitor.service.techerror.TechErrorTemplate.Calc;
 import com.sitemonitor.service.techerror.TechErrorTemplate.Field;
+import com.sitemonitor.service.techerror.TechErrorTemplate.Section;
 import com.sitemonitor.service.techerror.TechErrorTemplate.Template;
 import com.sitemonitor.service.techerror.TechErrorValues.Values;
 
@@ -23,7 +24,10 @@ import java.util.Map;
  * </ul>
  * Sunucu kaydederken ({@code saveValues}), şablon yenilenirken ve PDF / e-posta üretilirken uygular; istemci aynı kuralı
  * yazarken gösterir ({@code techErrorModel.calcResult} — doğruluk tablosu {@code TechErrorCalcTest.TABLE}, JS testi
- * Java kaynağından okur). Hesaplanan alanlar başka hesaplanan alana başvuramaz: sıra ve döngü sorunu yok.
+ * Java kaynağından okur). Hesaplanan alanlar başka hesaplanan alana başvuramaz: sıra ve döngü sorunu yok — tek istisna
+ * {@code issue_sum} (2026-12-25, kullanıcı isteği: "kesinti kaynaklı teknik hata adedi anormal artış gösteren hatalar
+ * üzerinden otomatik beslenmeli"): anomali konularından toplanan sayı alanına oran hesapları başvurabilir; toplam HER
+ * ŞEYDEN ÖNCE hesaplanır ({@link #issueSum}), kendisi hiçbir alana başvurmaz.
  */
 public final class TechErrorCalc {
 
@@ -39,6 +43,58 @@ public final class TechErrorCalc {
     /** Formül girdisi olabilecek alan: şablonda, SAYI türünde, kendisi hesaplanmayan. */
     static boolean input(Field f) {
         return f != null && "number".equals(f.type()) && f.calc() == null;
+    }
+
+    /** Alan anomali konularından toplanıyor mu ({@code issue_sum}, 2026-12-25)? */
+    public static boolean issueSumField(Field f) {
+        return f != null && f.calc() != null && TechErrorTemplate.ISSUE_SUM.equals(f.calc().kind());
+    }
+
+    /**
+     * ORAN hesabının başvurusu olabilecek alan (2026-12-25): {@link #input} ya da anomali konularından toplanan sayı alanı —
+     * zincirin tek istisnası (toplam önce hesaplanır). Değişim / artış / karşılaştırma bunu KULLANMAZ. İstemci aynası:
+     * {@code techErrorModel.calcRatioRef}.
+     */
+    public static boolean ratioRef(Field f) {
+        return f != null && "number".equals(f.type()) && (f.calc() == null || issueSumField(f));
+    }
+
+    /**
+     * Anomali konularından toplam (2026-12-25): kesinti sorusunu ({@code ask_outage}) soran BÜTÜN anomali bölümlerinde
+     * "kesinti kaynaklı: Evet" konuların teknik hata adetleri toplanır. Hayır / cevapsız konu sayılmaz; PDF'e girmeyen konu
+     * (müşteri etkisi yok + "konuyu rapora alma") SAYILIR — kesinti ondan kaynaklıdır. Sonuç:
+     * <ul>
+     *   <li>{@code MANUAL} — hiçbir bölüm kesinti sorusunu sormuyor ya da kesinti kaynaklı konu yok: alan elle girilir;</li>
+     *   <li>{@code MISSING} — kesinti kaynaklı bir konunun adedi boş ({@code missing} = o konuların kimlikleri): değer
+     *       kaldırılır, kısmi toplam YAZILMAZ;</li>
+     *   <li>{@code RANGE} — toplam saklama sınırını aşıyor; {@code OK} — toplam (tam sayı).</li>
+     * </ul>
+     * Birim (kısaltma) taşımaz. İstemci aynası: {@code techErrorModel.issueSumResult} (doğruluk tablosu
+     * {@code TechErrorCalcTest.ISSUE_SUM_TABLE}).
+     */
+    public static Result issueSum(Template t, Map<String, List<TechErrorValues.Issue>> issues) {
+        if (t == null) return Result.of(Status.MANUAL);
+        boolean asked = false;
+        int counted = 0;
+        double sum = 0;
+        List<String> missing = new ArrayList<>();
+        for (Section s : t.sections()) {
+            if (!"issues".equals(s.kind()) || !s.opts().askOutage()) continue;
+            asked = true;
+            List<TechErrorValues.Issue> list = issues == null ? null : issues.get(s.id());
+            if (list == null) continue;
+            for (TechErrorValues.Issue i : list) {
+                if (i == null || !Boolean.TRUE.equals(i.outage())) continue;
+                counted++;
+                Double e = TechErrorValues.number(i.errors());
+                if (e == null) missing.add(i.id());
+                else sum += e;
+            }
+        }
+        if (!asked || counted == 0) return Result.of(Status.MANUAL);
+        if (!missing.isEmpty()) return new Result(Status.MISSING, null, List.copyOf(missing));
+        if (!Double.isFinite(sum) || sum > TechErrorValues.MAX_NUMBER) return Result.of(Status.RANGE);
+        return new Result(Status.OK, TechErrorValues.compact(sum), List.of());
     }
 
     /**
@@ -57,6 +113,8 @@ public final class TechErrorCalc {
                                 Map<String, Object> targets) {
         Calc c = f == null ? null : f.calc();
         if (c == null) return null;
+        // Anomali konularından toplam konuları ister (yalnız {@link #applyDetailed} / {@link #issueSum}); konusuz çağrıda elle
+        if (TechErrorTemplate.ISSUE_SUM.equals(c.kind())) return Result.of(Status.MANUAL);
         if ("compare".equals(c.kind())) {
             // Hedef karşılaştırması: başvurulan yüzde alanının etkin hedefi (raporun o aya özel hedefi, yoksa şablonun);
             // yön alanın "daha iyi"si — yüksek iyi → ≥, düşük iyi → ≤ (eşitlik hedef tutturuldu, kullanıcı kararı)
@@ -78,7 +136,7 @@ public final class TechErrorCalc {
             String[] refs = {c.num(), c.minus(), c.den()};
             for (int i = 0; i < refs.length; i++) {
                 if (refs[i] == null) continue;
-                if (!input(byId.get(refs[i]))) return Result.of(Status.BAD_REF);
+                if (!ratioRef(byId.get(refs[i]))) return Result.of(Status.BAD_REF);
                 v[i] = TechErrorValues.number(fields.get(refs[i]));
                 if (v[i] == null) missing.add(refs[i]);
             }
@@ -161,11 +219,38 @@ public final class TechErrorCalc {
         Map<String, Status> statuses = new HashMap<>();
         Map<String, Object> fields = new LinkedHashMap<>(v.fields());
         Map<String, Object> inputs = v.fields();
+        // 0. geçiş (2026-12-25): anomali konularından toplam — her şeyden önce; oran hesapları toplanan değeri girdi okur
+        // (MANUAL'de girilen değeri, boş sonuçta değer yok → oran da boş)
+        Result sum = null;
+        Map<String, Object> summed = null;
+        for (Field f : t.allFields()) {
+            if (!issueSumField(f)) continue;
+            if (summed == null) summed = new LinkedHashMap<>(v.fields());
+            if (TechErrorTemplate.exempt(f, v.fields())) {
+                fields.remove(f.id());
+                summed.remove(f.id());
+                continue;
+            }
+            if (sum == null) sum = issueSum(t, v.issues());
+            statuses.put(f.id(), sum.status());
+            switch (sum.status()) {
+                case OK -> {
+                    fields.put(f.id(), sum.value());
+                    summed.put(f.id(), sum.value());
+                }
+                case MANUAL, BAD_REF -> { /* elle girilen değer kalır */ }
+                default -> {
+                    fields.remove(f.id());
+                    summed.remove(f.id());
+                }
+            }
+        }
+        if (summed != null) inputs = summed;
         // 1. geçiş: oran / değişim / artış (girdileri yalnız girilen adetler); 2. geçiş: hedef karşılaştırması — hesaplanmış
         // yüzdeyi de görür (2026-10-17, 4b: "teknik hata oranı hedefin altında mı" gibi bir karşılaştırma oranı okur)
         for (int pass = 0; pass < 2; pass++) {
             for (Field f : t.allFields()) {
-                if (f.calc() == null || "compare".equals(f.calc().kind()) != (pass == 1)) continue;
+                if (f.calc() == null || issueSumField(f) || "compare".equals(f.calc().kind()) != (pass == 1)) continue;
                 if (TechErrorTemplate.exempt(f, inputs)) {
                     fields.remove(f.id());
                     continue;

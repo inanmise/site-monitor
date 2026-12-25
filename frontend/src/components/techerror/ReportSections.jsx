@@ -182,21 +182,40 @@ function SectionShell({ title, children, slot, sectionId, hint, titleId }) {
  * Otomatik hesaplanan alanın ÇIKTISI (2026-10-16): kullanıcı girmez, adetlerden hesaplanır. `<output>` etikete bağlıdır
  * (ekran okuyucu alan adını okur); sonuç yoksa "—" ve altında nedeni.
  */
-function CalcOutput({ id, field, res, uiLang, describedBy, t }) {
+function CalcOutput({ id, field, res, uiLang, describedBy, zero = false, t }) {
+  // Adet alanı (anomali konularından toplam, 2026-12-25) sayı olarak, diğerleri yüzde / evet-hayır
   const shown = res.status !== 'OK' ? '—'
-    : field.type === 'yesno' ? (res.value ? t('te.yes') : t('te.no')) : formatPercent(res.value, uiLang)
+    : field.type === 'yesno' ? (res.value ? t('te.yes') : t('te.no'))
+      : field.type === 'number' ? formatNumber(res.value, uiLang) : formatPercent(res.value, uiLang)
+  const zeroId = zero ? `${id}-z` : undefined
   return (
     <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2 rounded-md border border-dashed bg-muted/40 px-3 py-1.5 pointer-coarse:min-h-10"
       data-slot="te-calc" data-status={res.status}>
-      <output id={id} aria-describedby={describedBy} className="text-base font-semibold tabular-nums">{shown}</output>
+      <output id={id} aria-describedby={[describedBy, zeroId].filter(Boolean).join(' ') || undefined}
+        className="text-base font-semibold tabular-nums">{shown}</output>
+      {zero && <ZeroOkMark id={zeroId} className="size-4" />}
       <Badge variant="secondary" className="rounded-md overflow-visible">{t('te.calc.auto')}</Badge>
     </div>
   )
 }
 
+/** Anomali konularından toplamın notu: kaç konu toplandı, hangi konunun adedi eksik, neden elle girilir. */
+function issueSumNoteText(res, t) {
+  switch (res.status) {
+    case 'OK': return t(res.count === 1 ? 'te.calc.issueSum.one' : 'te.calc.issueSum', res.count)
+    case 'MISSING': {
+      const names = (res.missingTopics || []).map((x) => x.title || t('te.iss.topicN', x.index))
+      return t('te.calc.issueSumMissing', names.length ? names.join(', ') : (res.missing || []).join(', '))
+    }
+    case 'RANGE': return t('te.calc.range')
+    default: return t(res.reason === 'no_question' ? 'te.calc.issueSumNoQuestion' : 'te.calc.issueSumManual')
+  }
+}
+
 /** Hesabın açıklaması (formül) ya da neden boş / elle olduğu — alan adları raporun şablon diliyle çözülür. */
 function calcNoteText(field, res, label, previous, t, compare = null) {
   const c = field.calc
+  if (c?.kind === 'issue_sum') return issueSumNoteText(res, t)
   const period = periodLabel(previous, t)
   switch (res.status) {
     case 'OK':
@@ -345,7 +364,8 @@ export function MetricField({ field: f, values, resolve, uiLang, previous, readO
   const targetErr = errors[`targets.${f.id}`]
   let control
   if (computed) {
-    control = <CalcOutput id={id} field={f} res={res} uiLang={uiLang} describedBy={describedBy} t={t} />
+    control = <CalcOutput id={id} field={f} res={res} uiLang={uiLang} describedBy={describedBy} t={t}
+      zero={res.status === 'OK' && zeroOk(f, res.value, all)} />
   } else if (f.type === 'number' || f.type === 'percent') {
     control = (
       <NumberInput id={id} value={v ?? null} lang={uiLang} percent={f.type === 'percent'} negative={f.type === 'percent'}

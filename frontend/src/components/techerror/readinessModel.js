@@ -9,7 +9,8 @@
 //     kullanılabilir ama DÜZELTİLEBİLİR bir nedenle sonuç vermiyorsa (ZERO: bölen 0 iken pay 0 değil, NEGATIVE: çıkan sayı
 //     büyük, RANGE: aralık dışı) "sonuç yok" diye sayılır. 0 ÷ 0 (hatasız ay: teknik hata 0 → map / kota / kesinti payı) ve
 //     değişim / artış alanlarının ZERO'su (geçen ay 0) doğru girdinin sonucudur — sayılmaz (inceleme 2026-11-20).
-//     MISSING (girdisi boş) sayılmaz: girdinin kendisi zaten boş alan sayılır.
+//     MISSING (girdisi boş) sayılmaz: girdinin kendisi zaten boş alan sayılır — anomali konularından toplam hariç
+//     (kesinti kaynaklı konunun boş adedi başka yerde sayılmaz, 2026-12-25).
 //   - Boş görsel yuvası: şablonun görsel bölümlerindeki yuvalar (konu görselleri isteğe bağlı — sayılmaz).
 //   - Anomali konusu: zorunlu cevabı boş (Kesinti ID, saat aralığının eksik ucu, aralığın tarihi) — issueValidation.
 //   - Uyarılar: eksik rakam yüzünden özete girmeyen cümle, geçen aya göre ×10 / ÷10 farklı rakam (B2), konuların hata
@@ -19,8 +20,8 @@
 //   - Bilinmeyen (ör. görsel listesi / alıcı sayısı okunamadı, şablon yok) "hazır" sayılmaz: `known` false.
 
 import {
-  CALC_MANUAL, allFields, calcNumber, fieldExempt, hostOf, issueOptions, issueValidation, outageAnswerConflict, OUTAGE_FIELD,
-  scaleOkValue, summaryLineStatus,
+  CALC_MANUAL, allFields, calcIssueSumField, calcNumber, fieldExempt, hostOf, issueOptions, issueValidation, outageAnswerConflict,
+  OUTAGE_FIELD, scaleOkValue, summaryLineStatus,
 } from './techErrorModel.js'
 
 /** Hazırlıkta sayılan rakam türleri (metin / uzun açıklama isteğe bağlı sayılır). */
@@ -99,6 +100,8 @@ const isBlank = (v) => v == null || (typeof v === 'string' && v.trim() === '')
  * (bölen 0 ama hata var: girdi yanlış); 0 ÷ 0 ve değişim / artışın ZERO'su doğru girdinin sonucudur.
  */
 export function fixableCalc(field, res, fields) {
+  // Anomali konularından toplamın MISSING'i: kesinti kaynaklı bir konunun adedi boş — o adet başka yerde sayılmaz (2026-12-25)
+  if (res?.status === 'MISSING' && calcIssueSumField(field)) return true
   if (!res || !READY_FIXABLE_CALC.includes(res.status)) return false
   if (res.status !== 'ZERO') return true
   const c = field?.calc
@@ -219,7 +222,8 @@ export function reportReadiness({ template, values, fields = null, calc = null, 
         if (st.state === 'missing' && st.missing.length > 0) {
           // "Git" girilecek alana gider: eksik rakam hesaplanan bir alansa onun ilk boş GİRDİSİ (hesap çıktısına odak olmaz)
           const first = st.missing[0].id
-          const targetFieldId = c[first]?.missing?.[0] || first
+          // Konu toplamının eksikleri konu kimlikleridir (alan değil): o zaman alanın kendisine gidilir
+          const targetFieldId = (!calcIssueSumField(st.missing[0]) && c[first]?.missing?.[0]) || first
           items.push({ kind: 'line', severity: 'warning', sectionId: s.id, index: st.index,
             fieldIds: st.missing.map((f) => f.id), labels: st.missing.map((f) => f.label || ''),
             targetFieldId, fieldSectionId: navOfField.get(targetFieldId) || navOfField.get(first) || s.id })

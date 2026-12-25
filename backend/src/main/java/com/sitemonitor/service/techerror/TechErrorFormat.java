@@ -222,13 +222,14 @@ public final class TechErrorFormat {
     /**
      * Sıfır adedin yanına yeşil yuvarlak tik konur mu (kullanıcı isteği: "0 adet gibi olursa 0 yanına yeşil yuvarlak tik")?
      * Yalnız SAYI (adet) alanında, değer tam 0 (bilinmeyen / boş değer 0 DEĞİLDİR) ve alanın "daha iyi" yönü {@code higher}
-     * değilse (ör. "başarılı işlem 0" iyi değildir). Yüzde, evet/hayır, metin ve otomatik hesaplanan alanda hiç. Muaf alan
+     * değilse (ör. "başarılı işlem 0" iyi değildir). Yüzde, evet/hayır, metin ve otomatik hesaplanan alanda hiç — anomali
+     * konularından toplanan adet ({@code issue_sum}, 2026-12-25) hariç: o da bir adettir (kesinti kaynaklı hata 0). Muaf alan
      * çağıranın işi (muaf alan zaten çizilmez). Anomali konusunun adedinde işaret YOK (inceleme 2026-10-18 kararı). Alan
      * düzeyindeki kural; çizen yerler şablonu da veren {@link #zeroOk(Template, Field, Object)}'u çağırır. İstemci aynası:
      * {@code techErrorModel.zeroOk} (ortak doğruluk tablosu {@code TechErrorNumberDisplayTest.ZERO_TABLE}).
      */
     public static boolean zeroOk(Field f, Object v) {
-        if (f == null || !"number".equals(f.type()) || f.calc() != null) return false;
+        if (f == null || !"number".equals(f.type()) || (f.calc() != null && !TechErrorCalc.issueSumField(f))) return false;
         if ("higher".equals(TechErrorTemplate.effectiveBetter(f))) return false;
         return zeroCount(v);
     }
