@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, CircleAlert, Eye, EyeOff, ImageIcon, Import, Search, StickyNote } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, ChevronDown, CircleAlert, Eye, EyeOff, ImageIcon, Import, Info, Search, StickyNote } from 'lucide-react'
 import { api } from '../../../api/client'
 import { useT, useLanguage } from '../../../i18n/index.jsx'
 import ModalShell from '../../ui/ModalShell.jsx'
@@ -17,16 +17,21 @@ import { Skeleton } from '@/components/shadcn/skeleton'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/shadcn/input-group'
 import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/shadcn/collapsible'
+import SearchableSelect from '../../ui/SearchableSelect.jsx'
 import { cn } from '@/lib/utils'
 import { SeverityBadge, StatusBadge } from '../../incidenthistory/HistoryBadges.jsx'
+import { CATEGORIES } from '../../incidenthistory/incidentHistoryModel.js'
+import { formatDuration } from '../../../utils/incidentMeta.js'
 import { RichText } from '../RichText.jsx'
 import IncidentPartsPicker from './IncidentPartsPicker.jsx'
 import { personalKey } from '../../../utils/personalStorage.js'
 import { formatCount, issueDayLabel, monthName } from '../techErrorModel.js'
 import {
-  CANDIDATE_SCAN_MAX, CANDIDATE_TABLE_MIN_PX, MAX_IMPORT, PARTS_STORAGE_KEY, SEARCH_DEBOUNCE_MS, SEARCH_MAX, candidatesFrom,
-  failureMessage, failureRetryable, groupLabelKey, imageSkipKey, importCapacity, importFailure, incidentTimeLabel, loadStoredParts, noteKey, orderParts,
-  proposalRows, storeParts, proposalsFrom, selectionBlock,
+  CANDIDATE_SCAN_MAX, CANDIDATE_TABLE_MIN_PX, MAX_IMPORT, PARTS_STORAGE_KEY, SEARCH_DEBOUNCE_MS, SEARCH_MAX, candidateDuration, candidatesFrom,
+  channelOptions, channelStorageKey, failureMessage, failureRetryable, groupLabelKey, hasCandidateDetails, imageSkipKey, importCapacity,
+  importFailure, incidentTimeLabel, initialChannelChoice, loadStoredChannel, loadStoredParts, matchChannel, noteKey, orderParts, proposalRows,
+  resolveChannel, storeChannel, storeParts, proposalsFrom, selectionBlock,
 } from './incidentImportModel.js'
 
 /** Tekil / çoğul (projenin deseni: `<anahtar>.one` yalnız 1 için). */
@@ -64,12 +69,14 @@ function WhenText({ row, uiLang }) {
   )
 }
 
-/** Adayın sayısal bilgileri (hata adedi, kesinti, müşteri) — bilinmeyen değer yazılmaz. */
+/** Adayın sayısal bilgileri (süre, hata adedi, kesinti + kimliği, müşteri) — bilinmeyen değer yazılmaz (asla 0 uydurulmaz). */
 function FactsText({ row, uiLang }) {
   const t = useT()
   const parts = []
+  const minutes = candidateDuration(row)
+  if (minutes != null) parts.push(t('te.inc.fact.duration', formatDuration(minutes * 60000, t)))
   if (row.techErrorCount != null) parts.push(plural(t, 'te.inc.fact.count', row.techErrorCount, formatCount(row.techErrorCount, uiLang)))
-  if (row.outageRelated === true) parts.push(t('te.inc.fact.outageYes'))
+  if (row.outageRelated === true) parts.push(row.outageId ? t('te.inc.fact.outageYesId', row.outageId) : t('te.inc.fact.outageYes'))
   else if (row.outageRelated === false) parts.push(t('te.inc.fact.outageNo'))
   if (row.affectedCustomers != null) parts.push(plural(t, 'te.inc.fact.customers', row.affectedCustomers, formatCount(row.affectedCustomers, uiLang)))
   if (!parts.length) return <span className="text-sm text-muted-foreground">{t('te.inc.fact.none')}</span>
@@ -98,10 +105,12 @@ const importedBadgeId = (id) => `te-inc-imp-${id}`
  * yapar: `onImport(body)` → `{ ok, closed?, kind?, message?, incidentId? }`.
  *
  * Props: `sections` — anomali bölümleri `[{ id, title, opts }]` (başlık çözülmüş, `opts` = issueOptions), `counts` — bölüm
- * başına konu sayısı, `importedIds` — bu raporda bağlı olay kimlikleri (sunucunun `imported` bayrağına ek), `period`.
+ * başına konu sayısı, `importedIds` — bu raporda bağlı olay kimlikleri (sunucunun `imported` bayrağına ek), `period`,
+ * `channelId` / `channelName` — raporun kanalı (2026-12-25): olay kanalı süzgeci açılışta bu ada eşleşen kanalı ön seçer,
+ * seçim kanal başına kişisel depoda (`sm.te.incChan.<kanal>`) hatırlanır; bu kapsamda o kanalın olayı yoksa tümü + not.
  */
 export default function IncidentImportDialog({ open, reportId, sections, initialSectionId, counts, importedIds, period, onClose, onImport,
-  onReportStale = null }) {
+  onReportStale = null, channelId = null, channelName = '' }) {
   const t = useT()
   const { lang: uiLang } = useLanguage()
   const [step, setStep] = useState('pick')
@@ -126,6 +135,20 @@ export default function IncidentImportDialog({ open, reportId, sections, initial
   const seq = useRef(0)
   const previewSeq = useRef(0)
   const titleId = 'te-inc-dialog-desc'
+  // Olay kanalı süzgeci (2026-12-25): '' = tüm kanallar. Açılış kararı hatırlanan seçim > raporun kanalı > tümü; İLK yanıtta
+  // bir kez doğrulanır (`resolveChannel` — bu kapsamda o kanalın olayı yoksa tümüne düşer ve söylenir). Otomatik kararlar
+  // depoya YAZILMAZ; yalnız kullanıcının seçimi hatırlanır.
+  const chanStoreKey = useMemo(() => {
+    const k = channelStorageKey(channelId)
+    return k ? personalKey(k) : null
+  }, [channelId])
+  const [chanInit] = useState(() => initialChannelChoice(loadStoredChannel(chanStoreKey), channelName))
+  const [channel, setChannel] = useState(chanInit.channel)
+  const chanSource = useRef(chanInit.source)
+  const chanResolved = useRef(false)
+  const [chanNote, setChanNote] = useState(null)     // olayı bulunamayan kanal adı (tümüne düşüldü)
+  const [chanFacet, setChanFacet] = useState(null)   // { channels, truncated } — null: eski sunucu / henüz okunmadı → süzgeç yok
+  const [expanded, setExpanded] = useState(() => new Set())   // "Ayrıntılar"ı açık satırlar
 
   const clearBusyWait = useCallback(() => {
     clearTimeout(busyTimer.current)
@@ -150,10 +173,10 @@ export default function IncidentImportDialog({ open, reportId, sections, initial
     return () => clearTimeout(h)
   }, [qInput])
 
-  const sp = useServerPagination({ listKey: 'te-inc-candidates', preset: 'modal', resetDeps: [q, overlap], apiBase: 0 })
+  const sp = useServerPagination({ listKey: 'te-inc-candidates', preset: 'modal', resetDeps: [q, overlap, channel], apiBase: 0 })
   const { bind } = sp
   // Süzgeç değişince eski liste hemen kalkar (yeni sorgunun yanıtı gelene dek iskelet); sayfa değişince eski sayfa kalır
-  const filterKey = `${q}\u0001${overlap}`
+  const filterKey = `${q}\u0001${overlap}\u0001${channel}`
   const lastFilter = useRef(filterKey)
 
   useEffect(() => {
@@ -163,11 +186,28 @@ export default function IncidentImportDialog({ open, reportId, sections, initial
     const filterChanged = lastFilter.current !== filterKey
     lastFilter.current = filterKey
     setList((s) => ({ ...s, loading: true, failure: null, rows: filterChanged ? null : s.rows }))
-    api.techErrors.incidentCandidates(reportId, { q, page: sp.apiPage, size: sp.pageSize, overlap }, { signal: ac.signal })
+    const reqChannel = channel
+    const reqQ = q
+    // `channel` yalnız seçiliyken gider (boş = tüm kanallar; eski sunucu bilinmeyen parametreyi zaten yok sayar)
+    const params = { q, page: sp.apiPage, size: sp.pageSize, overlap, ...(channel ? { channel } : {}) }
+    api.techErrors.incidentCandidates(reportId, params, { signal: ac.signal })
       .then((res) => {
         if (my !== seq.current) return
         const parsed = candidatesFrom(res)
         if (parsed) {
+          if (!chanResolved.current) {
+            chanResolved.current = true
+            const r = resolveChannel({ channel: reqChannel, source: chanSource.current, channels: parsed.channels,
+              channelsTruncated: parsed.channelsTruncated, reportMatch: parsed.reportChannelMatch, total: parsed.total, query: reqQ })
+            if (r.changed) {
+              // Kanal değişti: bu yanıt eski süzgecin — gösterilmez, yeni kanalla istek gider (iskelet kalır)
+              setChanFacet(parsed.channels ? { channels: parsed.channels, truncated: parsed.channelsTruncated } : null)
+              setChanNote(r.note ? reqChannel : null)
+              setChannel(r.channel)
+              return
+            }
+          }
+          setChanFacet(parsed.channels ? { channels: parsed.channels, truncated: parsed.channelsTruncated } : null)
           bind(res)
           setList({ loading: false, rows: parsed.items, failure: null, res: null, period: parsed.period, truncated: parsed.truncated })
         } else {
@@ -179,7 +219,7 @@ export default function IncidentImportDialog({ open, reportId, sections, initial
         setList((s) => ({ ...s, loading: false, failure: true, res: null }))
       })
     return () => ac.abort()
-  }, [open, reportId, q, overlap, sp.apiPage, sp.pageSize, reloadKey, bind, filterKey])
+  }, [open, reportId, q, overlap, channel, sp.apiPage, sp.pageSize, reloadKey, bind, filterKey])
 
   const isImported = useCallback((row) => row.imported || localImported.has(row.id) || !!importedIds?.has?.(row.id),
     [localImported, importedIds])
@@ -212,6 +252,25 @@ export default function IncidentImportDialog({ open, reportId, sections, initial
       return next
     })
   }
+
+  /** Kullanıcı kanal seçti ('' = tüm kanallar): durum + kanal başına kişisel depo; açılış notu kalkar. */
+  function changeChannel(v) {
+    const next = typeof v === 'string' ? v : ''
+    chanResolved.current = true
+    setChanNote(null)
+    setImportError(null)
+    setChannel(next)
+    storeChannel(chanStoreKey, next)
+  }
+
+  const toggleDetails = useCallback((id) => {
+    setExpanded((s) => {
+      const next = new Set(s)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
 
   /** Parça seçimi değişti: durum + kişisel depo (bir sonraki içe almada son seçim gelir). */
   function changeParts(next) {
@@ -403,6 +462,16 @@ export default function IncidentImportDialog({ open, reportId, sections, initial
                 </div>
               )}
             </div>
+            {chanFacet && (
+              <ChannelFilter facet={chanFacet} channel={channel} onChange={changeChannel} />
+            )}
+            {chanNote && (
+              <p className="m-0 flex items-start gap-2 rounded-md border border-dashed p-2.5 text-sm text-muted-foreground [overflow-wrap:anywhere]"
+                role="status" data-slot="te-inc-channel-note">
+                <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                <span>{t('te.inc.channelNoMatch', chanNote)}</span>
+              </p>
+            )}
             <div className="flex items-start gap-3">
               <Switch id="te-inc-overlap" checked={overlap} onCheckedChange={(c) => setOverlap(c === true)}
                 aria-describedby="te-inc-overlap-h" className="mt-0.5" />
@@ -450,14 +519,25 @@ export default function IncidentImportDialog({ open, reportId, sections, initial
                   <Skeleton className="h-14 w-full rounded-lg motion-reduce:animate-none" />
                 </div>
               ) : rows.length === 0 ? (
-                <p className="m-0 rounded-md border border-dashed p-3 text-sm text-muted-foreground [overflow-wrap:anywhere]"
-                  data-slot="te-inc-empty" role="status">
-                  {q ? t('te.inc.emptySearch') : overlap ? t('te.inc.emptyOverlap') : t('te.inc.empty')}
-                </p>
+                channel ? (
+                  <div className="flex flex-col items-start gap-2 rounded-md border border-dashed p-3" data-slot="te-inc-empty"
+                    data-kind="channel" role="status">
+                    <p className="m-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">{t('te.inc.emptyChannel', channel)}</p>
+                    <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" onClick={() => changeChannel('')}
+                      data-slot="te-inc-empty-all">{t('te.inc.channelShowAll')}</Button>
+                  </div>
+                ) : (
+                  <p className="m-0 rounded-md border border-dashed p-3 text-sm text-muted-foreground [overflow-wrap:anywhere]"
+                    data-slot="te-inc-empty" role="status">
+                    {q ? t('te.inc.emptySearch') : overlap ? t('te.inc.emptyOverlap') : t('te.inc.empty')}
+                  </p>
+                )
               ) : tableMode ? (
-                <CandidateTable rows={rows} selected={selectedIds} capacity={capacity} isImported={isImported} onToggle={toggle} uiLang={uiLang} />
+                <CandidateTable rows={rows} selected={selectedIds} capacity={capacity} isImported={isImported} onToggle={toggle} uiLang={uiLang}
+                  expanded={expanded} onToggleDetails={toggleDetails} />
               ) : (
-                <CandidateCards rows={rows} selected={selectedIds} capacity={capacity} isImported={isImported} onToggle={toggle} uiLang={uiLang} />
+                <CandidateCards rows={rows} selected={selectedIds} capacity={capacity} isImported={isImported} onToggle={toggle} uiLang={uiLang}
+                  expanded={expanded} onToggleDetails={toggleDetails} />
               )}
               {list.rows != null && !failure && list.truncated && (
                 <p className="m-0 flex items-start gap-2 rounded-md border border-dashed p-2.5 text-xs text-muted-foreground [overflow-wrap:anywhere]"
@@ -518,12 +598,114 @@ function TitleCell({ row, isImported }) {
           </Badge>
         )}
       </span>
+      <PlaceText row={row} />
     </span>
   )
 }
 
+/** Adayın yeri: kanal, servis, etkilenen servisler — yalnız dolu olanlar; adlar sarar. */
+function PlaceText({ row }) {
+  const t = useT()
+  const parts = []
+  if (row.channel) parts.push(['channel', t('te.inc.fact.channel', row.channel)])
+  if (row.service) parts.push(['service', t('te.inc.fact.service', row.service)])
+  if (row.affectedServices) parts.push(['affected', t('te.inc.fact.affectedServices', row.affectedServices)])
+  if (!parts.length) return null
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground" data-slot="te-inc-place">
+      {parts.map(([k, v]) => <span key={k} className="[overflow-wrap:anywhere]" data-place={k}>{v}</span>)}
+    </span>
+  )
+}
+
+/** "Ayrıntılar": sınıf, kodlar, sorun türleri, tespit zamanı, uygulama / sistemler, açıklama ve kök neden başı. */
+function CandidateDetails({ row, uiLang, id }) {
+  const t = useT()
+  const items = []
+  if (row.category) {
+    items.push(['category', t('te.inc.d.category'), CATEGORIES.includes(row.category) ? t('inc.cat' + row.category) : row.category])
+  }
+  if (row.errorCode) items.push(['ecode', t('te.inc.d.ecode'), row.errorCode])
+  if (row.functionCode) items.push(['fcode', t('te.inc.d.fcode'), row.functionCode])
+  if (row.channelCode) items.push(['ccode', t('te.inc.d.ccode'), row.channelCode])
+  if (row.problemTypes) items.push(['types', t('te.inc.d.problemTypes'), row.problemTypes])
+  const detected = incidentTimeLabel(row.detectedAt, uiLang)
+  if (detected) items.push(['detected', t('te.inc.d.detected'), detected])
+  if (row.affectedApp) items.push(['app', t('te.inc.d.affectedApp'), row.affectedApp])
+  if (row.affectedSystems) items.push(['systems', t('te.inc.d.affectedSystems'), row.affectedSystems])
+  const texts = []
+  if (row.descriptionExcerpt) texts.push(['description', t('te.inc.d.description'), row.descriptionExcerpt])
+  if (row.rcaExcerpt) texts.push(['rca', t('te.inc.d.rca'), row.rcaExcerpt])
+  return (
+    <div id={id} className="flex min-w-0 flex-col gap-2 rounded-md border bg-muted/30 p-2.5" data-slot="te-inc-details">
+      {items.length > 0 && (
+        <dl className="m-0 grid min-w-0 gap-x-3 gap-y-1 text-xs sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)]">
+          {items.map(([k, label, value]) => (
+            <div key={k} className="contents" data-detail={k}>
+              <dt className="font-medium text-muted-foreground">{label}</dt>
+              <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {texts.map(([k, label, value]) => (
+        <div key={k} className="flex min-w-0 flex-col gap-0.5" data-detail={k}>
+          <span className="text-xs font-medium text-muted-foreground">{label}</span>
+          <p className="m-0 whitespace-pre-line text-xs [overflow-wrap:anywhere]">{value}</p>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+const detailsId = (id) => `te-inc-det-${id}`
+
+/** Tablo kipindeki ayrıntı düğmesi (satır içinde; içerik bir sonraki satırda açılır). */
+function DetailsButton({ row, open, onToggle }) {
+  const t = useT()
+  return (
+    <Button type="button" variant="ghost" size="sm" className="h-auto min-h-8 self-start px-2 py-1 text-xs pointer-coarse:min-h-10"
+      aria-expanded={open} aria-controls={open ? detailsId(row.id) : undefined}
+      aria-label={t('te.inc.detailsFor', row.title || `#${row.id}`)} onClick={() => onToggle(row.id)} data-slot="te-inc-details-toggle">
+      <ChevronDown aria-hidden="true" className={cn('transition-transform motion-reduce:transition-none', open && 'rotate-180')} />
+      {t('te.inc.details')}
+    </Button>
+  )
+}
+
+/** Olay kanalı süzgeci: arama kutulu seçici (adlar sarar) + "Tüm kanallar"; liste sunucunun kanal yüzünden gelir. */
+function ChannelFilter({ facet, channel, onChange }) {
+  const t = useT()
+  const matched = matchChannel(facet.channels, channel)
+  const options = [{ value: '', label: t('te.inc.channelAll') }, ...channelOptions(facet.channels, channel).map((c) => {
+    const inFacet = !!matchChannel(facet.channels, c.name)
+    return { value: c.name, label: inFacet && c.count != null ? plural(t, 'te.inc.channelOpt', c.count, c.name, c.count) : c.name }
+  })]
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5" data-slot="te-inc-channel-filter" data-channel={channel || undefined}>
+      <label htmlFor="te-inc-channel" className="text-sm font-medium">{t('te.inc.channel')}</label>
+      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start">
+        <div className="min-w-0 sm:flex-1" data-touch-picker>
+          <SearchableSelect id="te-inc-channel" value={matched ? matched.name : channel} onChange={(v) => onChange(v)}
+            options={options} placeholder={t('te.inc.channelAll')} ariaDescribedBy="te-inc-channel-h" wrapLabels />
+        </div>
+        {channel && (
+          <Button type="button" variant="outline" className="shrink-0 pointer-coarse:min-h-10" onClick={() => onChange('')}
+            data-slot="te-inc-channel-all">
+            {t('te.inc.channelShowAll')}
+          </Button>
+        )}
+      </div>
+      <p id="te-inc-channel-h" className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+        {t('te.inc.channelHint')}
+        {facet.truncated && <> {t('te.inc.channelTruncated', facet.channels.length)}</>}
+      </p>
+    </div>
+  )
+}
+
 /** Aday tablosu (kap ≥ 640 px): yüzde kolonlar, adlar sarar. */
-function CandidateTable({ rows, selected, capacity, isImported, onToggle, uiLang }) {
+function CandidateTable({ rows, selected, capacity, isImported, onToggle, uiLang, expanded, onToggleDetails }) {
   const t = useT()
   return (
     <Table className="table-fixed" data-slot="te-inc-table">
@@ -536,29 +718,49 @@ function CandidateTable({ rows, selected, capacity, isImported, onToggle, uiLang
         </TableRow>
       </TableHeader>
       <TableBody>
-        {rows.map((row) => (
-          <TableRow key={row.id} data-slot="te-inc-row" data-incident={row.id} data-imported={isImported(row) ? 'true' : undefined}
-            data-selected={selected.has(row.id) ? 'true' : undefined}>
-            <TableCell className="align-top">
-              <SelectCell row={row} selected={selected} capacity={capacity} isImported={isImported} onToggle={onToggle} />
-            </TableCell>
-            <TableCell className="whitespace-normal align-top"><TitleCell row={row} isImported={isImported} /></TableCell>
-            <TableCell className="whitespace-normal align-top"><WhenText row={row} uiLang={uiLang} /></TableCell>
-            <TableCell className="whitespace-normal align-top">
-              <span className="flex min-w-0 flex-col gap-1.5">
-                <span className="flex flex-wrap gap-1"><StatusBadge status={row.status} /><SeverityBadge severity={row.severity} /></span>
-                <FactsText row={row} uiLang={uiLang} />
-              </span>
-            </TableCell>
-          </TableRow>
-        ))}
+        {rows.map((row) => {
+          const hasDetails = hasCandidateDetails(row)
+          const open = hasDetails && expanded.has(row.id)
+          return (
+            <Fragment key={row.id}>
+              <TableRow data-slot="te-inc-row" data-incident={row.id} data-imported={isImported(row) ? 'true' : undefined}
+                data-selected={selected.has(row.id) ? 'true' : undefined} className={open ? 'border-b-0' : undefined}>
+                <TableCell className="align-top">
+                  <SelectCell row={row} selected={selected} capacity={capacity} isImported={isImported} onToggle={onToggle} />
+                </TableCell>
+                <TableCell className="whitespace-normal align-top">
+                  <span className="flex min-w-0 flex-col gap-1.5">
+                    <TitleCell row={row} isImported={isImported} />
+                    {hasDetails && <DetailsButton row={row} open={open} onToggle={onToggleDetails} />}
+                  </span>
+                </TableCell>
+                <TableCell className="whitespace-normal align-top"><WhenText row={row} uiLang={uiLang} /></TableCell>
+                <TableCell className="whitespace-normal align-top">
+                  <span className="flex min-w-0 flex-col gap-1.5">
+                    <span className="flex flex-wrap gap-1"><StatusBadge status={row.status} /><SeverityBadge severity={row.severity} /></span>
+                    <FactsText row={row} uiLang={uiLang} />
+                  </span>
+                </TableCell>
+              </TableRow>
+              {open && (
+                <TableRow data-slot="te-inc-details-row" data-incident={row.id} className="hover:bg-transparent">
+                  <TableCell />
+                  <TableCell colSpan={3} className="whitespace-normal pt-0">
+                    <CandidateDetails row={row} uiLang={uiLang} id={detailsId(row.id)} />
+                  </TableCell>
+                </TableRow>
+              )}
+            </Fragment>
+          )
+        })}
       </TableBody>
     </Table>
   )
 }
 
 /** Aday kartları (dar kap — telefon): onay kutusu + başlık satırın tamamı. */
-function CandidateCards({ rows, selected, capacity, isImported, onToggle, uiLang }) {
+function CandidateCards({ rows, selected, capacity, isImported, onToggle, uiLang, expanded, onToggleDetails }) {
+  const t = useT()
   return (
     <ul className="m-0 flex list-none flex-col gap-2 p-0" data-slot="te-inc-cards">
       {rows.map((row) => (
@@ -573,6 +775,21 @@ function CandidateCards({ rows, selected, capacity, isImported, onToggle, uiLang
             <span className="flex flex-wrap gap-1"><StatusBadge status={row.status} /><SeverityBadge severity={row.severity} /></span>
             <WhenText row={row} uiLang={uiLang} />
             <FactsText row={row} uiLang={uiLang} />
+            {hasCandidateDetails(row) && (
+              <Collapsible open={expanded.has(row.id)} onOpenChange={() => onToggleDetails(row.id)} className="flex min-w-0 flex-col gap-2">
+                <CollapsibleTrigger asChild>
+                  <Button type="button" variant="ghost" size="sm" className="h-auto min-h-8 self-start px-2 py-1 text-xs pointer-coarse:min-h-10"
+                    aria-label={t('te.inc.detailsFor', row.title || `#${row.id}`)} data-slot="te-inc-details-toggle">
+                    <ChevronDown aria-hidden="true"
+                      className={cn('transition-transform motion-reduce:transition-none', expanded.has(row.id) && 'rotate-180')} />
+                    {t('te.inc.details')}
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <CandidateDetails row={row} uiLang={uiLang} id={detailsId(row.id)} />
+                </CollapsibleContent>
+              </Collapsible>
+            )}
           </div>
         </li>
       ))}
