@@ -1415,8 +1415,16 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
       if (!isSavedJson(canonJson(draftRef.current))) { toast.error(t('te.fixUnsavedFirst')); return }
       const res = await api.techErrors.refreshTemplate(reportId, baseRef.current.version)
       if (res?.success) { toast.success(t('te.applyTemplateDone')); dropBackup(reportId); postImagesChanged(reportId, KIND_REPORT); await load() }
-      else if (res?.code === 'CONCURRENT_MODIFICATION') setConflict(true)
-      else toast.error(res?.error || t('te.saveError'), { details: res?.errorInfo })
+      else if (res?.code === 'CONCURRENT_MODIFICATION') {
+        // Onay penceresi açıkken başkası kaydetti (A5 kuralı, inceleme 2026-12-25): kim / ne zaman bilinirse banner söyler —
+        // rapor kısa süre sınırıyla yeniden okunur; taslağa ve tabana dokunulmaz, okunamazsa bilinmeyen çakışma
+        let who = true
+        try {
+          const cur = await api.techErrors.report(reportId, { timeoutMs: CONFLICT_READ_TIMEOUT_MS })
+          if (cur?.success && cur.data?.report) who = conflictOf(cur.data.report)
+        } catch { /* bilinmeyen çakışma */ }
+        setConflict(who)
+      } else toast.error(res?.error || t('te.saveError'), { details: res?.errorInfo })
     } catch (e) {
       toast.error(e?.message || t('te.saveError'))
     } finally {

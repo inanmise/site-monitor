@@ -515,6 +515,10 @@ export default function ChannelNoteEditor({
   })
 
   function onKeyDown(e) {
+    // IME bileşimi sürerken ve düzenleyicinin DIŞINDAKİ bir pencereden (sürüm geçmişi, kırpma penceresi — React portal
+    // olayı ağaçta buraya kabarcıklar) gelen tuş kaydetmez (inceleme 2026-12-25; rapor düzenleyicisinin kuralı)
+    if (e.nativeEvent?.isComposing || e.keyCode === 229) return
+    if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 's' || e.key === 'S')) {
       e.preventDefault()
       save()

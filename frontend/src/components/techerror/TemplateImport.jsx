@@ -59,6 +59,10 @@ export default function TemplateImportDialog({ open, channelId, draftLang = null
   const [gone, setGone] = useState(null)
   const [unreadable, setUnreadable] = useState(null)    // okunamayan (bozuk) kaynak şablonun sunucu metni
   const seq = useRef(0)
+  // Dil değişimi açık pencerenin seçimini sıfırlayıp listeyi yeniden okumasın (inceleme 2026-12-25): yükleyici t'ye bağlı
+  // değil — t yalnız hata metni için okunur
+  const tRef = useRef(t)
+  tRef.current = t
 
   const load = useCallback(async () => {
     const my = ++seq.current
@@ -67,11 +71,11 @@ export default function TemplateImportDialog({ open, channelId, draftLang = null
       const res = await api.techErrors.overview()
       if (my !== seq.current) return
       if (res?.success && res.data) setList({ loading: false, error: null, channels: Array.isArray(res.data.channels) ? res.data.channels : [] })
-      else setList({ loading: false, error: res?.error || t('te.imp.listUnavailable'), channels: null })
+      else setList({ loading: false, error: res?.error || tRef.current('te.imp.listUnavailable'), channels: null })
     } catch (e) {
-      if (my === seq.current) setList({ loading: false, error: e?.message || t('te.imp.listUnavailable'), channels: null })
+      if (my === seq.current) setList({ loading: false, error: e?.message || tRef.current('te.imp.listUnavailable'), channels: null })
     }
-  }, [t])
+  }, [])
 
   useEffect(() => {
     if (open) { setSelected(''); setGone(null); setUnreadable(null); load() } else seq.current++

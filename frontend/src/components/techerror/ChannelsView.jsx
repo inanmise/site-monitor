@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowUp, ChartLine, CheckCircle2, CircleAlert, CirclePause, FileClock, FileText, FileWarning, Hourglass, LayoutTemplate,
   LibraryBig, MailWarning, Plus, Radio, RefreshCw, Search, UserCheck, Users, X,
@@ -94,6 +94,10 @@ export default function ChannelsView({ team, onTeamChange, onOpenChannel, onOpen
   const [orderStatus, setOrderStatus] = useState('')
   const followRef = useRef(null)   // taşınan kanal: yeni sayfasına geçilir
   const [q, setQ] = useState(() => readUrlParam(TE_Q, ''))
+  // Arama kutusu ACİL günceller, liste ERTELENMİŞ değerle süzülür (inceleme 2026-12-25, performans): 60 kanallı listede her
+  // tuş 50 satırın tamamını eşzamanlı yeniden çiziyordu (4× CPU'da 8 harf ≈ 15,7 sn uzun görev, tek görev 3,3 sn) — yazım
+  // takılıyordu. Satırlar `memo` + satır başına kararlı işleyiciler (`handlersOf`): değişmeyen satır yeniden çizilmez.
+  const deferredQ = useDeferredValue(q)
   const [status, setStatus] = useState(() => normalizeChannelStatus(readUrlParam(TE_STATUS, 'all')))
   const [sort, setSort] = useState(() => normalizeChannelSort(readUrlParam(TE_SORT, 'name')))
   const [listRef, listWidth] = useElementWidth()
@@ -140,8 +144,8 @@ export default function ChannelsView({ team, onTeamChange, onOpenChannel, onOpen
   // Onay süzgeçleri (A1): "Onayımı bekleyen" yalnız sunucunun onaylayıcı dediği takım varken (`can_approve === true`) sunulur
   const approverTeams = useMemo(() => approverTeamIds(teams), [teams])
   const aCounts = useMemo(() => approvalCounts(channels, approverTeams), [channels, approverTeams])
-  const visible = useMemo(() => sortChannels(filterChannels(channels, { q, status, approverTeams }), sort),
-    [channels, q, status, sort, approverTeams])
+  const visible = useMemo(() => sortChannels(filterChannels(channels, { q: deferredQ, status, approverTeams }), sort),
+    [channels, deferredQ, status, sort, approverTeams])
   // Bağlantıdaki onay süzgeci bu kullanıcıya / bu listeye anlamsızsa (onaylayıcı değil, onay akışlı kanal yok) "tümü"ne döner —
   // boş bir listede mahsur kalmasın. Veri gelmeden karar verilmez.
   useEffect(() => {
@@ -151,7 +155,7 @@ export default function ChannelsView({ team, onTeamChange, onOpenChannel, onOpen
   // Sıra kipinde komşuluk TÜM listede (süzgeçsiz) hesaplanır; süzgeç / arama açıkken taşıma zaten kapalıdır (orderLocked)
   const orderedAll = useMemo(() => (sort === 'order' ? sortChannels(channels, 'order') : null), [channels, sort])
   const pager = usePagination(visible, {
-    listKey: 'te-channels', preset: 'page', resetDeps: [q, status, sort, team], url: { pageKey: TE_PAGE, sizeKey: TE_PS },
+    listKey: 'te-channels', preset: 'page', resetDeps: [deferredQ, status, sort, team], url: { pageKey: TE_PAGE, sizeKey: TE_PS },
   })
   // Süzgeç değişince sonucu ekran okuyucuya söyle (tek canlı bölge: `te-order-status`) — YALNIZ kullanıcının yaptığı
   // değişiklikte (inceleme 2026-11-20): ilk açılış ve bağlantıdaki değerin "tümü"ne düşmesi söylenmez; sayfalama çubuğu
@@ -180,7 +184,8 @@ export default function ChannelsView({ team, onTeamChange, onOpenChannel, onOpen
   const filtersActive = Boolean(q.trim()) || status !== 'all'
   // Süzgeç / arama açıkken sıra değiştirilmez: komşu, süzgeçle GİZLENMİŞ bir kanal olabilir — sıra değişir ama listede
   // görünür hiçbir şey değişmezdi (inceleme 2026-10-17). Takım süzgeci sunucuda süzer: takımın tüm kanalları listede.
-  const orderLocked = filtersActive
+  // Kilit, gösterilen listeyle AYNI (ertelenmiş) arama değerine bakar
+  const orderLocked = Boolean(deferredQ.trim()) || status !== 'all'
   const anyMovable = useMemo(() => visible.some(movable), [visible])
   const moving = typeof busy === 'string' && busy.startsWith('m')
   const pLabel = periodLabel(period, t)
@@ -323,20 +328,36 @@ export default function ChannelsView({ team, onTeamChange, onOpenChannel, onOpen
     }
   }
 
+  // Satır işleyicileri KARARLI (inceleme 2026-12-25, performans): kanal nesnesi başına bir kez üretilir, çağrılınca en son
+  // çizimin işlevini koşar (`latest`) — `memo` satırlar her tuşta yeniden çizilmez. Yeniden yükleme yeni kanal nesneleri
+  // getirir: işleyici o satırın gösterdiği kanalla çalışır (önceki satır içi kapanışlarla aynı davranış).
+  const latest = useRef(null)
+  latest.current = { onOpenChannel, startReport, toggleActive, remove, move }
+  const handlerCache = useRef(new WeakMap())
+  const handlersOf = (ch) => {
+    let h = handlerCache.current.get(ch)
+    if (!h) {
+      h = {
+        onOpen: () => latest.current.onOpenChannel(ch.id),
+        onTemplate: () => latest.current.onOpenChannel(ch.id, 'template'),
+        onReport: () => latest.current.startReport(ch),
+        onEdit: () => setDialog({ mode: 'edit', channel: ch }),
+        onToggle: () => latest.current.toggleActive(ch),
+        onDelete: () => latest.current.remove(ch),
+        onMoveUp: () => latest.current.move(ch, -1),
+        onMoveDown: () => latest.current.move(ch, 1),
+      }
+      handlerCache.current.set(ch, h)
+    }
+    return h
+  }
   const rowActions = (ch) => ({
-    onOpen: () => onOpenChannel(ch.id),
-    onTemplate: () => onOpenChannel(ch.id, 'template'),
-    onReport: () => startReport(ch),
-    onEdit: () => setDialog({ mode: 'edit', channel: ch }),
-    onToggle: () => toggleActive(ch),
-    onDelete: () => remove(ch),
+    ...handlersOf(ch),
     anyBusy: !!busy,
     orderMode: sort === 'order',
     // Bir eylem sürerken (taşıma, pasife alma, silme) ya da süzgeç açıkken taşıma öğeleri devre dışı
     canMoveUp: !busy && nextTeamFor(ch, -1) != null,
     canMoveDown: !busy && nextTeamFor(ch, 1) != null,
-    onMoveUp: () => move(ch, -1),
-    onMoveDown: () => move(ch, 1),
   })
 
   const header = (
@@ -618,7 +639,7 @@ function ChannelNameAndTeam({ ch, onOpen, className }) {
   )
 }
 
-function ChannelRow({ ch, period, busy, onOpen, onTemplate, onReport, ...actions }) {
+const ChannelRow = memo(function ChannelRow({ ch, period, busy, onOpen, onTemplate, onReport, ...actions }) {
   const t = useT()
   const pr = ch.period_report
   const items = menuItems(t, ch, { onOpen, ...actions }, true)
@@ -656,9 +677,9 @@ function ChannelRow({ ch, period, busy, onOpen, onTemplate, onReport, ...actions
       </TableCell>
     </TableRow>
   )
-}
+})
 
-function ChannelCard({ ch, period, busy, onOpen, onTemplate, onReport, ...actions }) {
+const ChannelCard = memo(function ChannelCard({ ch, period, busy, onOpen, onTemplate, onReport, ...actions }) {
   const t = useT()
   const pr = ch.period_report
   const items = menuItems(t, ch, { onOpen, ...actions }, false)
@@ -694,4 +715,4 @@ function ChannelCard({ ch, period, busy, onOpen, onTemplate, onReport, ...action
       </CardFooter>
     </Card>
   )
-}
+})

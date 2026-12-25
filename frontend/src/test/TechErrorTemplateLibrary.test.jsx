@@ -326,6 +326,33 @@ describe('şablon düzenleyici — kütüphaneye kaydet ve "Varsayılana dön"',
     expect(te().defaultTemplate).toHaveBeenCalledWith('en')
   })
 
+  it('inceleme 2026-12-25: art arda iki "Varsayılana dön" seçiminde ilkinin GEÇ gelen yanıtı ikincinin taslağını ezmez', async () => {
+    let releaseTr
+    te().defaultTemplate.mockImplementation((lang) => (lang === 'tr'
+      ? new Promise((r) => { releaseTr = () => r({ success: true, data: { template: { ...TEMPLATE, lang: 'tr', title: 'Geç sistem tr {kanal} {ay} {yil}' } } }) })
+      : Promise.resolve({ success: true, data: { template: { ...TEMPLATE, lang, title: `Sistem ${lang} {kanal} {ay} {yil}` } } })))
+    await openEditor()
+    // 1) Türkçe varsayılan — yanıt bekletilir
+    pressMenuTrigger(screen.getByRole('button', { name: /Varsayılana dön/ }))
+    let menu = await screen.findByRole('menu')
+    fireEvent.click(menu.querySelector('[data-slot="te-tpl-reset-system"][data-lang="tr"]'))
+    let confirm = await screen.findByRole('dialog', { name: 'Varsayılan şablona dönülsün mü?' })
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Varsayılanı yükle' }))
+    await waitFor(() => expect(te().defaultTemplate).toHaveBeenCalledWith('tr'))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Varsayılan şablona dönülsün mü?' })).toBeNull())
+    // 2) İngilizce varsayılan — hemen gelir ve taslağa yüklenir
+    pressMenuTrigger(screen.getByRole('button', { name: /Varsayılana dön/ }))
+    menu = await screen.findByRole('menu')
+    fireEvent.click(menu.querySelector('[data-slot="te-tpl-reset-system"][data-lang="en"]'))
+    confirm = await screen.findByRole('dialog', { name: 'Varsayılan şablona dönülsün mü?' })
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Varsayılanı yükle' }))
+    await waitFor(() => expect(screen.getByLabelText('Rapor başlığı')).toHaveValue('Sistem en {kanal} {ay} {yil}'))
+    // İlk isteğin yanıtı şimdi gelir: kullanıcının son seçimi kalır
+    releaseTr()
+    await new Promise((r) => setTimeout(r, 30))
+    expect(screen.getByLabelText('Rapor başlığı')).toHaveValue('Sistem en {kanal} {ay} {yil}')
+  })
+
   it('inceleme 2026-10-18: "Varsayılana dön" başka dilde bir şablon yüklerken onay dil değişimini söyler (içe almadaki gibi); aynı dilde söylemez', async () => {
     te().teamTemplate.mockImplementation(async (team, id) => ({ success: true, data: { ...entry(Number(id), 'POS şablonu', { lang: 'en' }),
       template: { ...TEMPLATE, lang: 'en', title: 'POS {channel} {month} {year}' } } }))

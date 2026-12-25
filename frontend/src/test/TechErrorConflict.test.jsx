@@ -11,7 +11,7 @@ vi.mock('../api/client', () => ({
   formatDate: (s) => s ?? '',
   api: withApiFallback({
     techErrors: {
-      overview: vi.fn(), reports: vi.fn(), report: vi.fn(), template: vi.fn(), saveReport: vi.fn(), reportHistory: vi.fn(),
+      overview: vi.fn(), reports: vi.fn(), report: vi.fn(), template: vi.fn(), saveReport: vi.fn(), reportHistory: vi.fn(), refreshTemplate: vi.fn(),
       imageUrl: (id) => `/api/tech-error-reports/images/${id}`,
     },
   }),
@@ -76,6 +76,22 @@ describe('kayıt çakışması — yeniden okuma', () => {
     // Geçmiş penceresi modal: arkadaki sayfa erişilebilirlik ağacından çıkar; uyarı ve taslak yerinde kalır
     expect(banner()).toBeInTheDocument()
     expect(field()).toHaveValue('7')
+  })
+
+  it('"Şablonun son hâlini uygula" onaydan sonra 409 alırsa uyarı da son kaydedeni + zamanı söyler (inceleme 2026-12-25)', async () => {
+    const withUpdate = reportResponse({ template_update: { differs: true, lost_values: 0, lost_images: 0 } })
+    te().report.mockResolvedValueOnce(withUpdate).mockResolvedValueOnce(withUpdate).mockResolvedValue(serverHolds({ 'error-rate': 0.9 }))
+    te().refreshTemplate.mockResolvedValue(conflict409)
+    render(<TechErrorReportsPage />)
+    await screen.findByRole('heading', { name: TITLE })
+    fireEvent.click(await screen.findByRole('button', { name: 'Şablonun son hâlini uygula' }))
+    const dlg = await screen.findByRole('dialog', { name: 'Şablonun son hâli uygulansın mı?' })
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Uygula' }))
+    await waitFor(() => expect(te().refreshTemplate).toHaveBeenCalledWith('100', 4))
+    expect(await screen.findByText('Rapor siz düzenlerken değişti')).toBeInTheDocument()
+    await waitFor(() => expect(banner()).toHaveAttribute('data-known', 'true'))
+    expect(banner().querySelector('[data-slot="te-conflict-who"]')).toHaveTextContent(/Son kaydeden: Ali Veli, .+\./)
+    expect(te().report).toHaveBeenLastCalledWith('100', { timeoutMs: CONFLICT_READ_TIMEOUT_MS })
   })
 
   it('yeniden okunamazsa uyarı "kim" satırı olmadan çıkar', async () => {

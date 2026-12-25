@@ -26942,6 +26942,7 @@ export const EN = {
   'te.tpl.previewPdfHint': "Opens the template (unsaved changes included) as a PDF with sample values in a new tab; nothing is saved or sent.",
   'te.tpl.previewPdfTab': "Preparing the sample PDF…",
   'te.tpl.previewPdfDownloaded': "The browser didn't open a new tab; the sample PDF was downloaded instead.",
+  'te.tpl.previewPdfDownloadFailed': "The browser didn't open a new tab and didn't start the sample PDF download either. Allow pop-ups for this site and press “Sample PDF” again; if it keeps happening, check the browser's download permission.",
   'te.tpl.previewFixErrors': "Fix the marked fields in the template before the sample PDF; a template with errors can't be previewed.",
   'te.tpl.previewPdfError': "The sample PDF couldn't be prepared. Try again in a few seconds; if it keeps happening, tell a system administrator.",
   'te.ver.currentInfo': "Current template version: {0}",
