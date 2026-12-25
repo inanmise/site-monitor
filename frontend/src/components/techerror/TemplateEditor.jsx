@@ -42,8 +42,9 @@ import { downloadBlob } from '../../utils/csvExport.js'
 import TemplateVersionsDialog from './TemplateVersions.jsx'
 import TemplateImportDialog from './TemplateImport.jsx'
 import {
-  DuplicateMenu, ReorderHandle, ReorderItem, ReorderSection, TemplateOpsContext, TemplateOpsLive, useTemplateOps,
+  DuplicateMenu, ReorderHandle, ReorderItem, ReorderSection, TemplateOpsContext, TemplateOpsLive, useListReorder, useTemplateOps,
 } from './TemplateReorder.jsx'
+import { moveTo } from './templateEditOps.js'
 import LazyTemplateDialog from './templateEditorLazy.jsx'
 import { DefaultBadge, SaveToLibraryDialog, useTeamLibrary } from './TemplateLibrary.jsx'
 import { LIBRARY_NAME_MAX } from './templateLibraryModel.js'
@@ -946,7 +947,7 @@ function SectionCard({ section: s, index, count, errors, slotCount, draft, resol
   // Anomali bölümünün pay alanı şablonda yok / sayı değil: uyarı başlıkta da (kapalı bölümde görünsün — inceleme 2026-10-18)
   const ratioWarn = s.kind === 'issues' ? ratioOfWarning(draft, s) : null
   return (
-    <CollapsibleCard sectionId={s.id} slot="te-tpl-section" title={heading} copyText="" kind={s.kind}
+    <CollapsibleCard sectionId={s.id} slot="te-tpl-section" title={heading} copyText="" kind={s.kind} wrapHeaderEnd
       toggleLabel={(
         <>
           {heading}{' '}
@@ -1616,6 +1617,23 @@ function TilesEditor({ section: s, draft, resolve, onChange }) {
     return out
   })
   const headId = `te-tiles-${s.id}`
+  const tileGroup = `tiles:${s.id}`
+  const tileName = (tid) => {
+    const f = byId.get(tid)
+    return f ? resolve(f.label) : t('te.sum.removedField')
+  }
+  // Basılı tutup sürükleme + klavye: yalnız bu bölümün kutucuk listesi içinde
+  useListReorder({
+    group: tileGroup,
+    ids: tiles,
+    onMoveTo: (from, to) => onChange((x) => {
+      const cur = x.tiles || []
+      const next = moveTo(cur, from, to)
+      return next === cur ? x : { ...x, tiles: next }
+    }),
+    itemLabel: tileName,
+    listLabel: t('te.tpl.tiles'),
+  })
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-dashed border-border/60 p-2.5" data-slot="te-tpl-tiles">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -1630,18 +1648,22 @@ function TilesEditor({ section: s, draft, resolve, onChange }) {
           {tiles.map((tid, i) => {
             const f = byId.get(tid)
             // Şablonda olmayan alanın ham kimliği gösterilmez (inceleme 2026-10-17)
-            const name = f ? resolve(f.label) : t('te.sum.removedField')
+            const name = tileName(tid)
             const usable = !!f && (f.type === 'number' || f.type === 'percent')
             return (
-              <li key={tid} className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/30 px-2 py-1"
+              <ReorderItem key={tid} group={tileGroup} id={tid}
+                className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/30 px-2 py-1"
                 data-slot="te-tpl-tile" data-tile={tid}>
-                <span className="min-w-0 text-sm [overflow-wrap:anywhere]">
-                  <span className="me-1 text-xs text-muted-foreground">{i + 1}.</span>{name}
-                  {!usable && <span className="ms-1 text-xs text-amber-800 dark:text-amber-300">{t('te.tpl.tileUnusable')}</span>}
+                <span className="flex min-w-0 items-center gap-1">
+                  <ReorderHandle group={tileGroup} id={tid} label={name} />
+                  <span className="min-w-0 text-sm [overflow-wrap:anywhere]">
+                    <span className="me-1 text-xs text-muted-foreground">{i + 1}.</span>{name}
+                    {!usable && <span className="ms-1 text-xs text-amber-800 dark:text-amber-300">{t('te.tpl.tileUnusable')}</span>}
+                  </span>
                 </span>
                 <MoveButtons index={i} count={tiles.length} label={name} onMove={(d) => setTiles(move(tiles, i, d))}
                   onRemove={() => setTiles(tiles.filter((x) => x !== tid))} removeLabel={t('te.tpl.removeTileAria', name)} />
-              </li>
+              </ReorderItem>
             )
           })}
         </ol>
@@ -1739,6 +1761,20 @@ function SummaryLinesEditor({ section: s, errors, draft, resolve, resolveLong = 
     onChange((x) => ({ ...x, lines: [...(x.lines || []), ''] }))
     focusLine(lineId)
   }
+  const lineGroup = `lines:${s.id}`
+  // Basılı tutup sürükleme + klavye: kimlik listesi (ids.current) cümlelerle birlikte taşınır (moveLine ile aynı kural)
+  useListReorder({
+    group: lineGroup,
+    ids: () => ids.current.slice(),
+    onMoveTo: (from, to) => {
+      const next = moveTo(ids.current, from, to)
+      if (next === ids.current) return
+      ids.current = next
+      onChange((x) => ({ ...x, lines: moveTo(x.lines || [], from, to) }))
+    },
+    itemLabel: (lineId) => t('te.tpl.lineN', indexOf(lineId) + 1),
+    listLabel: t('te.tplx.listLines'),
+  })
   const remember = (lineId) => (e) => { caret.current[lineId] = e.target.selectionStart }
   const placeholders = draft.lang === 'en'
     ? [['{channel}', 'te.tpl.insertChannel'], ['{month}', 'te.tpl.insertMonth'], ['{year}', 'te.tpl.insertYear']]
@@ -1758,9 +1794,13 @@ function SummaryLinesEditor({ section: s, errors, draft, resolve, resolveLong = 
           const errId = err ? `${id}-e` : undefined
           const open = choice?.lineId === lineId
           return (
-            <li key={lineId} className={TPL_ITEM} data-slot="te-tpl-line" data-line-id={lineId} data-field={`line:${s.id}:${i}`}>
+            <ReorderItem key={lineId} group={lineGroup} id={lineId} className={TPL_ITEM} data-slot="te-tpl-line" data-line-id={lineId}
+              data-field={`line:${s.id}:${i}`}>
               <div className={TPL_ITEM_HEAD}>
-                <label htmlFor={id} className={TPL_ITEM_TITLE}>{t('te.tpl.lineN', i + 1)}</label>
+                <div className="flex min-w-0 items-center gap-1">
+                  <ReorderHandle group={lineGroup} id={lineId} label={t('te.tpl.lineN', i + 1)} />
+                  <label htmlFor={id} className={TPL_ITEM_TITLE}>{t('te.tpl.lineN', i + 1)}</label>
+                </div>
                 <MoveButtons index={i} count={lines.length} label={t('te.tpl.lineN', i + 1)}
                   onMove={(d) => moveLine(lineId, d)}
                   onRemove={lines.length > 1 ? () => removeLine(lineId) : null}
@@ -1888,7 +1928,7 @@ function SummaryLinesEditor({ section: s, errors, draft, resolve, resolveLong = 
                 </div>
               )}
               {err && <p id={errId} className="m-0 mt-1 text-sm text-destructive" role="alert">{t(err)}</p>}
-            </li>
+            </ReorderItem>
           )
         })}
       </ol>
@@ -1941,6 +1981,32 @@ function TableEditor({ section: s, errors, draft, resolve, onChange }) {
   }
   const colName = (c, i) => resolve(c.label || '') || t('te.tpl.columnN', i + 1)
   const rowName = (r, i) => resolve(r.label || '') || t('te.tpl.rowN', i + 1)
+  const colGroup = `cols:${s.id}`
+  const rowGroup = `rows:${s.id}`
+  // Basılı tutup sürükleme + klavye: sütunlar ve satırlar ayrı listeler (biri ötekine bırakılamaz)
+  const nameIn = (list, nameOf) => (id) => {
+    const i = list.findIndex((x) => x.id === id)
+    return i < 0 ? '' : nameOf(list[i], i)
+  }
+  const moveListTo = (key) => (from, to) => onChange((x) => {
+    const cur = x[key] || []
+    const next = moveTo(cur, from, to)
+    return next === cur ? x : { ...x, [key]: next }
+  })
+  useListReorder({
+    group: colGroup,
+    ids: cols.map((c) => c.id),
+    onMoveTo: moveListTo('columns'),
+    itemLabel: nameIn(cols, colName),
+    listLabel: t('te.tpl.columns'),
+  })
+  useListReorder({
+    group: rowGroup,
+    ids: rows.map((r) => r.id),
+    onMoveTo: moveListTo('rows'),
+    itemLabel: nameIn(rows, rowName),
+    listLabel: t('te.tpl.rows'),
+  })
   return (
     <div ref={root} className="flex flex-col gap-4">
     <TablePreview cols={cols} rows={rows} resolve={resolve} title={resolve(s.title || '')} />
@@ -1949,9 +2015,13 @@ function TableEditor({ section: s, errors, draft, resolve, onChange }) {
         <p className="text-sm font-semibold">{t('te.tpl.columns')} <span className="font-normal text-muted-foreground">{t('te.tpl.columnCount', cols.length, LIMITS.columns)}</span></p>
         <ol className="flex flex-col gap-3">
           {cols.map((c, i) => (
-            <li key={c.id} className={TPL_ITEM} data-slot="te-tpl-column" data-item={c.id} data-field={`col:${s.id}:${c.id}`}>
+            <ReorderItem key={c.id} group={colGroup} id={c.id} className={TPL_ITEM} data-slot="te-tpl-column" data-item={c.id}
+              data-field={`col:${s.id}:${c.id}`}>
               <div className={TPL_ITEM_HEAD}>
-                <span className={TPL_ITEM_TITLE}>{t('te.tpl.columnN', i + 1)}</span>
+                <div className="flex min-w-0 items-center gap-1">
+                  <ReorderHandle group={colGroup} id={c.id} label={colName(c, i)} />
+                  <span className={TPL_ITEM_TITLE}>{t('te.tpl.columnN', i + 1)}</span>
+                </div>
                 <MoveButtons index={i} count={cols.length} label={colName(c, i)}
                   onMove={(d) => {
                     onChange((x) => ({ ...x, columns: move(x.columns, i, d) }))
@@ -1981,7 +2051,7 @@ function TableEditor({ section: s, errors, draft, resolve, onChange }) {
                 </div>
               </div>
               {errors[`col:${s.id}:${c.id}`] && <p id={`${cid('col', c.id)}-e`} className="mt-1 text-sm text-destructive" role="alert">{t(errors[`col:${s.id}:${c.id}`])}</p>}
-            </li>
+            </ReorderItem>
           ))}
         </ol>
         <Button type="button" variant="outline" size="sm" className="w-fit pointer-coarse:min-h-10" disabled={cols.length >= LIMITS.columns}
@@ -1994,9 +2064,13 @@ function TableEditor({ section: s, errors, draft, resolve, onChange }) {
         <p className="text-sm font-semibold">{t('te.tpl.rows')} <span className="font-normal text-muted-foreground">{t('te.tpl.rowCount', rows.length, LIMITS.rows)}</span></p>
         <ol className="flex flex-col gap-3">
           {rows.map((r, i) => (
-            <li key={r.id} className={cn(TPL_ITEM, r.group && 'bg-muted/60')} data-slot="te-tpl-row" data-item={r.id} data-field={`row:${s.id}:${r.id}`}>
+            <ReorderItem key={r.id} group={rowGroup} id={r.id} className={cn(TPL_ITEM, r.group && 'bg-muted/60')} data-slot="te-tpl-row"
+              data-item={r.id} data-field={`row:${s.id}:${r.id}`}>
               <div className={TPL_ITEM_HEAD}>
-                <span className={TPL_ITEM_TITLE}>{t('te.tpl.rowN', i + 1)}</span>
+                <div className="flex min-w-0 items-center gap-1">
+                  <ReorderHandle group={rowGroup} id={r.id} label={rowName(r, i)} />
+                  <span className={TPL_ITEM_TITLE}>{t('te.tpl.rowN', i + 1)}</span>
+                </div>
                 <MoveButtons index={i} count={rows.length} label={rowName(r, i)}
                   onMove={(d) => {
                     onChange((x) => ({ ...x, rows: move(x.rows, i, d) }))
@@ -2031,7 +2105,7 @@ function TableEditor({ section: s, errors, draft, resolve, onChange }) {
                 </label>
               </div>
               {errors[`row:${s.id}:${r.id}`] && <p id={`${cid('row', r.id)}-e`} className="mt-1 text-sm text-destructive" role="alert">{t(errors[`row:${s.id}:${r.id}`])}</p>}
-            </li>
+            </ReorderItem>
           ))}
         </ol>
         <Button type="button" variant="outline" size="sm" className="w-fit pointer-coarse:min-h-10" disabled={rows.length >= LIMITS.rows}

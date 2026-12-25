@@ -262,7 +262,7 @@ export function sectionReadyText(t, missing, check) {
  */
 export function CollapsibleCard({
   sectionId, slot, title, copyText, toggleLabel, icon = null, hint = null, headerEnd = null, headerClassName,
-  contentClassName, children, cardProps, titleId, meta = null, number, kind,
+  contentClassName, children, cardProps, titleId, meta = null, number, kind, wrapHeaderEnd = false,
 }) {
   const ctx = useContext(SectionOpenContext)
   const t = useT()
@@ -288,13 +288,15 @@ export function CollapsibleCard({
 
   // Başlık satırı: h3 (satırın kalanı) + kopyalama ikonu aynı `te-copy-row` kabında (ikon başlığın KARDEŞİ — başlığın
   // erişilebilir adı temiz kalır), sağda `headerEnd`. Kopyala ve taşı / sil düğmeleri ilk satır yüksekliğinde ortalanır.
+  // `wrapHeaderEnd` (2026-12-25, şablon düzenleyicisinin taşı / sürükle / sil sırası): dar kartta (telefon) başlık 12 rem'in
+  // altına inecekse düğmeler İKİNCİ satıra, sağa iner — başlık ve rozetleri sıkışıp kırpılmaz; genişte tek satır.
   const titleRow = (heading) => (
-    <div className={ROW}>
-      <div data-slot="te-copy-row" className="flex min-w-0 flex-1 items-start">
+    <div className={cn(ROW, wrapHeaderEnd && 'flex-wrap')}>
+      <div data-slot="te-copy-row" className={cn('flex min-w-0 items-start', wrapHeaderEnd ? 'grow basis-48' : 'flex-1')}>
         {heading}
         <CopyTextButton text={copy} className={SIDE} />
       </div>
-      {headerEnd && <div className={SIDE}>{headerEnd}</div>}
+      {headerEnd && <div className={cn(SIDE, wrapHeaderEnd && 'ms-auto')} data-slot="te-section-header-end">{headerEnd}</div>}
     </div>
   )
 

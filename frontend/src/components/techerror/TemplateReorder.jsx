@@ -1,8 +1,11 @@
-// Şablon düzenleyicide sıralama ve kopyalama (paket D, 2026-12-25): bölüm, alan ve görsel yuvası sürükleyerek (yerel HTML5
-// sürükle-bırak, yeni bağımlılık yok) ya da klavyeyle (tutamağa odaklan → Boşluk / Enter seç → ↑ / ↓ taşı → Boşluk / Enter
-// bırak, Escape vazgeç) taşınır; her adım `aria-live` ile duyurulur. Dokunmatikte tutamak gizlenir, mevcut ↑ ↓ düğmeleri
-// kalır. Kopyalama aynı bağlamdan: kopya hemen arkaya, YENİ kimliklerle (templateEditOps). Yalnız taslak değişir.
-import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
+// Şablon düzenleyicide sıralama ve kopyalama (paket D, 2026-12-25): bölüm, alan, görsel yuvası, renkli kutucuk, özet cümlesi,
+// tablo sütunu ve tablo satırı tutamaktan BASILI TUTUP SÜRÜKLEYEREK (pointer olayları — fare, dokunmatik, kalem; Chromium,
+// Firefox, Safari; yeni bağımlılık yok) ya da klavyeyle (tutamağa odaklan → Boşluk / Enter seç → ↑ / ↓ taşı → Boşluk / Enter
+// bırak, Escape vazgeç) taşınır; her adım `aria-live` ile duyurulur. Tutamak dokunmatikte de görünür (40 px); mevcut ↑ ↓
+// düğmeleri kalır. Sürükleme yalnız kendi listesine bırakır (bölüm → bölümler, alan → ölçü bölümlerinin alanları, kutucuk /
+// cümle / sütun / satır → yalnız kendi listesi). Kopyalama aynı bağlamdan: kopya hemen arkaya, YENİ kimliklerle
+// (templateEditOps). Yalnız taslak değişir.
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Copy, GripVertical } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import { useToast } from '../ui/Toast.jsx'
@@ -11,7 +14,7 @@ import { Button } from '@/components/shadcn/button'
 import { cn } from '@/lib/utils'
 import { LIMITS } from './techErrorModel.js'
 import {
-  dropIndex, duplicateItem, duplicateSection, importSection, itemPosition, locateItem, moveItem, reorderSection, stepItem,
+  dropIndex, duplicateItem, duplicateSection, importSection, itemPosition, locateItem, moveItem, moveTo, reorderSection, stepItem,
 } from './templateEditOps.js'
 
 export const TemplateOpsContext = createContext(null)
@@ -22,8 +25,46 @@ const AUTO_SCROLL_MAX_STEP = 24
 const SCROLL_PARENT_MAX_DEPTH = 50
 /** Klavye ile seçimden hemen sonra gelen sentetik tıklama (ekran okuyucu) ikinci kez seçim yapmasın. */
 const KEY_CLICK_GUARD_MS = 400
+/** Bu kadar piksel kıpırdamadan sürükleme başlamaz: dokunma / tıklama bugünkü gibi yalnız odaklar. */
+export const DRAG_THRESHOLD_PX = 5
+/** Bırakılmamış bir sürükleme en çok bu kadar sürer (kaybolan pointerup — sonsuz kaydırma döngüsü olmasın). */
+export const DRAG_MAX_MS = 5 * 60 * 1000
+const TARGET_MAX_DEPTH = 40
+/** Taslak üzerinden taşınan gruplar; diğerleri (`tiles:<bölüm>` …) `useListReorder` ile kayıtlı listelerdir. */
+const DRAFT_GROUPS = new Set(['section', 'fields', 'slots'])
 
 const keyOf = (group, id) => `${group}:${id}`
+
+/**
+ * Noktanın altındaki, sürüklenen öğeyle AYNI gruptaki bırakma hedefi. Hedefler iç içe olabilir (alan bölümün içinde):
+ * en yakın hedef başka gruptansa dıştakine yürünür (sınırlı). Yoksa null.
+ */
+export function reorderTargetAt(x, y, group) {
+  if (typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') return null
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+  let el = null
+  try { el = document.elementFromPoint(x, y) } catch { el = null }
+  for (let depth = 0; el && depth < TARGET_MAX_DEPTH; depth++) {
+    const box = typeof el.closest === 'function' ? el.closest('[data-reorder-item]') : null
+    if (!box) return null
+    if (box.getAttribute('data-reorder-group') === group) return { el: box, id: box.getAttribute('data-reorder-id') }
+    el = box.parentElement
+  }
+  return null
+}
+
+/** Hedefin dikey ortasına göre önüne mi arkasına mı bırakılır. */
+export function dropPosition(y, rect) {
+  if (!rect || !Number.isFinite(y)) return 'after'
+  return y < rect.top + rect.height / 2 ? 'before' : 'after'
+}
+
+const requestFrame = (fn) => (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+  ? window.requestAnimationFrame(fn) : setTimeout(fn, 16))
+const cancelFrame = (id) => {
+  if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(id)
+  else clearTimeout(id)
+}
 
 /** Sürükleme sırasında kayacak en yakın kap (sınırlı yürüyüş); yoksa pencere. */
 export function scrollParent(node) {
@@ -75,17 +116,29 @@ export function useTemplateOps({ draftRef, update, canEdit, locked, openMany, la
   const movingRef = useRef(false)
   const flipRef = useRef(false)
   const lastKeyRef = useRef(0)
-  const scrollStopRef = useRef(null)
   const focusTimerRef = useRef(null)
+  const gestureRef = useRef(null)
+  const rafRef = useRef(0)
+  const engineRef = useRef(null)
+  const enabledRef = useRef(enabled)
+  enabledRef.current = enabled
+  // Kayıtlı listeler (kutucuk / özet cümlesi / tablo sütunu / satırı): grup → { current: adaptör } ref'i
+  const [lists] = useState(() => new Map())
+  const registerList = useCallback((group, ref) => {
+    lists.set(group, ref)
+    return () => { if (lists.get(group) === ref) lists.delete(group) }
+  }, [lists])
 
   useEffect(() => () => {
-    scrollStopRef.current?.()
+    stopGesture(true)
     if (focusTimerRef.current) clearTimeout(focusTimerRef.current)
   }, [])
 
-  // Kayıt sürerken (kilit) seçim bırakılır: taslak değişmez, yalnız seçim kalkar
+  // Kayıt sürerken (kilit) seçim bırakılır ve sürükleme iptal edilir: taslak değişmez
   useEffect(() => {
-    if (enabled || !pickedRef.current) return
+    if (enabled) return
+    if (gestureRef.current) engineRef.current?.cancelDrag()
+    if (!pickedRef.current) return
     pickedRef.current = null
     originRef.current = null
     setPicked(null)
@@ -98,7 +151,16 @@ export function useTemplateOps({ draftRef, update, canEdit, locked, openMany, la
 
   const labels = () => labelsRef?.current || { section: (s) => s?.title || '', item: (_l, it) => it?.label || '' }
 
+  const isList = (group) => !DRAFT_GROUPS.has(group)
+  const listOf = (group) => lists.get(group)?.current || null
+  const listIds = (group) => {
+    try { return listOf(group)?.ids() || [] } catch { return [] }
+  }
+
   const labelOf = (draft, group, id) => {
+    if (isList(group)) {
+      try { return String(listOf(group)?.itemLabel?.(id) ?? '') } catch { return '' }
+    }
     const L = labels()
     if (group === 'section') {
       const s = (draft?.sections || []).find((x) => x.id === id)
@@ -107,6 +169,21 @@ export function useTemplateOps({ draftRef, update, canEdit, locked, openMany, la
     const pos = itemPosition(draft, group, id)
     return pos ? L.item(group, pos.section[group][pos.index]) : ''
   }
+
+  /** Kayıtlı listede taşı (sınır kırpılır); duyuru metni için yeni sıra + adet döner, değişmezse null. */
+  const moveInList = (group, id, toIndex) => {
+    const ad = listOf(group)
+    if (!ad) return null
+    const ids = listIds(group)
+    const from = ids.indexOf(id)
+    if (from < 0) return null
+    const to = Math.max(0, Math.min(ids.length - 1, toIndex))
+    if (to === from) return null
+    ad.onMoveTo(from, to)
+    return { to, count: ids.length, listLabel: ad.listLabel || '' }
+  }
+
+  const listText = (name, moved) => t('te.tplx.listMoved', name, moved.listLabel, moved.to + 1, moved.count)
 
   const placeText = (draft, group, id) => {
     if (group === 'section') {
@@ -167,11 +244,14 @@ export function useTemplateOps({ draftRef, update, canEdit, locked, openMany, la
     setPicked(null)
   }
 
+  // Listede öğenin adı sırasına göre değişebilir ("3. cümle"): seçim / sürükleme başındaki ad kullanılır
+  const nameOf = (p, draft = draftRef.current) => (isList(p.group) && p.label ? p.label : labelOf(draft, p.group, p.id))
+
   const commit = () => {
     const p = pickedRef.current
     if (!p) return
     clearPick()
-    announce(t('te.tplx.dropped', labelOf(draftRef.current, p.group, p.id)))
+    announce(t('te.tplx.dropped', nameOf(p)))
   }
 
   const cancel = () => {
@@ -179,6 +259,17 @@ export function useTemplateOps({ draftRef, update, canEdit, locked, openMany, la
     if (!p) return
     const origin = originRef.current
     clearPick()
+    if (isList(p.group)) {
+      // Liste taslağın dışında kimlik tutabilir (özet cümleleri): taslak geri yüklenmez, öğe eski sırasına taşınır
+      const cur = listIds(p.group).indexOf(p.id)
+      if (cur >= 0 && p.originIndex >= 0 && cur !== p.originIndex) {
+        movingRef.current = true
+        moveInList(p.group, p.id, p.originIndex)
+        focusHandle(p.group, p.id)
+      }
+      announce(t('te.tplx.cancelled', nameOf(p)))
+      return
+    }
     if (origin && origin !== draftRef.current) {
       movingRef.current = true
       update(() => origin)
@@ -192,35 +283,56 @@ export function useTemplateOps({ draftRef, update, canEdit, locked, openMany, la
     announce(t('te.tplx.cancelled', labelOf(origin || draftRef.current, p.group, p.id)))
   }
 
-  const pick = (group, id) => {
+  const pick = (group, id, label) => {
     const src = draftRef.current
     if (!src) return
-    pickedRef.current = { group, id }
-    originRef.current = src
-    setPicked({ group, id })
     let index = 0
     let count = 0
     if (group === 'section') {
       index = src.sections.findIndex((s) => s.id === id)
       count = src.sections.length
+    } else if (isList(group)) {
+      const ids = listIds(group)
+      index = ids.indexOf(id)
+      count = ids.length
+      if (index < 0) return
     } else {
       const pos = itemPosition(src, group, id)
       index = pos?.index ?? 0
       count = pos?.count ?? 0
     }
-    announce(t('te.tplx.picked', labelOf(src, group, id), index + 1, count))
+    const p = { group, id, label: isList(group) ? (label || labelOf(src, group, id)) : '', originIndex: index }
+    pickedRef.current = p
+    originRef.current = src
+    setPicked({ group, id })
+    announce(t('te.tplx.picked', nameOf(p, src), Math.max(0, index) + 1, count))
   }
 
-  const togglePick = (group, id) => {
+  const togglePick = (group, id, label) => {
     const p = pickedRef.current
     if (p && p.group === group && p.id === id) { commit(); return }
     if (p) commit()
-    pick(group, id)
+    pick(group, id, label)
   }
 
   const step = (group, id, delta) => {
     const src = draftRef.current
     if (!src) return
+    if (isList(group)) {
+      const p = pickedRef.current
+      const name = p && p.group === group && p.id === id ? nameOf(p, src) : labelOf(src, group, id)
+      const ids = listIds(group)
+      const i = ids.indexOf(id)
+      if (i < 0) return
+      const j = i + delta
+      if (j < 0 || j >= ids.length) { announce(t('te.tplx.edge', name)); return }
+      movingRef.current = true
+      const moved = moveInList(group, id, j)
+      if (!moved) { movingRef.current = false; return }
+      announce(listText(name, moved))
+      focusHandle(group, id)
+      return
+    }
     let res
     if (group === 'section') {
       const i = src.sections.findIndex((s) => s.id === id)
@@ -246,14 +358,16 @@ export function useTemplateOps({ draftRef, update, canEdit, locked, openMany, la
     focusHandle(group, id)
   }
 
-  const onHandleKeyDown = (group, id, e) => {
+  const onHandleKeyDown = (group, id, label, e) => {
     if (!enabled) return
     const k = e.key
+    // Sürükleme sürerken klavye seçimi başlamaz (Escape sürüklemeyi pencere dinleyicisinde iptal eder)
+    if (gestureRef.current?.started) return
     if (k === 'Enter' || k === ' ' || k === 'Spacebar') {
       e.preventDefault()
       if (e.repeat) return
       lastKeyRef.current = Date.now()
-      togglePick(group, id)
+      togglePick(group, id, label)
       return
     }
     const p = pickedRef.current
@@ -273,11 +387,11 @@ export function useTemplateOps({ draftRef, update, canEdit, locked, openMany, la
     if (e.key === ' ' || e.key === 'Spacebar') e.preventDefault()
   }
 
-  const onHandleClick = (group, id, e) => {
-    // Fare tıklaması yalnız odaklar; klavye / ekran okuyucu etkinleştirmesi (detail 0) seçimi değiştirir
+  const onHandleClick = (group, id, label, e) => {
+    // Fare / dokunma tıklaması yalnız odaklar; klavye / ekran okuyucu etkinleştirmesi (detail 0) seçimi değiştirir
     if (!enabled || e.detail !== 0) return
     if (Date.now() - lastKeyRef.current < KEY_CLICK_GUARD_MS) return
-    togglePick(group, id)
+    togglePick(group, id, label)
   }
 
   const onHandleBlur = (group, id) => {
@@ -286,70 +400,205 @@ export function useTemplateOps({ draftRef, update, canEdit, locked, openMany, la
     if (p && p.group === group && p.id === id) commit()
   }
 
-  // ── Fareyle sürükleme ─────────────────────────────────────────────────────────────────────────────────
+  // ── Basılı tutup sürükleme (pointer olayları: fare, dokunmatik, kalem) ─────────────────────────────────
+  // Akış: tutamakta pointerdown → eşik (DRAG_THRESHOLD_PX) aşılınca sürükleme başlar → hedef `elementFromPoint` ile
+  // aynı gruptaki `[data-reorder-item]`; kenarda rAF döngüsü kaydırır → pointerup'ta bırakılır. pointercancel /
+  // Escape / pencere odağı kaybı / sekme gizlenmesi / tutamağın DOM'dan çıkması / kilit / DRAG_MAX_MS = değişiklik yok.
+  // Pencere dinleyicileri en güncel işlevleri `engineRef` üzerinden çağırır (eski render kapanışı kullanılmaz).
 
   const setOverState = (v) => {
+    const o = overRef.current
+    if (o === v) return
+    if (o && v && o.key === v.key && o.position === v.position) return
     overRef.current = v
     setOver(v)
   }
 
-  const stopAutoScroll = () => {
-    scrollStopRef.current?.()
-    scrollStopRef.current = null
+  /** Hareketi bitirir (dinleyiciler, kaydırma döngüsü, zaman sınırı, gövde stili, işaretçi yakalama). `quiet` = durum yazma. */
+  const stopGesture = (quiet = false) => {
+    const g = gestureRef.current
+    gestureRef.current = null
+    if (rafRef.current) { cancelFrame(rafRef.current); rafRef.current = 0 }
+    if (!g) return null
+    try { g.detach?.() } catch { /* dinleyici zaten yok */ }
+    if (g.timer) clearTimeout(g.timer)
+    if (g.started && typeof document !== 'undefined' && document.body) {
+      document.body.style.userSelect = g.prevUserSelect || ''
+      document.body.style.cursor = g.prevCursor || ''
+    }
+    try {
+      if (g.handle?.hasPointerCapture?.(g.pointerId)) g.handle.releasePointerCapture(g.pointerId)
+    } catch { /* yakalama yok */ }
+    dragRef.current = null
+    overRef.current = null
+    if (!quiet) {
+      setDrag(null)
+      setOver(null)
+    }
+    return g
   }
 
-  const startAutoScroll = (node) => {
-    stopAutoScroll()
-    if (typeof document === 'undefined') return
-    const scroller = scrollParent(node)
-    const onOver = (e) => {
-      if (!dragRef.current) return
-      if (e.clientX === 0 && e.clientY === 0) return
-      let top = 0
-      let bottom = window.innerHeight
-      if (scroller !== window) {
-        const r = scroller.getBoundingClientRect()
+  /** Sürüklemeyi değişiklik yapmadan bırakır; başlamış bir sürükleme duyurulur. */
+  const cancelDrag = () => {
+    const g = stopGesture()
+    if (g?.started) announce(t('te.tplx.cancelled', nameOf(g)))
+  }
+
+  const updateOver = (g) => {
+    const target = reorderTargetAt(g.x, g.y, g.group)
+    if (!target || target.id == null || target.id === g.id) { setOverState(null); return }
+    let rect = null
+    try { rect = target.el.getBoundingClientRect() } catch { rect = null }
+    setOverState({ key: keyOf(g.group, target.id), id: target.id, position: dropPosition(g.y, rect) })
+  }
+
+  /** Kenar kaydırma + hedef tazeleme döngüsü; yalnız sürükleme sürerken çalışır. */
+  const tick = () => {
+    rafRef.current = 0
+    const g = gestureRef.current
+    if (!g?.started) return
+    if (!g.handle?.isConnected || !enabledRef.current) { cancelDrag(); return }
+    let top = 0
+    let bottom = typeof window !== 'undefined' ? window.innerHeight : 0
+    if (g.scroller && g.scroller !== window) {
+      try {
+        const r = g.scroller.getBoundingClientRect()
         top = r.top
         bottom = r.bottom
-      }
-      const dy = autoScrollStep(e.clientY, top, bottom)
-      if (!dy) return
+      } catch { /* ölçülemez */ }
+    }
+    const dy = autoScrollStep(g.y, top, bottom)
+    if (dy) {
       try {
-        if (scroller === window) window.scrollBy(0, dy)
-        else scroller.scrollTop += dy
+        if (!g.scroller || g.scroller === window) window.scrollBy(0, dy)
+        else g.scroller.scrollTop += dy
       } catch { /* kaydırılamaz */ }
     }
-    document.addEventListener('dragover', onOver)
-    scrollStopRef.current = () => document.removeEventListener('dragover', onOver)
+    // Kaydırma (kenar ya da tekerlek) işaretçinin altındaki öğeyi değiştirir
+    updateOver(g)
+    rafRef.current = requestFrame(() => engineRef.current?.tick())
   }
 
-  const endDrag = () => {
-    dragRef.current = null
-    setDrag(null)
-    setOverState(null)
-    stopAutoScroll()
-  }
-
-  const onHandleDragStart = (group, id, e) => {
-    if (!enabled) { e.preventDefault(); return }
+  const beginDrag = (g) => {
+    g.started = true
     if (pickedRef.current) clearPick()
-    dragRef.current = { group, id }
-    setDrag({ group, id })
-    try {
-      e.dataTransfer.effectAllowed = 'move'
-      e.dataTransfer.setData('text/plain', keyOf(group, id))
-      const box = e.currentTarget?.closest?.('[data-reorder-item]')
-      if (box && typeof e.dataTransfer.setDragImage === 'function') e.dataTransfer.setDragImage(box, 24, 16)
-    } catch { /* eski tarayıcı */ }
-    startAutoScroll(e.currentTarget)
+    g.scroller = scrollParent(g.handle)
+    if (typeof document !== 'undefined' && document.body) {
+      g.prevUserSelect = document.body.style.userSelect
+      g.prevCursor = document.body.style.cursor
+      document.body.style.userSelect = 'none'
+      document.body.style.cursor = 'grabbing'
+    }
+    dragRef.current = { group: g.group, id: g.id }
+    setDrag({ group: g.group, id: g.id })
+    if (!rafRef.current) rafRef.current = requestFrame(() => engineRef.current?.tick())
   }
 
-  const positionOf = (e) => {
-    const r = e.currentTarget.getBoundingClientRect()
-    return e.clientY < r.top + r.height / 2 ? 'before' : 'after'
+  const moveGesture = (e) => {
+    const g = gestureRef.current
+    if (!g || e.pointerId !== g.pointerId) return
+    if (Number.isFinite(e.clientX)) g.x = e.clientX
+    if (Number.isFinite(e.clientY)) g.y = e.clientY
+    // Fare tuşu pencere dışında bırakıldıysa (pointerup gelmedi) hareket biter
+    const released = g.pointerType === 'mouse' && e.buttons === 0
+    if (!g.started) {
+      if (released) { stopGesture(); return }
+      if (Math.hypot(g.x - g.x0, g.y - g.y0) < DRAG_THRESHOLD_PX) return
+      if (!g.handle?.isConnected || !enabledRef.current) { stopGesture(); return }
+      beginDrag(g)
+    } else if (released) {
+      cancelDrag()
+      return
+    }
+    if (e.cancelable) e.preventDefault()
+    updateOver(g)
+  }
+
+  const upGesture = (e) => {
+    const g = gestureRef.current
+    if (!g || e.pointerId !== g.pointerId) return
+    // Eşik aşılmadı: dokunma / tıklama — bugünkü gibi yalnız odak, taşıma yok
+    if (!g.started) { stopGesture(); return }
+    if (Number.isFinite(e.clientX)) g.x = e.clientX
+    if (Number.isFinite(e.clientY)) g.y = e.clientY
+    // Taslak sürükleme sırasında değiştiyse (yükleme, içe alma, kayıt) tutamak DOM'dan çıkmıştır: bırakılmaz
+    const alive = !!g.handle?.isConnected && enabledRef.current
+    if (alive) updateOver(g)
+    const o = overRef.current
+    stopGesture()
+    if (!alive || !o || o.id === g.id) { announce(t('te.tplx.cancelled', nameOf(g))); return }
+    drop(g, o.id, o.position)
+  }
+
+  const onHandlePointerDown = (group, id, label, e) => {
+    if (!enabledRef.current || gestureRef.current) return
+    if (e.isPrimary === false) return
+    // Yalnız birincil tuş (fare sol tuşu, dokunma, kalem ucu)
+    if (typeof e.button === 'number' && e.button > 0) return
+    if (typeof window === 'undefined') return
+    const handle = e.currentTarget
+    const g = {
+      pointerId: e.pointerId,
+      pointerType: e.pointerType || 'mouse',
+      group,
+      id,
+      label: isList(group) ? (label || labelOf(draftRef.current, group, id)) : '',
+      x0: e.clientX,
+      y0: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+      started: false,
+      handle,
+      scroller: null,
+      timer: 0,
+      detach: null,
+    }
+    try { handle?.setPointerCapture?.(e.pointerId) } catch { /* yakalanamaz: pencere dinleyicileri yeter */ }
+    const onMove = (ev) => engineRef.current?.move(ev)
+    const onUp = (ev) => engineRef.current?.up(ev)
+    const onCancelEv = (ev) => { if (ev.pointerId === g.pointerId) engineRef.current?.cancelDrag() }
+    const onKey = (ev) => {
+      if (ev.key !== 'Escape' && ev.key !== 'Esc') return
+      if (gestureRef.current?.started) {
+        ev.preventDefault()
+        ev.stopPropagation()
+      }
+      engineRef.current?.cancelDrag()
+    }
+    const onBlur = () => engineRef.current?.cancelDrag()
+    const onVis = () => { if (document.visibilityState === 'hidden') engineRef.current?.cancelDrag() }
+    const onMenu = (ev) => { if (gestureRef.current?.started) ev.preventDefault() }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancelEv)
+    window.addEventListener('keydown', onKey, true)
+    window.addEventListener('blur', onBlur)
+    window.addEventListener('contextmenu', onMenu, true)
+    document.addEventListener('visibilitychange', onVis)
+    g.detach = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancelEv)
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('blur', onBlur)
+      window.removeEventListener('contextmenu', onMenu, true)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+    g.timer = setTimeout(() => engineRef.current?.cancelDrag(), DRAG_MAX_MS)
+    gestureRef.current = g
   }
 
   const drop = (d, targetId, position) => {
+    if (isList(d.group)) {
+      const ids = listIds(d.group)
+      const from = ids.indexOf(d.id)
+      const target = ids.indexOf(targetId)
+      const name = nameOf(d)
+      if (from < 0 || target < 0) { announce(t('te.tplx.cancelled', name)); return }
+      const moved = moveInList(d.group, d.id, dropIndex(from, target, position))
+      if (moved) announce(listText(name, moved))
+      return
+    }
     const src = draftRef.current
     if (!src) return
     let res
@@ -380,55 +629,21 @@ export function useTemplateOps({ draftRef, update, canEdit, locked, openMany, la
     if (res?.draft && res.draft !== src) announce(placeText(res.draft, d.group, d.id))
   }
 
-  const dropProps = (group, id) => {
-    if (!enabled) return {}
-    const key = keyOf(group, id)
-    return {
-      onDragOver: (e) => {
-        const d = dragRef.current
-        if (!d || d.group !== group) return
-        e.preventDefault()
-        try { e.dataTransfer.dropEffect = 'move' } catch { /* eski tarayıcı */ }
-        if (d.id === id) {
-          if (overRef.current) setOverState(null)
-          return
-        }
-        const position = positionOf(e)
-        const o = overRef.current
-        if (!o || o.key !== key || o.position !== position) setOverState({ key, position })
-      },
-      onDragLeave: (e) => {
-        const o = overRef.current
-        if (!o || o.key !== key) return
-        const rel = e.relatedTarget
-        if (rel && e.currentTarget.contains(rel)) return
-        setOverState(null)
-      },
-      onDrop: (e) => {
-        const d = dragRef.current
-        if (!d || d.group !== group) return
-        e.preventDefault()
-        const o = overRef.current
-        const position = o?.key === key ? o.position : positionOf(e)
-        endDrag()
-        if (d.id !== id) drop(d, id, position)
-      },
-    }
-  }
+  engineRef.current = { move: moveGesture, up: upGesture, cancelDrag, tick }
 
   const handleProps = (group, id, label) => ({
-    draggable: enabled,
     disabled: !enabled,
     'aria-label': t('te.tplx.handle', label),
     'aria-pressed': !!(picked && picked.group === group && picked.id === id),
     'aria-describedby': helpId,
     'data-reorder-handle': keyOf(group, id),
-    onKeyDown: (e) => onHandleKeyDown(group, id, e),
+    onKeyDown: (e) => onHandleKeyDown(group, id, label, e),
     onKeyUp: onHandleKeyUp,
-    onClick: (e) => onHandleClick(group, id, e),
+    onClick: (e) => onHandleClick(group, id, label, e),
     onBlur: () => onHandleBlur(group, id),
-    onDragStart: (e) => onHandleDragStart(group, id, e),
-    onDragEnd: endDrag,
+    onPointerDown: (e) => onHandlePointerDown(group, id, label, e),
+    // Basılı tutunca dokunmatikte bağlam menüsü / metin seçimi açılmasın
+    onContextMenu: (e) => { if (enabled) e.preventDefault() },
   })
 
   /** Öğenin görünür durumu: seçili (klavye), sürükleniyor ve üzerindeki bırakma çizgisi. */
@@ -479,7 +694,9 @@ export function useTemplateOps({ draftRef, update, canEdit, locked, openMany, la
     return res
   }
 
-  return { canEdit: !!canEdit, enabled, helpId, live, handleProps, dropProps, stateOf, duplicate, importSection: importFrom }
+  return {
+    canEdit: !!canEdit, enabled, helpId, live, handleProps, stateOf, duplicate, importSection: importFrom, registerList,
+  }
 }
 
 /** Duyuru alanı + tutamak yardım metni (bir kez, düzenleyicinin kökünde). */
@@ -494,15 +711,20 @@ export function TemplateOpsLive({ ops }) {
   )
 }
 
-/** Sürükleme tutamağı (dokunmatikte gizli: orada ↑ ↓ düğmeleri). */
+/**
+ * Sürükleme tutamağı: basılı tutup sürükle (fare / dokunmatik) ya da klavyeyle seç-taşı. Dokunmatikte de görünür
+ * (40 px); `touch-none` sayfanın tutamaktan kaydırılmasını engeller, uzun basma bağlam menüsü açmaz.
+ */
 export function ReorderHandle({ group, id, label }) {
   const ops = useContext(TemplateOpsContext)
   if (!ops?.canEdit) return null
   const st = ops.stateOf(group, id)
   return (
     <Button type="button" variant="ghost" size="icon"
-      className={cn('size-8 cursor-grab touch-none text-muted-foreground active:cursor-grabbing pointer-coarse:hidden',
-        st.picked && 'bg-primary/10 text-primary ring-2 ring-primary')}
+      className={cn('size-8 shrink-0 cursor-grab touch-none select-none text-muted-foreground [-webkit-touch-callout:none]',
+        'active:cursor-grabbing pointer-coarse:size-10',
+        st.picked && 'bg-primary/10 text-primary ring-2 ring-primary',
+        st.dragging && 'cursor-grabbing bg-primary/10 text-primary')}
       data-slot="te-tpl-drag" {...ops.handleProps(group, id, label)}>
       <GripVertical aria-hidden="true" />
     </Button>
@@ -534,11 +756,42 @@ export function useDropTarget(group, id) {
   return {
     state,
     props: {
-      ...ops.dropProps(group, id),
       'data-reorder-item': `${group}:${id}`,
+      'data-reorder-group': group,
+      'data-reorder-id': id,
       'data-reorder-state': state.picked ? 'picked' : state.dragging ? 'dragging' : undefined,
     },
   }
+}
+
+/**
+ * Taslağın dışında tutulan sıralı listeyi (renkli kutucuklar, özet cümleleri, tablo sütun / satırları) sürükleme ve
+ * klavye taşımasına bağlar. `group` bölüme özgü olmalı (`tiles:<bölüm>`): sürükleme yalnız kendi listesine bırakır.
+ * `ids` dizi ya da dizi döndüren işlev; `onMoveTo(from, to)` mevcut taşıma işlevini çağırır; `itemLabel(id)` duyuru adı.
+ */
+export function useListReorder({ group, ids, onMoveTo, itemLabel, listLabel }) {
+  const ops = useContext(TemplateOpsContext)
+  const ref = useRef(null)
+  // Dizi olarak verilen sıra bir sonraki render'a kadar eskidir: arka arkaya iki taşıma (hızlı ok tuşu) aynı eski sıradan
+  // hesaplanmasın diye taşınan sıra o render'a dek burada tutulur (her render ref'i taze değerlerle yeniden kurar).
+  const adapter = {
+    pending: null,
+    ids: () => {
+      if (adapter.pending) return adapter.pending
+      const v = typeof ids === 'function' ? ids() : ids
+      return Array.isArray(v) ? v : []
+    },
+    onMoveTo: (from, to) => {
+      const before = adapter.ids()
+      onMoveTo(from, to)
+      if (typeof ids !== 'function') adapter.pending = moveTo(before, from, to)
+    },
+    itemLabel,
+    listLabel: listLabel || '',
+  }
+  ref.current = adapter
+  const register = ops?.registerList
+  useLayoutEffect(() => (register ? register(group, ref) : undefined), [register, group])
 }
 
 /** Sürüklerken hedefin önüne / arkasına çizilen çizgi. */
