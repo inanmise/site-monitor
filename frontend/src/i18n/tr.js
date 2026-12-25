@@ -26978,6 +26978,7 @@ export const TR = {
   'te.tpl.previewPdfHint': "Şablonu (kaydedilmemiş değişiklikler dahil) örnek değerlerle PDF olarak yeni sekmede açar; hiçbir şey kaydedilmez ya da gönderilmez.",
   'te.tpl.previewPdfTab': "Örnek PDF hazırlanıyor…",
   'te.tpl.previewPdfDownloaded': "Tarayıcı yeni sekmeyi açmadı; örnek PDF indirildi.",
+  'te.tpl.previewPdfDownloadFailed': "Tarayıcı yeni sekmeyi açmadı ve örnek PDF'in indirilmesini de başlatmadı. Bu site için açılır pencerelere izin verip yeniden “Örnek PDF”e basın; sorun sürerse tarayıcının indirme iznini denetleyin.",
   'te.tpl.previewFixErrors': "Örnek PDF için önce şablondaki işaretli alanları düzeltin; hatalı bir şablon önizlenemez.",
   'te.tpl.previewPdfError': "Örnek PDF hazırlanamadı. Birkaç saniye sonra tekrar deneyin; sorun sürerse sistem yöneticisine bildirin.",
   'te.ver.currentInfo': "Şablonun şu anki sürümü: {0}",

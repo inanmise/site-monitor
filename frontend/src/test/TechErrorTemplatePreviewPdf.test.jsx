@@ -121,7 +121,8 @@ describe('şablon düzenleyici — örnek PDF', () => {
 
   it('tarayıcı sekmeyi engellerse PDF indirilir (sunucunun dosya adıyla) ve söylenir', async () => {
     openSpy.mockReturnValue(null)
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const connected = []
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () { connected.push(this.isConnected) })
     te().templatePreviewPdf.mockResolvedValue({ success: true, blob: new Blob(['%PDF-1.7']), name: 'mobil-sablon-onizleme.pdf' })
     await openEditor()
     fireEvent.click(previewBtn())
@@ -129,6 +130,19 @@ describe('şablon düzenleyici — örnek PDF', () => {
     expect(click).toHaveBeenCalledTimes(1)
     expect(click.mock.contexts[0].download).toBe('mobil-sablon-onizleme.pdf')
     expect(click.mock.contexts[0].href).toBe('blob:preview')
+    // Ortak indirme yolu (inceleme 2026-12-25): bağlantı tıklanırken belgeye eklidir (Safari / iPad DOM dışı bağlantıyı yok sayar)
+    expect(connected).toEqual([true])
+  })
+
+  it('sekme engellenir ve indirme de başlatılamazsa "indirildi" denmez; ne yapılacağı söylenir (inceleme 2026-12-25)', async () => {
+    openSpy.mockReturnValue(null)
+    URL.createObjectURL.mockImplementation(() => { throw new Error('nesne adresi yok') })
+    te().templatePreviewPdf.mockResolvedValue({ success: true, blob: new Blob(['%PDF-1.7']), name: 'mobil-sablon-onizleme.pdf' })
+    await openEditor()
+    fireEvent.click(previewBtn())
+    expect(await screen.findByText(/indirilmesini de başlatmadı/)).toBeInTheDocument()
+    expect(screen.queryByText('Tarayıcı yeni sekmeyi açmadı; örnek PDF indirildi.')).toBeNull()
+    await waitFor(() => expect(previewBtn()).not.toBeDisabled())
   })
 
   it('salt okuyan (şablonu düzenleyemeyen) da önizler', async () => {

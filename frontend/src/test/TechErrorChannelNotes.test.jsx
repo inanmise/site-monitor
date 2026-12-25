@@ -306,6 +306,29 @@ describe('Not düzenleyici — kayıt', () => {
     expect(te().saveChannelNote).toHaveBeenCalledTimes(2)
   })
 
+  it('sürüm geçmişi penceresinde ve IME bileşimi sürerken basılan Ctrl+S notu kaydetmez (inceleme 2026-12-25)', async () => {
+    te().channelNoteVersions.mockResolvedValue(ok({ versions: [], max_versions: 20 }))
+    te().saveChannelNote.mockImplementation(async (_id, { version, body }) => ok(note({ version: version + 1, body, changed: true })))
+    await openEditor()
+    type('Kirli taslak')
+    // IME bileşimi (Japonca / Çince girişte Ctrl+S'ye benzeyen tuş olayı) kayıt değildir
+    fireEvent.keyDown(textarea(), { key: 's', ctrlKey: true, isComposing: true })
+    fireEvent.keyDown(textarea(), { key: 's', ctrlKey: true, keyCode: 229 })
+    await act(async () => {})
+    expect(te().saveChannelNote).not.toHaveBeenCalled()
+
+    // Portal pencere (sürüm geçmişi) olayı React ağacında düzenleyiciye kabarcıklar; orada basılan Ctrl+S kaydetmez
+    fireEvent.click(slot('te-note-versions-open'))
+    const dlg = await screen.findByRole('dialog', { name: 'Not sürüm geçmişi' })
+    fireEvent.keyDown(dlg, { key: 's', ctrlKey: true })
+    await act(async () => {})
+    expect(te().saveChannelNote).not.toHaveBeenCalled()
+
+    // Düzenleyicinin içinde ise kaydeder (kural daralmadı)
+    fireEvent.keyDown(textarea(), { key: 's', ctrlKey: true })
+    await waitFor(() => expect(te().saveChannelNote).toHaveBeenCalledWith(10, { version: 4, body: 'Kirli taslak' }))
+  })
+
   it('değişiklik yoksa sunucu "changed: false" der: "yeni sürüm oluşturulmadı" bildirimi', async () => {
     te().saveChannelNote.mockResolvedValue(ok(note({ body: `${BODY}\n`, changed: false })))
     await openEditor()

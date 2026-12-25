@@ -182,7 +182,10 @@ export default function ImagesPanelPage({ reportId }) {
         <CaptureStopNotice />
         {state.error && (
           <AlertBanner tone="danger" title={t('te.reloadFailed')}
-            actions={<Button type="button" size="sm" variant="outline" onClick={() => load({ quiet: true })}>{t('te.retry')}</Button>}>
+            actions={(
+              <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-10" data-slot="te-panel-retry"
+                onClick={() => load({ quiet: true })}>{t('te.retry')}</Button>
+            )}>
             {state.error}
           </AlertBanner>
         )}
