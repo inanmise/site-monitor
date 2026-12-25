@@ -1757,6 +1757,9 @@ export const api = {
     // Nöbetlerim (İ3 §12, 2026-12-03): kişinin KENDİ nöbet dilimleri + başlangıç hatırlatması tercihi (varsayılan kapalı)
     myOnCall: (days) => request(`/me/oncall${days ? `?days=${encodeURIComponent(days)}` : ''}`, { withStatus: true }),
     saveOnCallReminder: (body) => request('/me/oncall/reminder', { method: 'PUT', body: JSON.stringify(body), withStatus: true }),
+    // Kişisel Panom sabah özeti aboneliği (P-D, 2026-12-25): yalnız oturumdaki kullanıcının kaydı; PUT yalnız değişen alanlar + version
+    getMydashMail: () => request('/me/mydash-mail', { withStatus: true, timeoutMs: 20000 }),
+    saveMydashMail: (body) => request('/me/mydash-mail', { method: 'PUT', body: JSON.stringify(body), withStatus: true, timeoutMs: 30000 }),
     getPushHistory: (params = {}) => {
       const qs = new URLSearchParams()
       Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') qs.append(k, v) })

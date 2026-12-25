@@ -605,6 +605,15 @@ public final class RetentionCatalog {
                 "Kişisel nöbet başlangıç hatırlatması talep satırları (İ3 §12): kişi × takım × nöbet başlangıcı başına tek satır "
                 + "(çift gönderimi önler) — durum, e-posta / push sonucu. Hatırlatma işi 30 günden eski satırları saatte bir siler; "
                 + "metin ya da adres tutmaz."),
+        orphan("mydash-mail-subscriptions-orphan", "mydash_mail_subscriptions",
+                "NOT EXISTS (SELECT 1 FROM app_users u WHERE u.id = mydash_mail_subscriptions.user_id)", DataClass.PERSONAL,
+                "Kişisel Panom sabah e-posta özeti aboneliği (P-D, 2026-12-25): kişi başına tek satır (açık / kapalı, saat, pano, "
+                + "kayıtlı görünüm adları). Gönderim işi silinmiş kişinin aboneliğini zaten kaldırır; kalan yetim satır burada "
+                + "temizlenir."),
+        info("mydash-mail-sends", "mydash_mail_sends", Mode.EXTERNAL, DataClass.PERSONAL,
+                "Kişisel Panom sabah özeti gönderim talep satırları (P-D, 2026-12-25): kişi × İstanbul günü başına tek satır (çift "
+                + "gönderimi önler) — durum ve e-posta sonucu. Gönderim işi 60 günden eski satırları siler; e-posta gövdesi ya da "
+                + "adres tutmaz."),
         orphan("team-guides-orphan", "team_guides",
                 "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = team_guides.team_id)", DataClass.OPERATIONAL,
                 "Takım × izleme ailesi çalışma kılavuzu (İ3 §13): takım silinince aynı anda silinir; silme hatası ya da eski bir "

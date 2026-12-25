@@ -22,6 +22,7 @@ import { useActivitySummary } from './myactivity/useActivitySummary.js'
 import LandingTabCard from './myactivity/LandingTabCard.jsx'
 import AppearanceCard from './myactivity/AppearanceCard.jsx'
 import NotifyDisplayCard from './myactivity/NotifyDisplayCard.jsx'
+import MydashMailCard from './myactivity/MydashMailCard.jsx'
 import MyPreferencesSection from './myactivity/MyPreferencesSection.jsx'
 import PushPreferencesCard from './myactivity/PushPreferencesCard.jsx'
 import MyOnCallCard from './myactivity/MyOnCallCard.jsx'
@@ -318,6 +319,8 @@ export default function MyAuditLog({ loginInfo = null, onChangePassword = null, 
           onPushOptOutChange && <PushPreferencesCard key="push" optOut={pushOptOut} />,
           // Kişisel push sessiz saati (2026-10-01) — yalnız kayıt işlevi verildiyse (App)
           onPushQuietSave && <PushQuietHoursCard key="quiet" value={pushQuiet} onSave={onPushQuietSave} />,
+          // Kişisel Panom sabah e-posta özeti (P-D, 2026-12-25) — varsayılan kapalı; sayfa açılınca istek göndermez
+          <MydashMailCard key="mydash-mail" />,
         ]}
       />
 

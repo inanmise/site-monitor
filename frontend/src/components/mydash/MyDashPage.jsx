@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
-  ArrowLeft, ArrowRight, Building2, Check, ChevronDown, Copy, CopyPlus, Download, Eye, FileDown, Filter, FolderPlus, ImageDown, LayoutGrid, Link2,
+  ArrowLeft, ArrowRight, Building2, Check, ChevronDown, Copy, CopyPlus, Download, Eye, FileDown, Filter, FolderPlus, ImageDown, LayoutGrid, Link2, Mail,
   Palette, Pencil, Plus, RadioTower, Redo2, RefreshCw, RotateCcw, Send, Smartphone, Trash2, Tv, Undo2, Upload, Users,
 } from 'lucide-react'
 import { api, formatDate } from '../../api/client'
@@ -51,6 +51,7 @@ import ScopeDialog from './ScopeDialog.jsx'
 import { WIDGETS } from './widgets.jsx'
 import MyDashTv from './MyDashTv.jsx'
 import { buildSnapshot } from './mydashSnapshotModel.js'
+import MydashMailDialog from './MydashMailDialog.jsx'
 
 /** Pano dönemi seçeneklerinin etiketleri (`auto` = her kutu kendi dönemi). */
 const RANGE_LABEL = Object.freeze({ auto: 'mydash.dash.rangeAuto', '24h': 'mydash.dash.range24h', '7d': 'mydash.dash.range7d' })
@@ -127,6 +128,8 @@ export default function MyDashPage({ nocConsole = false }) {
   // Birden çok pano (P-A): istenen sekme (URL → tarayıcıda hatırlanan), paylaşım bağlantısı, açık pencere, bildirimler
   const [requested, setRequested] = useState(() => readUrlParam('md_d', null) || readStoredActive())
   const [importLink, setImportLink] = useState(() => readUrlParam('md_import', null))
+  // Sabah e-posta özeti aboneliği (P-D, 2026-12-25): e-postadaki "yönet" bağlantısı `md_mail=1` ile pencereyi açar
+  const [mailOpen, setMailOpen] = useState(() => readUrlParam('md_mail') === '1')
   const [dialog, setDialog] = useState(null)
   const [notice, setNotice] = useState(null)
   const [sizeRefused, setSizeRefused] = useState(false)
@@ -174,6 +177,7 @@ export default function MyDashPage({ nocConsole = false }) {
     md_tv: tv ? '1' : null,
     md_d: settled ? (activeId === MAIN_ID ? null : activeId) : (requested && requested !== MAIN_ID ? requested : null),
     md_import: importLink || null,
+    md_mail: mailOpen ? '1' : null,
   }, { debounceMs: 0 })
   useEffect(() => { if (settled) writeStoredActive(activeId) }, [settled, activeId])
 
@@ -726,6 +730,10 @@ export default function MyDashPage({ nocConsole = false }) {
         <DropdownMenuItem className={menuItem} disabled={!canEdit} onSelect={() => setDialog({ kind: 'import' })} data-action="board-import">
           <Upload aria-hidden="true" /> {t('mydash.boards.import')}
         </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem className={menuItem} onSelect={() => setMailOpen(true)} data-action="board-mail">
+          <Mail aria-hidden="true" /> {t('mydash.mail.menu')}
+        </DropdownMenuItem>
         {!isTeam && teamPublishOk && (
           <>
             <DropdownMenuSeparator />
@@ -1158,6 +1166,7 @@ export default function MyDashPage({ nocConsole = false }) {
         <PublishDialog boardName={boardTitle(board)} body={currentBody()} manageable={team.manageable} onPublish={publish}
           onDone={onPublished} onStale={team.reload} onClose={() => setDialog(null)} />
       )}
+      {mailOpen && <MydashMailDialog open onClose={() => setMailOpen(false)} />}
 
       {tv && <MyDashTv widgets={shown} boards={tvBoards} currentId={activeId} refreshKey={refreshKey} onExit={() => setTv(false)}
         permsFailed={permsUnavailable} onRetryPerms={retryPerms} scopeOf={scopeProps} />}

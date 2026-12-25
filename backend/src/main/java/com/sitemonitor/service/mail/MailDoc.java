@@ -44,6 +44,10 @@ public final class MailDoc {
     private int width = MailTokens.WIDTH;
     private String kicker;
     private boolean bare;
+    /** İngilizce belge: düz metin başlıkları kök yerel ayarla büyür, alt bilgi etiketi İngilizce (ilk kullanan: sabah özeti). */
+    private boolean english;
+    /** {@link #footerWhyCustom} gövdesi — etiket {@link #text()} anında dile göre eklenir. */
+    private boolean whyCustom;
     private final StringBuilder body = new StringBuilder(8192);
     private final StringBuilder text = new StringBuilder(2048);
     private String whyHtml;
@@ -94,6 +98,23 @@ public final class MailDoc {
     public MailDoc bare() {
         this.bare = true;
         return touch();
+    }
+
+    /**
+     * İngilizce belge (varsayılan Türkçe): düz metin bölüm başlıkları Türkçe büyük harf kuralı olmadan büyür ("MONITOR",
+     * "MONİTOR" değil) ve "Neden bu e-postayı aldınız?" etiketi İngilizce yazılır. Çağırmayan postalar bayt bayt aynıdır.
+     */
+    public MailDoc english() {
+        this.english = true;
+        return touch();
+    }
+
+    private java.util.Locale upperLocale() {
+        return english ? java.util.Locale.ROOT : java.util.Locale.forLanguageTag("tr");
+    }
+
+    private String whyLabel() {
+        return english ? "Why did you receive this e-mail?" : "Neden bu e-postayı aldınız?";
     }
 
     /** Kart içi içerik genişliği (px) — görsel ve VML buton tavanı. */
@@ -168,7 +189,7 @@ public final class MailDoc {
     }
 
     public MailDoc heading(String h, String desc) {
-        txt(h.toUpperCase(java.util.Locale.forLanguageTag("tr")) + (desc == null || desc.isBlank() ? "" : "\n" + desc));
+        txt(h.toUpperCase(upperLocale()) + (desc == null || desc.isBlank() ? "" : "\n" + desc));
         return html(MailKit.heading(h, desc == null ? null : MailKit.esc(desc)), 10);
     }
 
@@ -201,7 +222,7 @@ public final class MailDoc {
 
     /** İç kart: başlık + açıklama + gövde (HTML ve düz metin ayrı). */
     public MailDoc card(String title, String desc, String bodyHtml, String bodyText) {
-        txt((title == null ? "" : title.toUpperCase(java.util.Locale.forLanguageTag("tr")) + "\n")
+        txt((title == null ? "" : title.toUpperCase(upperLocale()) + "\n")
                 + (desc == null || desc.isBlank() ? "" : desc + "\n") + (bodyText == null ? "" : bodyText));
         return html(MailKit.card(title, desc == null ? null : MailKit.esc(desc), bodyHtml), GAP);
     }
@@ -383,7 +404,8 @@ public final class MailDoc {
      */
     public MailDoc footerWhyCustom(String html, String text) {
         this.whyHtml = html;
-        this.whyText = text == null || text.isBlank() ? null : "Neden bu e-postayı aldınız? " + text;
+        this.whyText = text == null || text.isBlank() ? null : text;
+        this.whyCustom = true;
         return touch();
     }
 
@@ -407,7 +429,7 @@ public final class MailDoc {
             } else {
                 sb.append(MailKit.header(kicker))
                   .append(MailKit.bodyOpen()).append(body).append(MailKit.bodyClose())
-                  .append(MailKit.footer(whyHtml, metaHtml));
+                  .append(MailKit.footer(whyHtml, metaHtml, whyLabel()));
             }
             sb.append(MailKit.close());
             rendered = sb.toString();
@@ -418,7 +440,8 @@ public final class MailDoc {
 
     public String text() {
         StringBuilder t = new StringBuilder(text);
-        String foot = bare ? "" : join(whyText, metaText);
+        String why = whyText == null ? null : whyCustom ? whyLabel() + " " + whyText : whyText;
+        String foot = bare ? "" : join(why, metaText);
         if (!foot.isBlank()) t.append("\n\n--\n").append(foot);
         return t.toString().strip() + "\n";
     }
