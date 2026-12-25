@@ -179,7 +179,7 @@ export default function WidgetCard({
               data-slot="mydash-scope-chips" aria-label={t('mydash.wscope.chipsLabel')}>
               <li className="flex items-center" aria-hidden="true"><Filter className={cn('size-3.5', statOn ? 'text-current' : 'text-muted-foreground')} /></li>
               {scopeChips.map((c) => (
-                <li key={c.key} data-slot="mydash-scope-chip" data-kind={c.kind}
+                <li key={c.key} data-slot="mydash-scope-chip" data-kind={c.kind} data-hidden={c.hidden ? 'true' : undefined}
                   className={cn('min-w-0 rounded-md border px-1.5 py-0.5 font-medium leading-tight [overflow-wrap:anywhere]',
                     statOn ? 'border-transparent bg-black/15 text-current' : 'border-border bg-muted text-foreground')}>
                   {c.label}

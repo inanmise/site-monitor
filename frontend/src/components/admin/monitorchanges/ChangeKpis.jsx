@@ -42,7 +42,7 @@ const TILE = 'min-w-0 gap-3 px-4 py-3.5 shadow-none'
 /** Dar kapta yatay şeridin öğesi; 672 px+ kapta ızgara hücresi. */
 const STRIP_ITEM = 'w-[85%] max-w-80 shrink-0 snap-start @2xl/chg:w-auto @2xl/chg:max-w-none'
 /** Süzgeç satırı düğmesi — seçiliyken tüm zemin (sol şerit YOK). */
-const ROW_BTN = 'h-auto min-h-9 w-full justify-start gap-2 rounded-md px-2 py-1.5 text-left font-normal whitespace-normal max-md:min-h-10 aria-pressed:bg-primary/10 aria-pressed:text-foreground'
+const ROW_BTN = 'h-auto min-h-9 w-full justify-start gap-2 rounded-md px-2 py-1.5 text-left font-normal whitespace-normal max-md:min-h-10 pointer-coarse:min-h-10 aria-pressed:bg-primary/10 aria-pressed:text-foreground'
 
 function TileHead({ icon: Icon, label, id }) {
   return (
@@ -138,7 +138,7 @@ function EventsTile({ summary, eventType, onEvent, t }) {
       aria-label={t('chg.kpiEventFilter', eventLabel(t, ev), n(ev))} title={eventLabel(t, ev)}
       className={cn(ROW_BTN, 'min-h-7 items-center gap-2 px-1.5 py-0.5')} onClick={() => onEvent(eventType === ev ? '' : ev)}>
       <span aria-hidden="true" className={cn('size-2.5 shrink-0 rounded-[3px]', EVENT_SWATCH[ev])} />
-      <span className="min-w-0 flex-1 truncate text-[13px]">{eventLabel(t, ev)}</span>
+      <span className="min-w-0 flex-1 text-[13px] [overflow-wrap:anywhere]">{eventLabel(t, ev)}</span>
       <span className="text-[13px] font-semibold tabular-nums">{n(ev)}</span>
     </Button>
   )
@@ -181,7 +181,7 @@ function MonitorsTile({ summary, res, onResource, t }) {
                   onClick={() => onResource(on ? null : { kind: kindKey(i.kind), id: i.resource_id, name })}>
                   <span className="flex min-w-0 items-center gap-2">
                     <KindIcon kind={i.kind} />
-                    <span className="min-w-0 flex-1 truncate">{name}</span>
+                    <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{name}</span>
                     {i.deleted && <Badge variant="outline" className="shrink-0 font-normal text-muted-foreground">{t('chg.deletedMonitor')}</Badge>}
                     <span className="shrink-0 font-semibold tabular-nums">{i.count}</span>
                   </span>

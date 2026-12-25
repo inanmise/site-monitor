@@ -84,6 +84,8 @@ export default function RoutineTeamSettings({
   const [form, setForm] = useState(null)
   // Sorun yönetimi bölümü (paket B) yalnız sunucu `problems` gönderiyorsa (eski sürüm göndermez; anahtarı yok sayardı)
   const [problemsKnown, setProblemsKnown] = useState(false)
+  // N-C gün sonu bildirimleri (kanal özeti, müdür bildirimi) yalnız sunucu anahtarları gönderiyorsa (eski sürüm yok sayardı)
+  const [dayNoticesKnown, setDayNoticesKnown] = useState(false)
   const [meta, setMeta] = useState({
     version: 0, by: null, at: null, canEditTemplate: true, canDelete: false, deleted: null, templateVersion: 0,
   })
@@ -121,6 +123,7 @@ export default function RoutineTeamSettings({
     setBase(s)
     setForm(s)
     setProblemsKnown(!!d.settings && typeof d.settings.problems === 'object' && d.settings.problems != null)
+    setDayNoticesKnown(!!d.settings && typeof d.settings.channel_summary === 'boolean' && typeof d.settings.manager_notice === 'boolean')
     setMeta({
       version: Number.isInteger(d.settings_version) ? d.settings_version : 0,
       by: d.settings_updated_by_name || null,
@@ -487,6 +490,18 @@ export default function RoutineTeamSettings({
         <SectionCard slot="or-set-notices" icon={BellRing} title={t('or.set.noticesTitle')} description={t('or.set.noticesDesc')}>
           {notice('completion_notice', t('or.set.completionNotice'), t('or.set.completionNoticeHint'))}
           {notice('handover_notice', t('or.set.handoverNotice'), t('or.set.handoverNoticeHint'))}
+          {dayNoticesKnown && (
+            <>
+              <SwitchRow id={`${uid}-cs`} slot="or-set-channel-summary" field="settings.channel_summary"
+                label={t('or.set.channelSummary')} hint={t('or.set.channelSummaryHint')} checked={form.channel_summary}
+                disabled={locked} error={errors['settings.channel_summary']}
+                onChange={(v) => set((f) => ({ ...f, channel_summary: v }), 'settings.channel_summary')} />
+              <SwitchRow id={`${uid}-mn`} slot="or-set-manager-notice" field="settings.manager_notice"
+                label={t('or.set.managerNotice')} hint={t('or.set.managerNoticeHint')} checked={form.manager_notice}
+                disabled={locked} error={errors['settings.manager_notice']}
+                onChange={(v) => set((f) => ({ ...f, manager_notice: v }), 'settings.manager_notice')} />
+            </>
+          )}
         </SectionCard>
 
         {form.problems && problemsKnown && (

@@ -88,7 +88,9 @@ public class LoginAnomalyController {
         int cooldown     = req(asInt(body.get("cooldown_minutes"), 60), 1, 10080, "Cooldown (dk)");
         boolean resolvedMail = asBool(body.get("resolved_email_enabled"), true);
         int retention    = req(asInt(body.get("retention_days"), 90), 7, 3650, Msg.t("Saklama (gün)", "Retention (days)"));
-        if (relMul < 1.0 || relMul > 100.0) throw new IllegalArgumentException(Msg.t("Görece çarpan 1–100 aralığında olmalı", "Relative multiplier must be between 1 and 100"));
+        // 2026-12-25 (test boşluğu incelemesi): "NaN" iki karşılaştırmadan da false döner ve saklanırdı → görece kural hiç
+        // tetiklenmezdi (NaN ile her karşılaştırma false). Sonlu olmayan değer de aralık dışı sayılır.
+        if (!Double.isFinite(relMul) || relMul < 1.0 || relMul > 100.0) throw new IllegalArgumentException(Msg.t("Görece çarpan 1–100 aralığında olmalı", "Relative multiplier must be between 1 and 100"));
         String recipients = normalizeCsv(asStr(body.get("alert_recipients"), ""));
 
         Map<String, Object> v = new LinkedHashMap<>();

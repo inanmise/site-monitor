@@ -221,8 +221,28 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
     /** Haftalık rapor onayı → takım müdürüne DOĞRUDAN push (e-postanın alıcısı). Vars. AÇIK (2026-09-13). */
     public boolean weeklyManagerEnabled() { return appSettings.getBoolean("site.monitor.userpush.weekly.manager-enabled", true); }
     private String url() { return appSettings.getString("site.monitor.userpush.url", ""); }
-    private int connectTimeout() { return appSettings.getInt("site.monitor.userpush.timeout-connect-seconds", 3); }
-    private int totalTimeout() { return appSettings.getInt("site.monitor.userpush.timeout-total-seconds", 5); }
+    private int connectTimeout() {
+        return clampTimeout(appSettings.getInt("site.monitor.userpush.timeout-connect-seconds", 3), 3, MAX_CONNECT_TIMEOUT_SEC);
+    }
+    private int totalTimeout() {
+        return clampTimeout(appSettings.getInt("site.monitor.userpush.timeout-total-seconds", 5), 5, MAX_TOTAL_TIMEOUT_SEC);
+    }
+
+    /** Ayar sayfasının sınırlarıyla aynı (UserPushSettings: 1–30 / 1–60). */
+    static final int MAX_CONNECT_TIMEOUT_SEC = 30;
+    static final int MAX_TOTAL_TIMEOUT_SEC = 60;
+
+    /**
+     * Zaman aşımı ayarı sunucuda sınırlanır (2026-12-25 inceleme): kayıt yalnız sayıyı ayrıştırıyor, sınır yalnız formdaydı.
+     * 0 ya da eksi değer {@code Duration.ofSeconds} → {@code HttpRequest.timeout} / {@code connectTimeout}'ta
+     * IllegalArgumentException atıyordu — ayarı kaydedebilen kapsamlı müdür bile (anahtar GLOBAL_ONLY değil) kurumun
+     * TÜM kişisel push'larını sessizce durdurabiliyordu (her gönderim yeniden denenip FAILED). Çok büyük değer tek
+     * iş parçacıklı push worker'ını saatlerce kilitliyordu. Geçersiz → varsayılan, üst sınırın üstü → üst sınır.
+     */
+    static int clampTimeout(int v, int def, int max) {
+        if (v <= 0) return def;
+        return Math.min(v, max);
+    }
     private int retryMax() { return appSettings.getInt("site.monitor.userpush.retry-max", 2); }
     private int circuitThreshold() { return appSettings.getInt("site.monitor.userpush.circuit-threshold", 5); }
     private int circuitCooldownSec() { return appSettings.getInt("site.monitor.userpush.circuit-cooldown-seconds", 300); }

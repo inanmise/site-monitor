@@ -399,7 +399,7 @@ class HeartbeatIngestServiceTest {
         HeartbeatMonitor keyless = save("anahtarsiz-olusturuldu", true, null, null);   // armed T0, generate_key:false
         now.set(T0 + 5 * 24 * HOUR);
         String k2 = HeartbeatKeys.newKey();
-        assertThat(monitors.setFirstKey(keyless.getId(), HeartbeatKeys.hash(k2), HeartbeatKeys.hint(k2),
+        assertThat(monitors.setFirstKey(keyless.getId(), HeartbeatKeys.hash(k2), null, HeartbeatKeys.hint(k2),
                 HeartbeatAlarmText.iso(now.get()), "Test", now.get())).isEqualTo(1);
         HeartbeatMonitor fresh = monitors.findById(keyless.getId()).orElseThrow();
         assertThat(fresh.getArmedMs()).isEqualTo(now.get());

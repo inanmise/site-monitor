@@ -29,7 +29,8 @@ public class OnCallRoutineAssignment {
     @Column(length = 8, nullable = false)
     private String scope;
 
-    @Column(name = "scope_key", length = 10, nullable = false)
+    /** DAY = gün, WEEK = devir dönemi ilk günü, SHIFT = {@code <gün>~<vardiya>} (2026-12-24, N-C; 10 → 60). */
+    @Column(name = "scope_key", length = 60, nullable = false)
     private String scopeKey;
 
     @Column(name = "user_id", nullable = false)

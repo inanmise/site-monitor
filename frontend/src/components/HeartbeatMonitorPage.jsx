@@ -72,6 +72,7 @@ import {
   DEFAULT_INTERVAL, GRACE_DEFAULT, MIN_INTERVAL, NAME_MAX, STATES, extractKeyResponse, formFieldOf, graceProblem, hasDuration,
   isGracePreset, normalizeRow, normalizeRows, parseSources, signalLabelKey, sourcesToCsv, stateLabelKey, stateOf, statusKey,
 } from './heartbeat/heartbeatModel.js'
+import HeartbeatGuideButton from './heartbeat/HeartbeatGuideButton.jsx'
 const ResponseTimeChart = lazy(() => import('./ResponseTimeChart.jsx'))
 const MonitorNotes = lazy(() => import('./MonitorNotes.jsx'))
 const ChangeHistoryTab = lazy(() => import('./history/ChangeHistoryTab.jsx'))
@@ -90,7 +91,8 @@ const ChangeHistoryTab = lazy(() => import('./history/ChangeHistoryTab.jsx'))
  * `blackouts`, `skip_holidays`, `skip_dates`, `grace_seconds`, `max_runtime_seconds`, `allowed_sources`, `purpose`,
  * `generate_key`). Düzenlemede YALNIZ değişen alan kümeleri gönderilir.
  *
- * <p>Test kancaları: `hbm-ingest-silent`, `hbm-rotate-open`, `hbm-form-key-note`, `hbm-history-detail`.
+ * <p>Test kancaları: `hbm-ingest-silent`, `hbm-rotate-open`, `hbm-form-key-note`, `hbm-history-detail`, `hbm-guide-open`
+ * (başlıktaki "Nasıl kullanılır?" — alarm görünümünde de), `hbm-empty-guide`, `hbm-form-guide`.
  */
 
 /** Liste yoklaması (sn) — 30 sn: sinyal tabanlı tür, kart "son sinyal" bilgisi tazelensin. */
@@ -612,7 +614,10 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
       {modal === 'new' && teamless && <FormNoTeamAlert />}
       {modal === 'new' && (
         <div data-slot="hbm-form-key-note">
-          <AlertBanner tone="info" icon={KeyRound}>{t('hbm.form.keyNote')}</AlertBanner>
+          <AlertBanner tone="info" icon={KeyRound}>
+            {t('hbm.form.keyNote')}{' '}
+            <HeartbeatGuideButton variant="link" slot="hbm-form-guide" label={t('hbm.guide.openFull')} className="align-baseline" />
+          </AlertBanner>
         </div>
       )}
       <FormGrid>
@@ -688,7 +693,10 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
         count={loading ? null : monitors.length} down={counts.problem}
         refreshEvery={REFRESH_INTERVAL} refreshResetKey={loadNonce} onRefresh={loadAndSync} refreshing={loading} csv
         canWrite={canWrite} onNew={openNew} newLabel={t('hbm.page.add')}>
-        <MonitorViewSwitch view={alarmsView} />
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+          <MonitorViewSwitch view={alarmsView} />
+          <HeartbeatGuideButton slot="hbm-guide-open" />
+        </div>
       </MonitorPageHeader>
       <MonitorPageBody view={alarmsView}>
       <MonitorHowBox bullets={[t('hbm.page.how1'), t('hbm.page.how2'), t('hbm.page.how3')]} />
@@ -722,7 +730,9 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
           {String(loadError)}
         </AlertBanner>
       ) : monitors.length === 0 ? (
-        <MonitorEmptyState type="heartbeat" canWrite={canWrite} onNew={openNew} onImported={loadAndSync} title={canWrite ? t('hbm.page.emptyAdmin') : t('hbm.page.empty')} description={canWrite ? t('hbm.page.emptyHintAdmin') : t('empty.hintMonitors')} />
+        <MonitorEmptyState type="heartbeat" canWrite={canWrite} onNew={openNew} onImported={loadAndSync} title={canWrite ? t('hbm.page.emptyAdmin') : t('hbm.page.empty')}
+          description={canWrite ? t('hbm.page.emptyHintAdmin') : t('hbm.page.emptyHint')}
+          extraActions={<HeartbeatGuideButton slot="hbm-empty-guide" className="pointer-coarse:h-10" />} />
       ) : (
         <>
         <BulkActionBar selected={bulkSel} items={pager.pageItems.filter(canManageRow)} teams={teams} canDelete={canDeleteRow} nocType="HEARTBEAT"

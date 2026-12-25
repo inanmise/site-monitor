@@ -191,3 +191,69 @@ describe('CertInventoryReportSettings — gönderim sonucu', () => {
     expect(screen.getByText(/Save your changes first|Önce değişiklikleri kaydedin/)).toBeInTheDocument()
   })
 })
+
+// 2026-12-25 (uçtan uca inceleme, ön yüz): arşiv okunamazsa ekran sonsuza dek "yükleniyor" kalıyordu; geç yanıt da
+// "Şimdi çalıştır" sonrası okunan yeni listeyi eziyordu.
+describe('CertInventoryReportSettings — gönderim arşivi okuma', () => {
+  const row = (id, label) => ({ id, month_label: label, status: 'SENT', rows: 1, findings: 0, recipients: 'a@example.com', sent_at: '2026-08-28 10:00' })
+  beforeEach(() => {
+    vi.clearAllMocks()
+    api.admin.getCertInvReportStatus.mockResolvedValue({ success: true, data: status({ recipients: 'ops@example.com' }) })
+  })
+  const runBtn = () => screen.getByRole('button', { name: /^(Send now|Şimdi gönder)$/ })
+
+  it('okuma başarısızsa hata + Yeniden dene; yükleniyor kalmaz, yeniden deneme listeyi çizer', async () => {
+    api.admin.getCertInvReportHistory
+      .mockResolvedValueOnce({ success: false, error: 'Arşiv sunucuda okunamadı, sonra yeniden deneyin.' })
+      .mockRejectedValueOnce(new Error('Bağlantı kesildi; ağınızı denetleyip yeniden deneyin.'))
+      .mockResolvedValueOnce({ success: true, data: [row(1, 'Ağustos 2026')] })
+    render(<CertInventoryReportSettings />)
+
+    const box = await waitFor(() => { const el = document.querySelector('[data-slot="cir-history-error"]'); if (!el) throw new Error('yok'); return el })
+    expect(box).toHaveAttribute('data-stale', 'false')
+    expect(box.querySelector('[data-tone="danger"]')).not.toBeNull()
+    expect(screen.getByText('Arşiv sunucuda okunamadı, sonra yeniden deneyin.')).toBeInTheDocument()
+    expect(screen.queryByTestId('cir-history')).toBeNull()
+    // "Yükleniyor" metni arşivde görünmez (asılı kalma yok)
+    expect(box.closest('[data-slot="card"]')?.textContent || '').not.toMatch(/Loading|Yükleniyor/)
+
+    fireEvent.click(document.querySelector('[data-action="cir-history-retry"]'))
+    expect(await screen.findByText('Bağlantı kesildi; ağınızı denetleyip yeniden deneyin.')).toBeInTheDocument()
+
+    fireEvent.click(document.querySelector('[data-action="cir-history-retry"]'))
+    expect(await screen.findByTestId('cir-history')).toHaveTextContent('Ağustos 2026')
+    expect(document.querySelector('[data-slot="cir-history-error"]')).toBeNull()
+  })
+
+  it('tazeleme başarısızsa son okunan liste kalır, üstünde uyarı çıkar', async () => {
+    api.admin.getCertInvReportHistory
+      .mockResolvedValueOnce({ success: true, data: [row(1, 'Ağustos 2026')] })
+      .mockResolvedValueOnce({ success: false, error: 'Sunucu meşgul, birazdan yeniden deneyin.' })
+    api.admin.runCertInvReport.mockResolvedValue({ success: true, data: { status: 'SENT', rows: 1, findings: 0 } })
+    render(<CertInventoryReportSettings />)
+    expect(await screen.findByTestId('cir-history')).toHaveTextContent('Ağustos 2026')
+    await waitFor(() => expect(runBtn()).toBeEnabled())
+    fireEvent.click(runBtn())
+    const box = await waitFor(() => { const el = document.querySelector('[data-slot="cir-history-error"]'); if (!el) throw new Error('yok'); return el })
+    expect(box).toHaveAttribute('data-stale', 'true')
+    expect(box.querySelector('[data-tone="warning"]')).not.toBeNull()
+    expect(box).toHaveTextContent('Sunucu meşgul, birazdan yeniden deneyin.')
+    expect(screen.getByTestId('cir-history')).toHaveTextContent('Ağustos 2026')
+  })
+
+  it('açılış okumasının GEÇ yanıtı, "Şimdi çalıştır" sonrası okunan yeni listeyi ezmez', async () => {
+    let resolveFirst
+    api.admin.getCertInvReportHistory
+      .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r }))
+      .mockResolvedValueOnce({ success: true, data: [row(2, 'Eylül 2026'), row(1, 'Ağustos 2026')] })
+    api.admin.runCertInvReport.mockResolvedValue({ success: true, data: { status: 'SENT', rows: 1, findings: 0 } })
+    render(<CertInventoryReportSettings />)
+    await waitFor(() => expect(runBtn()).toBeEnabled())
+    fireEvent.click(runBtn())
+    expect(await screen.findByTestId('cir-history')).toHaveTextContent('Eylül 2026')
+    resolveFirst({ success: true, data: [row(1, 'Ağustos 2026')] })
+    // Geç gelen eski yanıt yazılmaz: yeni dönem satırı kalır
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.getByTestId('cir-history')).toHaveTextContent('Eylül 2026')
+  })
+})

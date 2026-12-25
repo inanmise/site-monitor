@@ -27,9 +27,11 @@ const SECTIONS = ['domains', 'ug_domains', 'monitors', 'users', 'contacts', 'gro
 // alert_forwards / alert_forwards_removed / alert_forwards_paused (2026-11-05/06): taşınan alarm iletimleri; kaldırılanlar (bu
 // takıma gelen ya da hedef takıma giden — hedefin kendisine iletim olamaz); kapsamı "tüm izlemeler" / "seçilen türler" olduğu
 // için taşınınca DURAKLATILANLAR (hedef takımın bütün izlemelerini kapsardı — gözden geçirilip yeniden etkinleştirilir)
+// team_dashboard / team_dashboard_kept (Kişisel Panom P-A, 2026-12-25): takım panosu (takım başına tek) taşındı ya da hedefte
+// zaten olduğu için bu takımınki silindi (hedefinki kalır).
 const MOVED_KEYS = ['domains', 'ug_domains', 'monitors', 'users', 'contacts', 'groups', 'te_channels', 'te_templates', 'maintenance_windows',
   'dbq_connections', 'dbq_templates', 'alert_forwards', 'alert_forwards_paused', 'alert_forwards_removed', 'team_guides',
-  'team_guides_kept', 'reminders', 'reminder_lists', 'pqc_watch', 'open_alerts']
+  'team_guides_kept', 'reminders', 'reminder_lists', 'pqc_watch', 'team_dashboard', 'team_dashboard_kept', 'open_alerts']
 /** Alarm iletimi sayısı (2026-11-05): sunucu sayı ya da `{count}` gönderebilir; okunamayan / eksik → 0 (satır çizilmez). */
 const fwdCount = (v) => {
   const n = Number(v != null && typeof v === 'object' ? v.count : v)
@@ -149,6 +151,13 @@ export default function TeamDeleteImpactModal({ team, teams = [], onClose, onDel
             <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="team-impact-guides">
               {t(empty ? 'team.impactGuidesDeleted' : 'team.impactGuidesMoved', fwdCount(impact.team_guides),
                 guideFamilies(impact.team_guides, t))}
+            </p>
+          )}
+          {/* Takım panosu (Kişisel Panom P-A, 2026-12-25) — silmeyi ENGELLEMEZ, yalnız bilgi: "Taşı" hedefe geçirir (hedefte zaten
+              takım panosu varsa hedefinki kalır), takım silinirse silinir. Eski sunucu anahtarı göndermez → satır yok. */}
+          {Number(impact.team_dashboard) > 0 && (
+            <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="team-impact-dashboard">
+              {t(empty ? 'team.impactDashboardDeleted' : 'team.impactDashboardMoved')}
             </p>
           )}
           {/* Hatırlatmalar (2026-12-11) — silmeyi ENGELLEMEZ, yalnız bilgi: takımın hatırlatmaları ve listeleri "Taşı" ile hedef

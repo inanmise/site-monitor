@@ -347,7 +347,7 @@ class SideJobPlacementMultiPodTest {
         lead(a);
         b.s().checkStaleInventory();                         // ilk tur takipçide (sıra rastlantı)
         idle(b);
-        assertThat(calls(latest, "findByCheckedAtGreaterThanEqual")).isEqualTo(1);
+        assertThat(calls(latest, "findDomainsCheckedSince")).isEqualTo(1);
         for (int k = 0; k < ROUNDS; k++) {
             mp.advance(period);
             beat(1);
@@ -357,13 +357,13 @@ class SideJobPlacementMultiPodTest {
             idle(a);
             b.s().checkStaleInventory();
             idle(b);
-            assertThat(calls(latest, "findByCheckedAtGreaterThanEqual")).as("tur %d", k).isEqualTo(k + 2);
+            assertThat(calls(latest, "findDomainsCheckedSince")).as("tur %d", k).isEqualTo(k + 2);
             assertThat(roundRow("cert-stale")).containsEntry("claimed_by", MultiPodTestSupport.owner(2));
         }
         assertThat(job(a.runner(), "cert-stale").yieldedCount()).isEqualTo(ROUNDS);
         assertThat(job(a.runner(), "cert-stale").runs()).isZero();
 
-        long before = calls(latest, "findByCheckedAtGreaterThanEqual");
+        long before = calls(latest, "findDomainsCheckedSince");
         // takipçi canlı ama bayat tıkı durdu: lider kanıt 2 periyot eskiyene dek bırakır, sonra alır
         mp.advance(period);
         beat(1);
@@ -377,14 +377,14 @@ class SideJobPlacementMultiPodTest {
         lead(a);
         a.s().checkStaleInventory();
         idle(a);
-        assertThat(calls(latest, "findByCheckedAtGreaterThanEqual")).as("2 periyot içinde bırakır").isEqualTo(before);
+        assertThat(calls(latest, "findDomainsCheckedSince")).as("2 periyot içinde bırakır").isEqualTo(before);
         mp.advance(period);
         beat(1);
         beat(2);
         lead(a);
         a.s().checkStaleInventory();
         idle(a);
-        assertThat(calls(latest, "findByCheckedAtGreaterThanEqual")).as("kanıt eskidi → lider aldı").isEqualTo(before + 1);
+        assertThat(calls(latest, "findDomainsCheckedSince")).as("kanıt eskidi → lider aldı").isEqualTo(before + 1);
         assertThat(roundRow("cert-stale")).containsEntry("claimed_by", MultiPodTestSupport.owner(1));
 
         // takipçi yeniden alır, sonra ÖLÜR (heartbeat biter): lider canlılık penceresi (3 dk) dolunca hemen alır
@@ -393,14 +393,14 @@ class SideJobPlacementMultiPodTest {
         beat(2);
         b.s().checkStaleInventory();
         idle(b);
-        long afterB = calls(latest, "findByCheckedAtGreaterThanEqual");
+        long afterB = calls(latest, "findDomainsCheckedSince");
         assertThat(afterB).isEqualTo(before + 2);
         mp.advance(period);                                  // b'nin son heartbeat'i 5 dk önce → canlı değil
         beat(1);
         lead(a);
         a.s().checkStaleInventory();
         idle(a);
-        assertThat(calls(latest, "findByCheckedAtGreaterThanEqual")).as("ölü takipçiye bırakılmaz").isEqualTo(afterB + 1);
+        assertThat(calls(latest, "findDomainsCheckedSince")).as("ölü takipçiye bırakılmaz").isEqualTo(afterB + 1);
     }
 
     @Test
@@ -421,7 +421,7 @@ class SideJobPlacementMultiPodTest {
         lead(a);
         a.s().checkStaleInventory();
         idle(a);
-        assertThat(calls(latest, "findByCheckedAtGreaterThanEqual")).as("kural kapalı: lider alır").isEqualTo(2);
+        assertThat(calls(latest, "findDomainsCheckedSince")).as("kural kapalı: lider alır").isEqualTo(2);
         assertThat(job(a.runner(), "cert-stale").yieldedCount()).isZero();
     }
 
@@ -764,7 +764,7 @@ class SideJobPlacementMultiPodTest {
     void staleSweep_singlePodCadenceIsFinishPlusInterval() {
         P a = pod(1);
         LatestCheckRepository latest = mp.mock(LatestCheckRepository.class);
-        when(latest.findByCheckedAtGreaterThanEqual(any())).thenAnswer(i -> {
+        when(latest.findDomainsCheckedSince(any())).thenAnswer(i -> {
             mp.advance(3 * MIN);
             return java.util.Set.of();
         });
@@ -774,18 +774,18 @@ class SideJobPlacementMultiPodTest {
         long t0 = mp.now();
         a.s().checkStaleInventory();
         idle(a);
-        assertThat(calls(latest, "findByCheckedAtGreaterThanEqual")).isEqualTo(1);
+        assertThat(calls(latest, "findDomainsCheckedSince")).isEqualTo(1);
         assertThat(job(a.runner(), "cert-stale").lastOutcome()).isEqualTo(SideJobRunner.OUTCOME_OK);
 
         mp.clock().set(t0 + period);
         beat(1);
         a.s().checkStaleInventory();
-        assertThat(calls(latest, "findByCheckedAtGreaterThanEqual")).as("bitiş + 5 dk'dan önce yok").isEqualTo(1);
+        assertThat(calls(latest, "findDomainsCheckedSince")).as("bitiş + 5 dk'dan önce yok").isEqualTo(1);
 
         mp.clock().set(t0 + 3 * MIN + period);
         beat(1);
         assertThat(a.runner().runDeferredNow()).isEqualTo(1);
-        assertThat(calls(latest, "findByCheckedAtGreaterThanEqual")).isEqualTo(2);
+        assertThat(calls(latest, "findDomainsCheckedSince")).isEqualTo(2);
         assertThat(roundRow("cert-stale")).containsEntry("claimed_at", t0 + 3 * MIN + period);
     }
 
@@ -797,7 +797,7 @@ class SideJobPlacementMultiPodTest {
         P b = pod(2);
         LatestCheckRepository latest = mp.mock(LatestCheckRepository.class);
         AtomicBoolean failing = new AtomicBoolean();
-        when(latest.findByCheckedAtGreaterThanEqual(any())).thenAnswer(i -> {
+        when(latest.findDomainsCheckedSince(any())).thenAnswer(i -> {
             if (failing.get()) throw new IllegalStateException("takipçinin node'u: çıkış hatası");
             return java.util.Set.of();
         });

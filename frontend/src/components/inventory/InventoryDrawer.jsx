@@ -138,7 +138,7 @@ export default function InventoryDrawer({
         </div>
 
         <Tabs value={tab} onValueChange={setTab} className="min-h-0 flex-1 gap-0">
-          <TabsList variant="line" className="w-full justify-start overflow-x-auto border-b px-3 sm:px-4 pointer-coarse:h-11">
+          <TabsList variant="line" className="w-full justify-start overflow-x-auto border-b px-3 sm:px-4 pointer-coarse:h-12!">
             <TabsTrigger value="details" className="flex-none pointer-coarse:h-10">{t('inv.drawerOverview')}</TabsTrigger>
             <TabsTrigger value="cert" className="flex-none pointer-coarse:h-10">{t('inv.drawerCert')}</TabsTrigger>
             {!foreign && <TabsTrigger value="changes" className="flex-none pointer-coarse:h-10">{t('chg.tab')}</TabsTrigger>}

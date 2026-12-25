@@ -75,7 +75,11 @@ public class MaintenanceService {
 
     /** Bayat işaretlerinin sayısı ve görüntünün yansıttığı değer — farklıysa sonraki okuma bir kez yeniden yükler. */
     private final java.util.concurrent.atomic.AtomicLong invalidations = new java.util.concurrent.atomic.AtomicLong();
-    private volatile long loadedInvalidation;
+    /**
+     * -1 = görüntü hiç yüklenmedi: ilk okuma (ilk zamanlanmış tazelemeden önce de — açılıştan sonraki 20 sn) bir kez yükler.
+     * Eskiden 0 başlıyordu (= invalidations); açılışın ilk 20 sn'sinde hiçbir hedef bakımda görünmüyordu.
+     */
+    private volatile long loadedInvalidation = -1;
 
     /** Bayat işaretlendiyse bir kez yeniden yükler; okuma hata verirse işaret bırakılır (30 sn tazeleme dener — bugünkü davranış). */
     private void freshen() {

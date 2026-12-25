@@ -18,6 +18,9 @@ import ErrorDetails from './ErrorDetails.jsx'
  *
  * `details` (2026-10-08): `danger` tonunda katlanır "Teknik ayrıntı" — verilmezse düz string `description` için
  * istemcinin metin→künye kaydından bulunur (ErrorDetails); künye yoksa hiçbir şey çizilmez.
+ *
+ * `actions` içindeki düğmeler dokunmatikte (pointer-coarse) en az 40 px (2026-12-25 — çağıranların `size="sm"`
+ * düğmeleri 768 px dokunmatik tablette 32 px kalıyordu); fare görünümü değişmez.
  */
 const TONE_INK = {
   neutral: 'text-muted-foreground',
@@ -52,7 +55,7 @@ export default function StatusBlock({
           )}
         </EmptyHeader>
       )}
-      {actions && <EmptyContent className="max-w-none flex-row flex-wrap justify-center gap-2">{actions}</EmptyContent>}
+      {actions && <EmptyContent className="max-w-none flex-row flex-wrap justify-center gap-2 pointer-coarse:[&_button]:min-h-10">{actions}</EmptyContent>}
       {children}
     </Empty>
   )

@@ -90,4 +90,21 @@ class MaintenanceServiceTest {
         assertThat(svc.nextOccurrence(w, Instant.parse("2026-01-01T12:00:00Z"))).isEqualTo("2026-01-02T09:00:00");
         assertThat(svc.nextOccurrence(w, Instant.parse("2026-01-01T06:00:00Z"))).isEqualTo("2026-01-01T09:00:00");
     }
+
+    @Test
+    @DisplayName("Açılış boşluğu: ilk zamanlanmış tazelemeden ÖNCE de aktif pencere bakımda görünür (ilk okuma bir kez yükler)")
+    void firstReadLoadsBeforeScheduledRefresh() {
+        com.sitemonitor.repository.MaintenanceWindowRepository repo =
+                org.mockito.Mockito.mock(com.sitemonitor.repository.MaintenanceWindowRepository.class);
+        MaintenanceWindow w = win(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
+                .withZone(java.time.ZoneOffset.UTC).format(Instant.now().minusSeconds(300)), 60, "NONE", "UTC");
+        w.setTargetsJson("[{\"type\":\"http\",\"target\":\"https://a.example.com\"}]");
+        org.mockito.Mockito.when(repo.findByActiveTrue()).thenReturn(java.util.List.of(w));
+        MaintenanceService fresh = new MaintenanceService(repo);   // scheduledRefresh / reload HİÇ çağrılmadı
+
+        assertThat(fresh.isUnderMaintenance("https://a.example.com")).isTrue();
+        assertThat(fresh.isUnderMaintenance("https://b.example.com")).isFalse();
+        assertThat(fresh.activeInfo().get("targets")).asList().containsExactly("https://a.example.com");
+        org.mockito.Mockito.verify(repo, org.mockito.Mockito.times(1)).findByActiveTrue();   // yalnız ilk okuma yükledi
+    }
 }

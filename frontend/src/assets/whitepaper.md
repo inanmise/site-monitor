@@ -993,9 +993,128 @@ Diğer türlerin tersine **pasiftir**: Site Monitor hiçbir yere bağlanmaz. Zam
 
 **Tolerans ve en uzun çalışma süresi.** **Tolerans** (30 saniye – 24 saat, varsayılan 5 dakika) beklenen andan sonra sinyalin gelmesi için tanınan süredir; dolunca **"Nabız Gecikti"** alarmı açılır. İsteğe bağlı **en uzun çalışma süresi**, işi başlarken `/start` gönderen işler içindir: bu süre içinde bitiş sinyali gelmezse **"İş Süresi Aşıldı"** alarmı açılır. Son andan önce başlayan bir çalışma bu süre içinde biterse sonucu geç sayılmaz. İş başarısız bittiğini `/fail` ile bildirirse **"Zamanlanmış İş Başarısız"** alarmı açılır. Bunlar iş alarmlarıdır, erişilebilirlik kesintisi sayılmaz.
 
-**Anahtar yalnız bir kez gösterilir.** İzlemeyi kaydettiğinizde Site Monitor işe özel bir anahtar üretir ve **yalnız bir kez** gösterir; pencere kapanınca bir daha görülemez (ekranda yalnız son dört karakteri durur). Anahtarı işin sunucusunda saklayın (ör. izinleri 600 olan bir dosyada ya da `SM_HEARTBEAT_KEY` ortam değişkeninde). Anahtar `X-Heartbeat-Key` başlığıyla gönderilir; adrese yazılmış bir anahtar reddedilir. Anahtarı kaybederseniz ya da sızdığını düşünürseniz **Anahtarı yenile**: yenisi üretilir, eskisi hemen ya da seçtiğiniz süre (1 saat / 1 gün) sonunda geçersiz olur. Anahtarı yalnız izlemenin kendi takımı üretip yenileyebilir; erişim paylaşımıyla düzenleyen bir kişi yenileyemez. Anahtarsız kaydedilen bir izlemede beklenti, ilk anahtarın üretildiği andan başlar.
+**Anahtar.** İzlemeyi kaydettiğinizde Site Monitor işe özel bir anahtar üretir ve bir pencerede gösterir. Anahtarı işin sunucusunda saklayın (ör. izinleri 600 olan bir dosyada ya da `SM_HEARTBEAT_KEY` ortam değişkeninde). Kaybederseniz izlemenin kendi takımında izlemeyi düzenleyebilen biri **Bağlantı** sekmesindeki **Anahtarı göster** ile anahtarı yeniden görebilir: değer 30 saniye sonra, pencereden ayrılınca ya da sekme gizlenince kendiliğinden gizlenir, her gösterim denetim kaydına yazılır ve kısa sürede çok sık gösterim (dakikada 10, saatte 30) bir süre engellenir. İsterseniz gösterilen anahtarı örneklere de yazdırabilirsiniz; zamanlayıcı ve CI örnekleri anahtarı yine gizli bilgiden okur. Erişim paylaşımıyla düzenleyen bir kişi ya da 7/24 ekibi anahtarı göremez. Bu özellikten önce üretilmiş bir anahtar saklanmadığı için gösterilemez; bir kez yenilediğinizde yenisi görülebilir. Anahtar `X-Heartbeat-Key` başlığıyla gönderilir; adrese yazılmış bir anahtar reddedilir. Anahtarın sızdığını düşünürseniz **Anahtarı yenile**: yenisi üretilir, eskisi hemen ya da seçtiğiniz süre (1 saat / 1 gün) sonunda geçersiz olur. Anahtarı yalnız izlemenin kendi takımı üretip yenileyebilir. Anahtarsız kaydedilen bir izlemede beklenti, ilk anahtarın üretildiği andan başlar.
 
-**Sinyal gönderme.** Başarı için `POST <adres>`, başarısızlık için `POST <adres>/fail` (gövdeye en çok 8 KB kısa bir hata metni eklenebilir), başlangıç için `POST <adres>/start`. İsteğe bağlı başlıklar `X-Heartbeat-Exit-Code` (çıkış kodu) ve `X-Heartbeat-Run-Id` (aynı çalışmanın başlangıcını ve bitişini eşler; her çalışmada farklı bir değer önerilir, ör. tarih — aynı değer yarım periyot içinde yeniden gelirse tekrar gönderim sayılır ve bir kez kaydedilir, sonraki çalışmada ise yeni çalışmadır). **Bağlantı** sekmesinde bash, sarmalayıcı betik, PowerShell ve cron örnekleri hazırdır. **İzinli kaynaklar** (en çok 20 IP adresi ya da CIDR aralığı) doluysa yalnız bu adreslerden gelen sinyal kabul edilir.
+**Sinyal gönderme.** Sayfa başlığındaki **Nasıl kullanılır?** düğmesi ve izlemenin **Bağlantı** sekmesi bu bölümün tamamını, izlemenin gerçek adresiyle hazır örnekleri ve kopyala düğmelerini içerir. Kısaca:
+
+| Ne zaman | İstek |
+|---|---|
+| İş başlarken (isteğe bağlı) | `POST <adres>/start` |
+| İş başarıyla bitince | `POST <adres>` (ya da `<adres>/success`) |
+| İş başarısız bitince | `POST <adres>/fail` |
+
+- **Yöntem:** yalnız `POST`; başka bir yöntem `405` döner.
+- **Adres:** `https://<sitemonitor>/api/public/heartbeat/<kimlik>` — kimlik `hb_` ile başlar ve gizli değildir; adresi Bağlantı sekmesinden kopyalayın.
+- **`X-Heartbeat-Key`** (zorunlu): anahtar. Asla adrese yazmayın — adreste anahtar görülen istek `400 HEARTBEAT_KEY_IN_URL` ile reddedilir ve hiçbir şey kaydedilmez; o anahtarı yenileyin.
+- **`X-Heartbeat-Run-Id`** (isteğe bağlı, en çok 64 karakter): aynı çalışmanın başlangıcını ve bitişini eşler. Her çalışmada farklı bir değer önerilir, ör. tarih — aynı değer yarım periyot içinde yeniden gelirse tekrar gönderim sayılır ve bir kez kaydedilir, sonraki çalışmada ise yeni çalışmadır.
+- **`X-Heartbeat-Exit-Code`** (isteğe bağlı): işin çıkış kodu; başarı adresine sıfır dışı bir kod gelirse sinyal **başarısız** sayılır.
+- **Gövde** (isteğe bağlı, en çok 8 KB): düz metin (ileti olur) ya da JSON `{"message": "…", "run_id": "…", "exit_code": 0}`. Başlıktaki ve gövdedeki değerler çelişirse istek reddedilir. İletideki anahtar, parola ve belirteç benzeri değerler maskelenerek saklanır.
+
+**İzinli kaynaklar** (en çok 20 IP adresi ya da CIDR aralığı) doluysa yalnız bu adreslerden gelen sinyal kabul edilir.
+
+Yanıtlar (`200` dışındaki her yanıtın gövdesinde `code` ve açıklama vardır):
+
+| Yanıt | Kod | Ne yapmalı |
+|---|---|---|
+| 200 | — | Kaydedildi. Gövdede `signal`, `duplicate` (tekrar gönderim, ikinci kez sayılmadı), `paused`, `received_at`, `next_expected_at`, `deadline_at`. |
+| 400 | `HEARTBEAT_KEY_IN_URL` | Anahtarı adresten çıkarıp başlığa taşıyın ve anahtarı yenileyin (adres günlüklere yazılmış olabilir). |
+| 400 | `VALIDATION_FAILED` | Çalışma kimliği, çıkış kodu ya da gövde biçimi hatalı; yanıttaki alan adına bakın. |
+| 401 | `HEARTBEAT_KEY_MISSING` | `X-Heartbeat-Key` başlığı yok; anahtarı başlıkta gönderin. |
+| 401 | `HEARTBEAT_UNAUTHORIZED` | Anahtar yanlış ya da süresi dolmuş, adres yanlış ya da izlemenin anahtarı yok (hepsi aynı yanıt); anahtarı ve adresi denetleyin. |
+| 403 | `HEARTBEAT_SOURCE_DENIED` | İşin IP adresi izlemenin izinli kaynaklarında yok; listeye ekleyin. |
+| 404 | `HEARTBEAT_UNKNOWN_SIGNAL` | Adresin sonundaki ek tanınmıyor; yalnız `/start`, `/fail`, `/success` geçerlidir. |
+| 405 | `METHOD_NOT_ALLOWED` | `POST` kullanın. |
+| 413 | `PAYLOAD_TOO_LARGE` | Gövde 8 KB'tan büyük; iletiyi kısaltın. |
+| 429 | `RATE_LIMITED` | Çok sık gönderim (adres başına ya da izleme başına dakikalık sınır) ya da çok sayıda yanlış anahtar denemesi; `Retry-After` kadar bekleyin, sinyali sık bir yeniden deneme döngüsüne koymayın. |
+| 503 | `HEARTBEAT_DISABLED` | Sinyal alımı yönetici tarafından kapatılmış. |
+| 503 | `LOCK_CONFLICT`, `DB_UNAVAILABLE` | Geçici sorun; birkaç saniye sonra yeniden deneyin (`curl --retry` yeter). |
+
+**Gönderim yöntemleri.** Bağlantı sekmesinde ve kılavuzda 23 hazır örnek vardır; hepsi anahtarı `X-Heartbeat-Key` başlığında yollar, her denemede en çok 10 saniye bekler, en çok iki kez yeniden dener ve sinyal gönderilemese de işi durdurmaz ya da başarısız yapmaz. Zamanlayıcı ve CI örnekleri anahtarı bir ortam değişkeninden ya da gizli bilgiden okur — anahtarı crontab'a ya da işlem hattı dosyasına yazmayın.
+
+| Ortam | Hazır örnekler |
+|---|---|
+| Kabuk | curl (bash), wget (BusyBox), sarmalayıcı betik (başlangıç + sonuç, `trap`) |
+| Windows | PowerShell 5.1, PowerShell 7, CMD (curl.exe), Görev Zamanlayıcı |
+| Programlama dilleri | Python (urllib / requests), Node.js 18+, Java 11+, C# / .NET, Go, PHP (cURL), Ruby |
+| Zamanlayıcı ve CI | cron, systemd zamanlayıcı, Kubernetes CronJob, Jenkins, GitLab CI, GitHub Actions, Ansible, Docker / compose |
+
+Önerilen kabuk betiği (başlangıç, çalışma kimliği ve çıkış koduyla):
+
+```bash
+URL="https://<sitemonitor>/api/public/heartbeat/<id>"
+RUN="$(date +%Y%m%d%H%M%S)"
+hb() { curl -fsS -m 10 --connect-timeout 5 --retry 2 --retry-delay 2 -X POST -H "X-Heartbeat-Key: ${SM_HEARTBEAT_KEY}" -H "X-Heartbeat-Run-Id: $RUN" "$@" >/dev/null 2>&1 || true; }
+hb "$URL/start"
+/opt/jobs/backup.sh; rc=$?   # asıl iş
+hb -H "X-Heartbeat-Exit-Code: $rc" "$URL"   # 0 = başarı, başka = hata
+exit $rc
+```
+
+Windows PowerShell 5.1:
+
+```powershell
+# Windows PowerShell 5.1 — başlangıç, sonra başarı ya da hata
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$url = 'https://<sitemonitor>/api/public/heartbeat/<id>'
+$h = @{ 'X-Heartbeat-Key' = $env:SM_HEARTBEAT_KEY; 'X-Heartbeat-Run-Id' = (Get-Date -Format 'yyyyMMddHHmmss') }
+function Send-Heartbeat($suffix, $message) {
+  for ($i = 0; $i -lt 3; $i++) {
+    try {
+      Invoke-RestMethod -Method Post -Uri ($url + $suffix) -Headers $h -Body $message -ContentType 'text/plain; charset=utf-8' -TimeoutSec 10 | Out-Null
+      return
+    } catch { Start-Sleep -Seconds 2 }
+  }
+}
+Send-Heartbeat '/start' $null
+try {
+  & C:\jobs\backup.ps1
+  if ($LASTEXITCODE) { throw "exit $LASTEXITCODE" }
+  Send-Heartbeat '' $null
+} catch {
+  # hata iletisi gövdede gider (en çok 8 KB)
+  Send-Heartbeat '/fail' $_.Exception.Message
+}
+```
+
+Kubernetes CronJob (anahtar bir Secret'tan okunur):
+
+```yaml
+# kubectl create secret generic sitemonitor-heartbeat --from-file=key=./hb.key   (anahtar dosyadan)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: job
+              image: registry.example.com/backup:1.0   # imajda curl olmalı
+              env:
+                - name: SM_URL
+                  value: "https://<sitemonitor>/api/public/heartbeat/<id>"
+                - name: SM_HEARTBEAT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: sitemonitor-heartbeat
+                      key: key
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  hb() { curl -fsS -m 10 --connect-timeout 5 --retry 2 --retry-delay 2 -X POST -H "X-Heartbeat-Key: $SM_HEARTBEAT_KEY" -H "X-Heartbeat-Run-Id: $HOSTNAME" "$@" >/dev/null 2>&1 || true; }
+                  hb "$SM_URL/start"
+                  /app/backup.sh; rc=$?
+                  hb -H "X-Heartbeat-Exit-Code: $rc" "$SM_URL"
+                  exit $rc
+```
+
+İlk sinyali denemek için `curl -i -m 10 -X POST -H "X-Heartbeat-Key: ${SM_HEARTBEAT_KEY}" "<adres>"` komutunu işin sunucusunda çalıştırın: `200` ve bir sonraki beklenen an dönmeli, sinyal birkaç saniye içinde **Sinyaller** sekmesinde görünür. Vekil sunucu arkasındaysanız `curl -x` ya da `HTTPS_PROXY`, kurumsal sertifika için `--cacert` ekleyin; işin sunucusunun saati önemli değildir (zamanı Site Monitor kaydeder).
 
 **Durumlar.** Kart ve ayrıntı penceresi sunucunun durumunu gösterir: **Zamanında**, **Çalışıyor** (iş başladı, bitiş bekleniyor), **İlk sinyal bekleniyor**, **Gecikti**, **Başarısız**, **Süre aşımı**, **Anahtar yok** (iş sinyal gönderemez, alarm açılmaz; kart **Anahtar oluştur** önerir) ve **Duraklatıldı**. Bilinmeyen bir durum asla yeşil gösterilmez. Kartın altındaki şerit son 24 saatin sinyallerini saat saat gösterir: sinyal gelmeyen saat gridir (günde bir çalışan bir işte olağandır), sorunlu saat kırmızı, zamanında olan yeşildir. Yanında son 30 günün **zamanında oranı** durur: kaçırılan her beklenen an orana bir kez girer (uzun bir kesintide ilk 100 dönem), geç gelen sonuç aynı dönemi ikinci kez saymaz, duraklatılmış izlemeye gelen sinyal sayılmaz.
 
@@ -1447,7 +1566,7 @@ HTTP / Website, Port, Ping, DNS, Keyword, Sayfa Bütünlüğü, Sayfa Hızı ve 
 
 **Port İzleme vekil üzerinden.** Port formundaki **Kurumsal vekil** alanı varsayılan olarak **Doğrudan**dır; mevcut izlemelerin yolu değişmez. **Her zaman vekil üzerinden** ya da **Envanterle aynı** seçilirse TCP, TLS, HTTP ve Banner kontrolleri kurumsal vekilin `CONNECT` tüneliyle yapılır; sonuç hedefe *vekilin ağından* erişilebildiğini gösterir ve yanıt süresine vekil geçişi eklenir. Vekiller tünele yalnız izin verdikleri portlarda izin verir: form, **vekil üzerinden denetlenebilen portları** her zaman gösterir (varsayılan 443, 8443; Ayarlar → İzleme → *Vekilin CONNECT izni verdiği portlar*). Vekil seçiliyken listede olmayan bir port yazılırsa ya da tür **UDP** seçilirse form uyarır: UDP HTTP vekilinden geçemez ve her zaman doğrudan yapılır. Vekil bir tüneli reddederse kontrol "port kapalı" değil, **"vekil tüneli reddetti"** hatasıyla (izinli portlar mesajda) sonuçlanır.
 
-**Nabız İzleme.** Bu sekme aynı düzeni izler ama tür pasif olduğu için **Şimdi Kontrol Et** yoktur: durum yalnız işin gönderdiği sinyallerle değişir. Kartta son sinyal, sıradaki beklenen an (ve en geç saati) ve son çalışma süresi, altta son 24 saatin sinyal şeridi durur. Ayrıntı penceresinde **Sinyaller**, **Zaman çizelgesi**, **Bağlantı** (sinyal adresi, anahtar ve örnekler) ve **Grafik** sekmeleri vardır. Kaydettiğiniz anda gösterilen anahtarı kopyalamayı unutmayın; bir daha gösterilmez. Ayrıntı için bkz. [10.12 Nabız İzleme](#1012-nabiz-izleme).
+**Nabız İzleme.** Bu sekme aynı düzeni izler ama tür pasif olduğu için **Şimdi Kontrol Et** yoktur: durum yalnız işin gönderdiği sinyallerle değişir. Kartta son sinyal, sıradaki beklenen an (ve en geç saati) ve son çalışma süresi, altta son 24 saatin sinyal şeridi durur. Ayrıntı penceresinde **Sinyaller**, **Zaman çizelgesi**, **Bağlantı** (sinyal adresi, anahtar ve örnekler) ve **Grafik** sekmeleri vardır. Kaydettiğiniz anda gösterilen anahtarı kopyalayın; kaybederseniz izlemenin kendi takımı Bağlantı sekmesindeki **Anahtarı göster** ile yeniden görebilir. Sayfa başlığındaki **Nasıl kullanılır?** düğmesi sinyalin nasıl gönderileceğini örneklerle anlatır. Ayrıntı için bkz. [10.12 Nabız İzleme](#1012-nabiz-izleme).
 
 Bir monitöre tıkladığınızda sekmeli detay penceresi açılır:
 
@@ -1744,7 +1863,7 @@ Takımın nöbetçisinin her iş günü yaptığı kontroller — panolar, hata 
 | Nöbet devri | Devir döneminin (haftalık nöbet çizelgesinin dönemi, yoksa takvim haftası) sonunda dönemin özeti — günler, atlanan ve kaçırılan görevler, açık sorunlar, "Sonraki nöbetçiye not" — takıma e-posta ve push ile gider; yeni nöbetçi sayfada özeti görür ve "Devraldım" der. Devir notu yalnız içinde bulunulan ve bir önceki devir dönemi için yazılabilir |
 | Hafta, Geçmiş, İstatistik | "Hafta" haftanın günlerini ve haftalık görevleri bir arada gösterir. "Geçmiş" ay takvimidir: tamamlanan, eksiklerle tamamlanan, kaçırılan, tatil, duraklatılmış ve rutin silinmişken geçen günler ayrı renk ve yazıyla. "İstatistik" görev ve kişi bazında tamamlanma oranlarını verir ve Excel'e aktarılır. Kaydı olmayan ya da okunamayan gün asla yeşil görünmez |
 | Şablon | Takımın kontrol listesi "Şablon" görünümünde düzenlenir: bölüm ve görev ekleme, sıralama, saat aralığı, sıklık, bağlantılar, sayaçlar. Azure DevOps wiki'deki listeyi kopyalayıp **Wikiden içe aktar**'a yapıştırmak bölümleri, görevleri, bağlantıları ve sıklığı ("Haftalık periyotta", "Aylık geçiş" gibi başlıklardan) önizlemeyle kurar; hazır bir örnek şablonla da başlanabilir. Her kayıt sürüm olarak saklanır, sürüm geçmişi neyin değiştiğini gösterir. Siz düzenlerken başkası kaydettiyse kim ve ne zaman olduğu söylenir; taslağınız tarayıcıda yedeklenir. Değişiklik açık günde hemen görünür — önceden işaretlenmiş görev de şablondaki son hâliyle (başlık, açıklama, bağlantılar, zorunluluk) görünür, işaretleme ve notu korunur; tamamlanmış günler değişmez |
-| Takım ayarları | "Ayarlar" görünümü: çalışma günleri (varsayılan Pazartesi–Cuma), resmî tatillerde rutin yok, gün başlangıcı (varsayılan 09:00 — o günün kimin nöbet günü olduğu bu saate göre belirlenir), hatırlatma saatleri, bölüm bitişi ve sabah hatırlatmaları, tamamlama ve devir bildirimleri (e-posta ve push ayrı ayrı), "Kişiye bildir" penceresinin hazır mesajları (yalnız takım yöneticisi değiştirir), sorun yönetimi (çözüm süresi ve tekrarlayan sorun kuralı), rutini duraklatma |
+| Takım ayarları | "Ayarlar" görünümü: çalışma günleri (varsayılan Pazartesi–Cuma), resmî tatillerde rutin yok, gün başlangıcı (varsayılan 09:00 — o günün kimin nöbet günü olduğu bu saate göre belirlenir), hatırlatma saatleri, bölüm bitişi ve sabah hatırlatmaları, tamamlama ve devir bildirimleri (e-posta ve push ayrı ayrı), "Kişiye bildir" penceresinin hazır mesajları (yalnız takım yöneticisi değiştirir), sorun yönetimi (çözüm süresi ve tekrarlayan sorun kuralı), gün özetini Teams / Slack kanalına gönderme ve eksik günü müdüre bildirme (ikisi de varsayılan kapalı), rutini duraklatma |
 | Rutini silme ve geri getirme | Rutini (şablon ve ayarlar) yalnız takım yöneticisi ya da global yönetici siler: Ayarlar görünümünün altındaki "Rutini sil", onay penceresi neyin durup neyin korunduğunu söyler. Silinince hatırlatma, gün ve dönem kapanışı, tamamlama ve devir bildirimleri durur, kimse işaret koyamaz ya da şablonu değiştiremez; gün kayıtları, işaretler, notlar, sorunlar, devir notları ve istatistik silinmez, görünmeye devam eder. Sayfanın üstündeki bant kimin ne zaman sildiğini söyler; yönetici için ilk seçenek **Geri getir** (rutin kaldığı yerden sürer — silinmişken geçen günler "kaçırıldı" sayılmaz, istatistikte beklenen gün olmaz ve salt okunur kalır, o arada kaçan hatırlatma ve bildirimler sonradan gönderilmez; aynı gün silip geri getirirseniz o gün normal çalışılır), ikincisi **Sıfırdan başla** (şablon boşaltılır, eski şablon sürüm geçmişinde kalır, ayarlar ve geçmiş korunur; görevler yeniden kaydedilince rutin yeniden başlar). Takım üyeleri bantta yalnız bilgi görür. Silinen rutinler süresiz saklanır |
 | Rehber | Sayfanın üstündeki "Nöbet rutini nasıl yapılır?" kartı rolleri, şablon kurulumunu, haftalık ve aylık görevlerin kurallarını (örnekle), günlük akışı, devri, hatırlatmaları, kişiye bildirmeyi ve silme / geri getirmeyi anlatır. Sayfa her açıldığında kapalı gelir; tek satırlık "Nöbet rutini nasıl yapılır? (rehberi göster)" bağlantısıyla açılır, kartın sağ üstündeki × ile kapanır (bu seçim saklanmaz, bir sonraki açılışta yine kapalıdır). Şablonda her görevin sıklık seçiminin altında o sıklığın kuralı yazar |
 | Menü rozeti | Nöbetçisi olduğunuz takımlarda bugün bekleyen zorunlu görev sayısı menüde girişin yanında görünür; gecikmiş görev varsa ya da hatırlatma saati geçtiyse kırmızı, aksi hâlde turuncu. Okunamazsa rozet çizilmez (asla "0" yazmaz) |
@@ -1758,6 +1877,10 @@ Takımın nöbetçisinin her iş günü yaptığı kontroller — panolar, hata 
 **Kalite kuralları (isteğe bağlı).** Şablonda bir görevin ayrıntısındaki **Kalite kuralları** bölümü yalnız o göreve uygulanır; hiçbiri doldurulmamış görev eskisi gibi çalışır. **Ölçüm alanı** (sayı, yüzde, evet / hayır ya da metin; birim ve en az / en çok değer): görev işaretlenirken değer girilir; zorunluysa değersiz işaret kabul edilmez. Aralık dışı değer işareti engellemez — görev satırında uyarı görünür ve ölçülen değerle önceden doldurulmuş bir **sorun açma** önerilir. **Kanıt** (not, görsel ya da ikisinden biri): kanıt eklenmeden görev yapıldı işaretlenemez; görsel görev satırından eklenir (PNG / JPEG, görev başına en çok 4). Atlamak bu kurallardan etkilenmez. **Talimat** (başlık, liste, kalın, kod ve http(s) bağlantı içeren kısa metin; ham HTML çizilmez) ve **alt adımlar** (en çok 20) görev satırında açılır; adımlar kimin ne zaman işaretlediğiyle tek tek işaretlenebilir ama yapıldı demek için zorunlu değildir. **Sistem doğrulaması**: seçilen canlı sayaç (ör. açık alarm = 0) koşulu sağladığında "Sistem doğruladı — onayla" düğmesi çıkar ve işaret doğrulanan sayaç değeriyle kaydedilir; görev hiçbir zaman kendiliğinden işaretlenmez, sayaç gizli ya da okunamıyorsa öneri gösterilmez. **Dört göz onayı**: yapıldı işaretini başka bir kişi onaylar (işaretleyenin kendisi ya da aynı kişinin başka hesabı onaylayamaz); onay bekleyen görev günü tamamlatmaz — **eksiklerle tamamla** ile gerekçe yazıp günü onaysız kaydedebilirsiniz. Ölçüm, doğrulama ve onaylayan bilgileri görev satırında, olay geçmişinde ve Excel dışa aktarımında görünür.
 
 **Tek seferlik ve koşullu görevler.** Görev sıklığı **tek seferlik** de olabilir: görev yalnız seçilen günde (İstanbul saatiyle) listede görünür; gün iş günü olmalıdır — tatil ya da hafta sonu seçilirse kayıt reddedilir ve hata alanın altında görünür. Günü geçen tek seferlik görev şablonda katlanır **Geçmiş tek seferlik görevler** grubunda durur; kaldırmak geçmiş kayıtları silmez. Şablonu düzenleyebilenler Bugün görünümündeki **Yalnız bugün için görev ekle** ile bugüne ait tek seferlik görevi doğrudan ekler: görev şablona normal şablon kaydıyla (sürüm denetimi, sürüm geçmişi, denetim kaydı) eklenir. Günlük bir göreve **koşul** verilebilir; görev o iş gününde yalnız koşul sağlanırsa listede olur: **Tatil dönüşü ilk iş günü** (bir ya da birkaç resmî tatil gününden sonraki ilk iş günü; sıradan hafta sonu sayılmaz), **Dün kritik alarm açıldıysa** (takımın izlemelerinde bir önceki takvim gününde KRİTİK seviyede alarm açıldıysa), **Bakımdan sonraki iş günü** (önceki iş gününden bu yana takımın ya da "tüm izlemeler" kapsamlı bir bakım penceresi başladıysa — dağıtımlar genellikle bakım penceresinde yapılır) ve **Yalnız bakım günleri** (o gün takımın bakım penceresi varsa). Koşullar yalnız geçmiş günlere bakar. Bir günün koşul kararı o güne kaydedilir: sonradan alarm ya da bakım kaydı değişse de kapanmış günün listesi, kapanışı ve istatistikleri aynı kalır. Koşul okunamazsa (ör. veritabanı yanıt vermedi) görev "Koşul denetlenemedi — ilgiliyse yapın" notuyla görünür; zorunlu sayılmaz ve kaçırıldı yazılmaz.
+
+**Vardiyalar ve görev ataması.** Şablonun **Vardiyalar** bölümünde güne en çok 4 vardiya tanımlanır: ad (en çok 40 karakter), başlangıç ve bitiş saati (İstanbul saati; ör. Sabah 08:00–16:00, Akşam 16:00–00:00). Vardiyalar çakışamaz, aralarında boşluk olabilir; yalnız günün son vardiyası gece yarısını geçebilir. Vardiya tanımlanmayan şablon eskisi gibi çalışır. Günlük bir görev bir vardiyaya bağlanabilir (haftalık ve aylık görevler bağlanmaz); bir vardiya silinince ona bağlı görevler onayla bütün güne taşınır. Her vardiyanın sorumlusu vardiyanın başladığı andaki alarm nöbetçisidir; **Vardiyayı ben devralıyorum** yalnız o vardiyanın rutin sorumlusunu değiştirir (öncelik: gün devralması, sonra vardiya devralması, sonra hafta devralması, en son nöbet çizelgesi), takım yöneticisi vardiyayı başka bir üyeye de verebilir. Bugün görünümündeki **Vardiyalar** kartı her vardiyanın saatini, sorumlusunu, çözülen görev sayısını ve şu anki vardiyayı gösterir; görev satırındaki çip görevin vardiyasını söyler. Vardiyanın sorumlusu (ya da takım yöneticisi) **Vardiya devir notu** yazar (en çok 500 karakter); sonraki vardiya bu notu "Önceki vardiyanın notu" olarak görür (günün ilk vardiyası önceki günün son vardiyasının notunu görür). Vardiya bitiminden 30 dakika önce o vardiyanın bekleyen zorunlu görevleri varsa vardiya sorumlusuna push gider; vardiyalı şablonda günün 16:30 / 17:30 hatırlatmaları yalnız vardiyaya bağlı olmayan görevleri sayar. Günü tamamlama ve istatistik eskisi gibi gün bazındadır; ancak gün son vardiyası bitmeden kapanmaz: kapanış ertesi gün 00:30'da ya da son vardiyanın bitişinden 30 dakika sonra (hangisi daha geçse) olur — 22:00–06:00 gece vardiyası olan gün ertesi sabah 06:30'dan sonra kapanır, müdür e-postası ve kanal özeti de ancak bu kapanıştan sonra gider. Şablonda bir göreve takımın etkin bir üyesi **Varsayılan atanan kişi** olarak seçilebilir; görevi işaretleyebilen biri gün sayfasında görev menüsündeki **Göreve kişi ata** ile o gün için başka bir üyeye atayabilir, **Bugün kimseye atama** diyebilir ya da **Şablondaki kişiye dön** ile varsayılana döndürebilir. Atama işaretlemeyi engellemez — takımın her üyesi görevi yine tikleyebilir. Size atanan görevler satırda "Sana atandı" çipiyle, gelen kutusunun **Görevlerim** sekmesinde ve Kişisel Panom'daki "Nöbet rutinim" kutusunda görünür; pasif ya da takımdan ayrılmış bir atanan uyarıyla gösterilir. Şablonun sürüm geçmişi eklenen, silinen, adı ya da saati değişen vardiyaları ve görevlerin vardiya / varsayılan kişi değişikliklerini de gösterir.
+
+**Gün özeti kanala ve yönetici bildirimi.** Takım ayarlarındaki iki anahtar varsayılan kapalıdır. **Gün sonunda Teams / Slack özeti gönder** açıkken gün tamamlanınca ya da gece kapanınca takımın varsayılan bildirim grubunun Teams / Slack kanalına bir kez kısa bir özet (günün durumu, tamamlanan / zorunlu görev, atlanan görev ve açık sorun sayısı) gider; kanal yoksa gönderilmez ve bildirim günlüğüne nedeni yazılır. Teams Workflows'un "kabul edildi" (202) yanıtı "kanala teslim doğrulanamadı" olarak kaydedilir, gönderildi sayılmaz. **Eksik ya da kaçan günü müdüre bildir** açıkken gece kapanışı günü "eksik" ya da "kaçırıldı" kapatırsa takım müdürüne (yoksa ya da pasifse takım liderine) kaçırılan görevleri ve sorumlusunu — vardiyalı şablonda vardiya vardiya — listeleyen bir e-posta gider. İki bildirim de her gün için en çok bir kez gönderilir, sistem bakımında bekler ve her karar bildirim günlüğüne yazılır.
 
 **Yönetici panosu, aylık uyum raporu ve denetim izi.** Global yönetici ve AUDIT tüm takımları, kapsamlı müdür yönettiği takımları sayfa başlığındaki **Yönetici panosu** düğmesiyle tek ekranda görür: bugünün durumu (gecikmiş, kaçırılmış, açık, tamamlanmış), son 30 günde zamanında tamamlanma oranı ve önceki 30 güne göre farkı, açık sorunlar (yüksek önemdekiler ayrı), son 12 haftanın eğilimi ve sorumlu kişi. En kötü durumdaki takım en üstte gelir; ad ya da kişiyle aranır, takım adı o takımın rutinini açar. Bir bilgi okunamazsa "—" yazılır ve üstte söylenir, asla yeşil gösterilmez; takım erişim paylaşımı ve 7/24 ekibi üyeliği bu panoyu açmaz. Takımın **Ayarlar** görünümündeki **Aylık uyum raporu** açılırsa (varsayılan kapalı) her ayın 1'inde 09:00'da önceki ayın özeti — uyum oranı, kaçırılan günler, en çok atlanan ve en çok sorun bulduran görevler — PDF ekiyle takım yöneticisine, yoksa takımı yöneten müdürlere e-postayla gider; her ay en çok bir kez gönderilir, sistem bakımında bekler. Aynı bilgi aylık yönetici özetinde "Nöbet rutini uyumu" bölümü olarak da görünür. **Denetim izi PDF'i** (en çok 366 gün) seçilen aralıktaki işaretleri, atlama gerekçelerini, notları ve sorunları kim ve ne zaman bilgisiyle tek belgede toplar; belgenin bir numarası ve veri özeti (SHA-256) vardır. **PDF doğrula** penceresine dosya yüklemek ya da veri özetini yapıştırmak, belgenin Site Monitor'ün ürettiği hâliyle aynı olup olmadığını söyler. Bu bir bütünlük denetimidir; kurumsal e-imza ya da hukuki imza değildir. **İstatistik** görünümündeki **Görev etkinliği** son 90 günde hiç sorun bulmayan ya da çoğunlukla atlanan görevleri gözden geçirmek için önerir ve en çok sorun bulduran görevleri listeler.
 

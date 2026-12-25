@@ -12,6 +12,7 @@ import { ActiveBadge, CertCell, ContactsCell, ExpiryCell, GroupChip, StatusDot, 
 import ManualCertBadge from '../manualcert/ManualCertBadge.jsx'
 import { isManualCert } from '../manualcert/manualCertModel.js'
 import { Button } from '@/components/shadcn/button'
+import { CHIP_ROW_TOUCH_GAP } from '../ui/chipTouch.js'
 import { Badge } from '@/components/shadcn/badge'
 import { Card } from '@/components/shadcn/card'
 import { Checkbox } from '@/components/shadcn/checkbox'
@@ -74,7 +75,7 @@ export default function InventoryCardList({
                     <Button type="button" variant="link" data-inv-domain="true" onClick={() => onShow(r)}
                       // `shrink`: Button tabanı `shrink-0` taşır → uzun alan adı satırı tek parça kalıp kartı telefonda 260 px
                       // taşırıyordu (e2e responsive domains@phone/tablet, 2026-09-27); break-all ancak daralabilirse işler.
-                      className="h-auto min-w-0 shrink p-0 text-left text-[1.02em] font-bold break-all whitespace-normal text-foreground">
+                      className="h-auto min-w-0 shrink p-0 text-left text-[1.02em] font-bold break-all whitespace-normal text-foreground pointer-coarse:min-h-10">
                       {r.domain}
                     </Button>
                     {port !== 443 && <Badge variant="outline" className="px-1.5 font-mono text-[.72em] text-muted-foreground">:{port}</Badge>}
@@ -101,7 +102,7 @@ export default function InventoryCardList({
                 {(r.group_name || r.tags) && (
                   <>
                     <dt className={DT}>{t('inv.colGroup')}</dt>
-                    <dd className={cn(DD, 'flex flex-wrap items-center gap-1')}>
+                    <dd className={cn(DD, 'flex flex-wrap items-center gap-1 pointer-coarse:py-1.5', CHIP_ROW_TOUCH_GAP)}>
                       {r.group_name && <GroupChip name={r.group_name} onClick={() => onGroupClick?.(r.group_name)} />}
                       {tagList(r).map((tag) => <TagChip key={tag} tag={tag} onClick={() => onTagClick?.(tag)} />)}
                     </dd>

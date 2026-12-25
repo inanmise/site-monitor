@@ -204,13 +204,18 @@ export default function DeviceHistoryPanel({ userId = null, onChangePassword = n
     if (!ok) return
     const res = await api.me.reportSuspiciousLogin(row.id)
     if (!res?.success) { toast.error(res?.error || t('dev.reportFailed')); return }
-    toast.success(t('dev.reportDone'))
+    // Aynı giriş daha önce bildirildiyse sunucu yeni kayıt açmaz (`duplicate: true`, ilk bildirimin referansı):
+    // "gönderildi" denmez — kullanıcı ilk bildirimin geçerli olduğunu ve referansını görür.
+    const duplicate = res.duplicate === true
+    if (duplicate) toast.info(t('dev.reportDuplicate', res.ref || '—'))
+    else toast.success(t('dev.reportDone'))
 
     // ASIL degerli an: oneriyi metin olarak yazmak yerine dugmeyi onune koymak.
     // Referans numarasi da gosterilir — kullanici destege basvururken soyleyebilsin.
     const wantsRevoke = await showConfirm({
       title: t('dev.afterReportTitle'),
-      message: res.ref ? t('dev.afterReportMsgRef', res.ref) : t('dev.afterReportMsg'),
+      message: duplicate ? t('dev.afterReportMsgDuplicate', res.ref || '—')
+        : res.ref ? t('dev.afterReportMsgRef', res.ref) : t('dev.afterReportMsg'),
       confirmText: t('dev.afterReportRevoke'),
       cancelText: t('dev.afterReportLater'),
       variant: 'danger',

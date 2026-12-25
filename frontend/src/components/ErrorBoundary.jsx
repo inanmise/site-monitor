@@ -89,13 +89,13 @@ function ErrorFallback({ onReload, errorText, reportRef, reportState }) {
           className="mx-auto mt-[18px] w-full max-w-[720px] text-left">
           <div className="flex items-center gap-2">
             <CollapsibleTrigger asChild>
-              <Button type="button" variant="ghost" size="sm" className="group/eb px-2 font-semibold text-muted-foreground">
+              <Button type="button" variant="ghost" size="sm" className="group/eb px-2 font-semibold text-muted-foreground pointer-coarse:h-10">
                 <ChevronDown aria-hidden="true" className="transition-transform duration-200 group-data-[state=open]/eb:rotate-180 motion-reduce:transition-none" />
                 {t('err.details')}
               </Button>
             </CollapsibleTrigger>
             <span className="ml-auto inline-flex">
-              <CopyButton value={errorText} label={t('err.copyError')} copiedLabel={t('err.copied')} />
+              <CopyButton value={errorText} label={t('err.copyError')} copiedLabel={t('err.copied')} className="pointer-coarse:size-10" />
             </span>
           </div>
           <CollapsibleContent>

@@ -63,15 +63,15 @@ export default function MaintenanceActiveStrip({ windows, now, canManage, onEndN
                     <ProgressBar value={elapsed} max={total} size="sm" tone="ok" decorative />
                   </div>
                 )}
-                {canManage && (
+                {canManage && w.can_edit !== false && (
                   <div className="-mb-0.5 flex flex-wrap justify-end gap-1.5">
                     <Button type="button" variant="ghost" size="sm" onClick={() => onEdit(w)}
-                      aria-label={t('a11y.rowAction', w.name, t('mw.edit'))} className="text-muted-foreground">
+                      aria-label={t('a11y.rowAction', w.name, t('mw.edit'))} className="text-muted-foreground pointer-coarse:h-10">
                       <Pencil aria-hidden="true" />{t('mw.edit')}
                     </Button>
                     <Button type="button" variant="outline" size="sm" onClick={() => onEndNow(w)}
                       aria-label={t('a11y.rowAction', w.name, t('mw.endNow'))}
-                      className="border-success/40 text-success hover:bg-success/10 hover:text-success">
+                      className="border-success/40 text-success hover:bg-success/10 hover:text-success pointer-coarse:h-10">
                       <CircleStop aria-hidden="true" />{t('mw.endNow')}
                     </Button>
                   </div>

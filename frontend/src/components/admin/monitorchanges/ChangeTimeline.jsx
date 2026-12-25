@@ -54,7 +54,7 @@ function ChangeItem({ r, t, now, onOpen, selected }) {
               <KindIcon kind={r.kind} />
               <span className={cn('min-w-0', link && LAYER)}>
                 {/* Telefonda bağlantının dokunma alanı görünmez ::after ile dikeyde 40 px'i aşar (satır yüksekliği değişmez) */}
-                <MonitorName r={r} link={link} wrap className="relative max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-2.5" />
+                <MonitorName r={r} link={link} wrap className="relative max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-2.5 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2.5" />
               </span>
               {deleted && r.event_type !== 'DELETE' && (
                 <Badge variant="outline" data-slot="chg-deleted" className="shrink-0 font-normal text-muted-foreground">{t('chg.deletedMonitor')}</Badge>

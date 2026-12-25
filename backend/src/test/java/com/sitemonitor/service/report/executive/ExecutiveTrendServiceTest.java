@@ -71,6 +71,56 @@ class ExecutiveTrendServiceTest {
         }
     }
 
+    /** İlk çağrılarda veritabanı hatası (bölüm atar), sonra iyileşir. */
+    static final class FlakyNoise implements ExecutiveSummarySection {
+        volatile boolean fail = true;
+        final AtomicInteger calls = new AtomicInteger();
+        @Override public String key() { return AlarmNoiseSection.KEY; }
+        @Override public int order() { return 20; }
+        @Override public String title() { return "Gürültü"; }
+        @Override public SectionResult compute(ExecutiveSummaryContext ctx) {
+            calls.incrementAndGet();
+            if (fail) throw new IllegalStateException("veritabanı geçici olarak yok");
+            return SectionResult.builder(key(), order(), title()).status(SectionResult.OK).headlineKpi("total_alarms")
+                    .kpi(new SectionResult.Kpi("total_alarms", "Açılan alarm", 4, "int", SectionResult.T_NEUTRAL,
+                            null, List.of(), null, null, null))
+                    .build();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> monthsOf(Map<String, Object> out) {
+        return (List<Map<String, Object>>) out.get("months");
+    }
+
+    /**
+     * İnceleme 2026-12-25: bir ayın canlı hesabı hata verdiyse eğilim yarım saat bellekte kalmaz — ayları "veri yok"
+     * gösteren kısmi sonuç kısa ömürlüdür, iyileşince gerçek değerler gelir; sağlıklı sonuç normal süre tutulur.
+     */
+    @Test
+    @DisplayName("kısmi eğilim (bir ayın hesabı hata verdi) kısa tutulur; iyileşince değerler gelir, sağlıklı sonuç bellekte kalır")
+    void partialTrendIsNotKeptForLong() {
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000_000L);
+        trend.useClock(now::get);
+        FlakyNoise noise = new FlakyNoise();
+        svc(List.of(noise));
+
+        Map<String, Object> first = trend.trend(null, SEP);
+        assertThat(first).doesNotContainKey("partial_internal");
+        assertThat(monthsOf(first)).hasSize(ExecutiveTrendService.MONTHS)
+                .allSatisfy(m -> assertThat(m.get("alarms")).isNull());
+
+        noise.fail = false;
+        now.addAndGet(ExecutiveTrendService.PARTIAL_TTL_MS + 1);
+        Map<String, Object> healed = trend.trend(null, SEP);
+        assertThat(monthsOf(healed)).allSatisfy(m -> assertThat(m.get("alarms")).isEqualTo(4));
+
+        int calls = noise.calls.get();
+        now.addAndGet(ExecutiveTrendService.PARTIAL_TTL_MS + 1);
+        trend.trend(null, SEP);
+        assertThat(noise.calls.get()).as("sağlıklı sonuç normal ömrüyle bellekte").isEqualTo(calls);
+    }
+
     @Test
     @DisplayName("kurum + 2 takım aynı koşuda: her ayın kurum geneli verisi koşu başına BİR kez okunur (eğilim koşu belleğini kullanır)")
     void runSharedMapReachesTrend() {

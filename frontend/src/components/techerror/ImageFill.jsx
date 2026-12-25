@@ -315,6 +315,8 @@ export function usePrevSlotImage(prev, slotId) {
     setSeenPrev(prevId)
     setOn(false)
     setSt({ status: 'idle', image: null, error: null })
+    // Süren eski okuma geç gelirse ESKİ raporun görselini yeni kaynağın "geçen ay"ı diye yazmasın (inceleme 2026-12-25)
+    seq.current += 1
   }
   const load = useCallback(() => {
     if (!prev?.load) return

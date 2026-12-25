@@ -432,6 +432,53 @@ public class LoginIssueService {
         return after != null && !after.equals(before);
     }
 
+    /** "Bu girişi ben yapmadım" bildiriminin {@code linkedReference} öneki — ardından denetim satırının kimliği gelir. */
+    public static final String LOGIN_DISPUTE_REF_PREFIX = "audit#";
+
+    /**
+     * Kullanıcının AYNI denetim satırı için daha önce açtığı "bu girişi ben yapmadım" bildiriminin referans kodu
+     * (2026-12-25, inceleme IA). Uç tekrar eden isteklerde yeni kayıt ve posta üretmez, bunu döner. Okunamadı → boş
+     * (bildirim normal yoldan kaydedilir; güvenlik bildirimi bir okuma hatasıyla engellenmez).
+     */
+    public Optional<String> findLoginDisputeRef(String username, long auditId) {
+        String u = lowerUsername(username);
+        if (u == null) return Optional.empty();
+        try {
+            List<Object[]> rows = reportRepo.findLoginDisputeRefs(u, LOGIN_DISPUTE_REF_PREFIX + auditId,
+                    PageRequest.of(0, 1));
+            if (rows == null || rows.isEmpty()) return Optional.empty();
+            Object[] row = rows.getFirst();
+            LoginIssueReport r = new LoginIssueReport();
+            r.setId(row[0] instanceof Number n ? n.longValue() : null);
+            r.setReportedAt(row[1] == null ? null : row[1].toString());
+            return Optional.of(refCode(r));
+        } catch (RuntimeException e) {
+            log.warn("Önceki şüpheli giriş bildirimi okunamadı — yeni kayıt açılacak: {}", e.getClass().getSimpleName());
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Kullanıcının son {@code window} içinde açtığı "bu girişi ben yapmadım" bildirimleri (saatlik sınır; satırın
+     * kendisinden sayılır — her pod aynı sayıyı görür). Okunamadı → 0 (güvenlik bildirimi engellenmez).
+     */
+    public long countLoginDisputesSince(String username, java.time.Duration window) {
+        String u = lowerUsername(username);
+        if (u == null || window == null) return 0;
+        try {
+            return reportRepo.countLoginDisputesSince(u, ISO.format(Instant.now().minus(window)));
+        } catch (RuntimeException e) {
+            log.warn("Şüpheli giriş bildirim sayısı okunamadı — sınır uygulanmadı: {}", e.getClass().getSimpleName());
+            return 0;
+        }
+    }
+
+    /** Kayıttaki kullanıcı adı biçimi ({@link #save}: kırpılmış, ≤ 100) küçük harfle — {@code LOWER(username)} ile eşleşir. */
+    private static String lowerUsername(String username) {
+        String t = trimTo(username, 100);
+        return (t == null || t.isEmpty()) ? null : t.toLowerCase(java.util.Locale.ROOT);
+    }
+
     /** Admin gösterim referans kodu: {@code LIR-<yıl>-<6 hane id>}. */
     public static String refCode(LoginIssueReport r) {
         String year = (r.getReportedAt() != null && r.getReportedAt().length() >= 4)

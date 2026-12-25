@@ -393,6 +393,9 @@ public class TeamAdminService {
         // Kuantum tedarikçi izleme listesi (2026-12-11, paket B): BİLGİ (engel değil) — "Taşı" hedefe taşır, takım silinirse
         // satırlar yetim saklama kuralıyla silinir. Okunamazsa 0 (bilgi satırı; engel değil).
         out.put("pqc_watch", count("SELECT COUNT(*) FROM pqc_watch_hosts WHERE team_id = ?", teamId));
+        // Takım panosu (Kişisel Panom P-A, 2026-12-25): BİLGİ (engel değil) — "Taşı" hedefe geçirir (hedefte yayındaki pano
+        // varsa HEDEFİNKİ kalır), takım silinirse onaydan sonra silinir. Okunamazsa 0 (bilgi satırı).
+        out.put("team_dashboard", count("SELECT COUNT(*) FROM team_dashboards WHERE team_id = ?", teamId));
         // Kuantum tedarikçi takibi talepleri (2026-12-12, paket G2): BİLGİ — envanter kaydına bağlıdır; "Taşı" taşır, silme siler.
         if (pqcVendors != null) {
             try {
@@ -621,6 +624,19 @@ public class TeamAdminService {
         if (jdbc != null) {
             moved.put("pqc_watch", jdbc.update("UPDATE pqc_watch_hosts SET team_id = ? WHERE team_id = ?", to, from));
             jdbc.update("UPDATE pqc_watch_daily SET team_id = ? WHERE team_id = ?", to, from);
+            // Takım panosu (P-A, 2026-12-25): hedefte yayındaki pano yoksa kaynağınki hedefe geçer; varsa HEDEFİNKİ kalır,
+            // kaynağınki silinir ve team_dashboard_kept olarak sayılır (takım başına tek pano — birincil anahtar takım).
+            // Sayım ile UPDATE arası yarışsız: iki takımın satırı işlemin başında kilitli (planDocumentMove) ve yayın /
+            // kaldırma da önce takım satırını kilitler (TeamDashboardService.lockTeamRow) — hedefe eşzamanlı ilk yayın
+            // taşıma bitene dek bekler, birincil anahtar çakışması taşımayı düşürmez (inceleme 2026-12-25).
+            if (count("SELECT COUNT(*) FROM team_dashboards WHERE team_id = ?", from) > 0) {
+                if (count("SELECT COUNT(*) FROM team_dashboards WHERE team_id = ?", to) > 0) {
+                    jdbc.update("DELETE FROM team_dashboards WHERE team_id = ?", from);
+                    moved.put("team_dashboard_kept", 1);
+                } else {
+                    moved.put("team_dashboard", jdbc.update("UPDATE team_dashboards SET team_id = ? WHERE team_id = ?", to, from));
+                }
+            }
         }
         if (pqcVendors != null) moved.put("pqc_vendor_requests", pqcVendors.moveTeam(from, to));
         if (alertForwards != null) {

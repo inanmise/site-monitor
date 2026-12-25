@@ -96,7 +96,7 @@ export default function OverviewSections({ sections, open, onOpenChange, classNa
         {sections.map((s) => (
           <AccordionItem key={s.key} value={s.key} data-slot="mo-section" data-section={s.key} data-tone={s.tone || 'neutral'}>
             <AccordionTrigger data-slot="mo-section-trigger"
-              className="group/sec items-center gap-3 rounded-none px-3 py-2.5 hover:bg-muted/40 hover:no-underline focus-visible:ring-inset sm:px-4 pointer-coarse:min-h-12 [&>svg]:translate-y-0">
+              className="group/sec min-w-0 items-center gap-3 rounded-none px-3 py-2.5 hover:bg-muted/40 hover:no-underline focus-visible:ring-inset sm:px-4 pointer-coarse:min-h-12 [&>svg]:translate-y-0">
               <span className="flex min-w-0 flex-1 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
                 <span className="flex min-w-0 items-center gap-2.5">
                   <span aria-hidden="true" className={cn('grid size-8 shrink-0 place-items-center rounded-lg', TILE[s.tone] ?? TILE.neutral)}>
@@ -109,7 +109,7 @@ export default function OverviewSections({ sections, open, onOpenChange, classNa
                 </span>
                 {s.summary && (
                   <span data-slot="mo-section-summary"
-                    className="flex min-w-0 flex-wrap items-center gap-1.5 pl-[42px] font-normal group-data-[state=open]/sec:hidden sm:ml-auto sm:justify-end sm:pl-0">
+                    className="flex min-w-0 flex-wrap items-center gap-1.5 pl-[42px] font-normal group-data-[state=open]/sec:hidden sm:ml-auto sm:min-w-auto sm:justify-end sm:pl-0">
                     {s.summary}
                   </span>
                 )}

@@ -139,7 +139,7 @@ export default function IssuesList({ rows, admin = false, phone = false, selecte
                     <span className="inline-flex" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                       <CopyButton value={r.refCode} variant="ghost" buttonSize="icon-xs" size={12}
                         label={t('issues.copyRef', r.refCode)} copiedLabel={t('irf.copied')}
-                        className="text-muted-foreground opacity-60 hover:opacity-100 focus-visible:opacity-100" />
+                        className="text-muted-foreground opacity-60 hover:opacity-100 focus-visible:opacity-100 pointer-coarse:size-10" />
                     </span>
                   </span>
                 </TableCell>

@@ -20,7 +20,8 @@ vi.mock('../api/client', () => ({
 import { api } from '../api/client'
 import { LANG_STORAGE_KEY } from '../i18n/dateLocale.js'
 import TechErrorReportsPage from '../components/techerror/TechErrorReportsPage.jsx'
-import { importOptions } from '../components/techerror/TemplateImport.jsx'
+import TemplateImportDialog, { importOptions } from '../components/techerror/TemplateImport.jsx'
+import { FixedLangProvider } from '../i18n/index.jsx'
 
 const te = () => api.techErrors
 const POS_TEMPLATE = {
@@ -69,6 +70,27 @@ beforeEach(() => {
     ? { success: true, data: { channel: channel(20, 'POS'), template: POS_TEMPLATE, version: 7 } }
     : templateResponse(channel(Number(id), 'Mobil'), 3)))
   te().saveTemplate.mockImplementation(async (id, tpl) => ({ success: true, data: { template: tpl, version: 4 } }))
+})
+
+describe('başka kanaldan şablon al — dil değişimi (inceleme 2026-12-25)', () => {
+  it('pencere açıkken arayüz dili değişirse seçim korunur, liste yeniden okunmaz', async () => {
+    const view = (lang) => (
+      <FixedLangProvider lang={lang}>
+        <TemplateImportDialog open channelId={10} draftLang="tr" onClose={vi.fn()} onLoad={vi.fn(async () => true)} />
+      </FixedLangProvider>
+    )
+    const { rerender } = render(view('tr'))
+    const dlg = await screen.findByRole('dialog', { name: 'Başka kanalın şablonunu al' })
+    await pick(dlg, /POS/)
+    const trigger = within(dlg).getByRole('combobox', { name: 'Şablonu alınacak kanal' })
+    expect(trigger).toHaveTextContent('POS')
+    expect(te().overview).toHaveBeenCalledTimes(1)
+    rerender(view('en'))
+    const enDlg = await screen.findByRole('dialog', { name: "Import another channel's template" })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(te().overview).toHaveBeenCalledTimes(1)
+    expect(within(enDlg).getByRole('combobox')).toHaveTextContent('POS')
+  })
 })
 
 describe('şablon düzenleyici — başka kanaldan şablon al', () => {

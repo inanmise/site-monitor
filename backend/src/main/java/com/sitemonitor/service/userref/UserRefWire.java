@@ -42,9 +42,10 @@ public final class UserRefWire {
             "manager_id_before", "manager_id_after", "ad_manager_id", "db_manager_id", "owner_user_id",
             "grantee_user_id",   // takım erişim paylaşımı (2026-10-12)
             "contact_user_ids",  // nöbet rutini görevinin "ilgili kişiler"i (2026-12-02, Kişiye bildir Z2)
+            "assignee_user_id",  // nöbet rutini görevinin varsayılan atananı (2026-12-24, N-C)
             "userId", "userIds", "managerId", "leaderId", "actorId", "authorId", "editingUserId",
             "contactedUserId", "managerUserId", "executedById", "createdById", "undoneById", "ownerUserId",
-            "granteeUserId", "contactUserIds");
+            "granteeUserId", "contactUserIds", "assigneeUserId");
 
     /** Değeri JSON METNİ olan alanlar: denetim {@code changes / detail}, değişiklik geçmişi {@code snapshot}. */
     public static final Set<String> JSON_TEXT_KEYS = Set.of("changes", "detail", "details", "snapshot");

@@ -1160,6 +1160,93 @@ class AuthControllerTest {
         verify(loginIssueMailService, never()).dispatchAck(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
+    @Test
+    @DisplayName("inceleme IA (2026-12-25): AYNI giris satiri tekrar bildirilirse onceki referans doner — yeni kayit, posta, denetim YOK")
+    void reportLogin_sameRowAgain_returnsPreviousRefWithoutSideEffects() throws Exception {
+        // Her cagri yeni BLOCKER kaydi + yonetici postasi + teyit postasi uretiyordu: ayni satiri dongude bildiren
+        // bir hesap yoneticinin posta kutusunu dolduruyordu.
+        testUser.setEmail("kadir@example.com");
+        when(userService.findByUsername("testuser")).thenReturn(Optional.of(testUser));
+        when(auditLogRepo.findOwnById(org.mockito.ArgumentMatchers.eq(42L), anyString()))
+                .thenReturn(Optional.of(ownLoginRow()));
+        when(loginIssueService.findLoginDisputeRef("testuser", 42L)).thenReturn(Optional.of("LIR-2026-000007"));
+        when(appSettings.getString(anyString(), anyString())).thenReturn("admin@example.com");
+        when(appSettings.getBoolean(anyString(), anyBoolean())).thenReturn(false);
+
+        mvc.perform(post("/api/me/devices/report-login").session(selfSession())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"auditId\":42}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.ref").value("LIR-2026-000007"))
+                .andExpect(jsonPath("$.duplicate").value(true));
+
+        verify(loginIssueService, never()).save(any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(loginIssueMailService, never()).dispatchUserReport(any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(loginIssueMailService, never()).dispatchAck(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(auditService, never()).recordAction(org.mockito.ArgumentMatchers.eq("LOGIN_DISPUTED"),
+                any(jakarta.servlet.http.HttpSession.class), any(jakarta.servlet.http.HttpServletRequest.class),
+                anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("inceleme IA (2026-12-25): kullanici saatte en cok 10 yeni supheli giris bildirimi acar — fazlasi 429, kayit / posta yok")
+    void reportLogin_hourlyCapPerUser_is429() throws Exception {
+        // Ayni satir korumasi tek basina yetmez: kendi denetim satirlarini tek tek bildiren dongu her satir icin
+        // yeni kayit + posta uretirdi. Sayim kayitli satirlardan (her pod ayni sayiyi gorur).
+        testUser.setEmail("kadir@example.com");
+        when(userService.findByUsername("testuser")).thenReturn(Optional.of(testUser));
+        when(auditLogRepo.findOwnById(org.mockito.ArgumentMatchers.eq(43L), anyString()))
+                .thenReturn(Optional.of(ownLoginRow()));
+        when(loginIssueService.countLoginDisputesSince(org.mockito.ArgumentMatchers.eq("testuser"),
+                org.mockito.ArgumentMatchers.eq(java.time.Duration.ofHours(1))))
+                .thenReturn((long) AuthController.MAX_LOGIN_DISPUTES_PER_HOUR);
+        when(appSettings.getString(anyString(), anyString())).thenReturn("admin@example.com");
+        when(appSettings.getBoolean(anyString(), anyBoolean())).thenReturn(false);
+
+        mvc.perform(post("/api/me/devices/report-login").session(selfSession())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"auditId\":43}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"))
+                // bekleme süresi diğer 429'larla aynı biçimde (başlık + gövde); metin "kaydedildi" der, "yöneticiye ulaştı" demez
+                .andExpect(header().string("Retry-After", "3600"))
+                .andExpect(jsonPath("$.retry_after_seconds").value(3600))
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("kaydedildi")))
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("ulaştı"))));
+
+        verify(loginIssueService, never()).save(any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(loginIssueMailService, never()).dispatchUserReport(any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(loginIssueMailService, never()).dispatchAck(any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("inceleme IA (2026-12-25): sinirin altinda (9) yeni satir bildirimi normal kaydedilir ve posta gider")
+    void reportLogin_belowHourlyCap_isSaved() throws Exception {
+        testUser.setEmail("kadir@example.com");
+        when(userService.findByUsername("testuser")).thenReturn(Optional.of(testUser));
+        when(auditLogRepo.findOwnById(org.mockito.ArgumentMatchers.eq(42L), anyString()))
+                .thenReturn(Optional.of(ownLoginRow()));
+        when(loginIssueService.countLoginDisputesSince(anyString(), any()))
+                .thenReturn((long) AuthController.MAX_LOGIN_DISPUTES_PER_HOUR - 1);
+        when(loginIssueService.save(any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(savedReport());
+        when(appSettings.getString(anyString(), anyString())).thenReturn("admin@example.com");
+        when(appSettings.getBoolean(anyString(), anyBoolean())).thenReturn(false);
+
+        mvc.perform(post("/api/me/devices/report-login").session(selfSession())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"auditId\":42}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ref").value("LIR-2026-000007"));
+
+        verify(loginIssueMailService).dispatchAck(any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
     // ── Pasif hesap (2026-10-02, kullanıcı kararı: pasif kullanıcı hiçbir yoldan giriş yapamaz) ──────────
 
     private static AppUser passiveUser(String username, String authSource) {

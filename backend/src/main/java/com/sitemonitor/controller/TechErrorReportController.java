@@ -1622,7 +1622,7 @@ public class TechErrorReportController {
     @PostMapping("/reports/{id}/mail-preview/test")
     public ResponseEntity<Map<String, Object>> mailPreviewTest(@PathVariable Long id, HttpSession session, HttpServletRequest request) {
         requireRead(session);
-        TechErrorReport r = incidentCatchUp(readableReport(id, session));
+        TechErrorReport r = readableReport(id, session);
         TechErrorChannel ch = service.channel(r.getChannelId());
         Team team = teams.findById(r.getTeamId()).orElseThrow(TechErrorReportController::notFoundChannel);
         Long uid = userId(session);
@@ -1643,6 +1643,9 @@ public class TechErrorReportController {
             if (rid != null) body.put("request_id", rid);
             return ResponseEntity.status(429).header("Retry-After", String.valueOf(retryAfter)).body(body);
         }
+        // Olay bağlarının yetişmesi sınırdan SONRA (PDF / önizleme gibi — inceleme 2026-12-25): adresi olmayan ya da sınıra
+        // takılan istek rapor satırını kilitleyip senkron yazmaz
+        r = incidentCatchUp(r);
         TechErrorReportSender.Delivery delivery = TechErrorApprovalService.approvalRequired(ch)
                 ? TechErrorReportSender.Delivery.EXECUTIVE : TechErrorReportSender.Delivery.TEAM;
         TechErrorReportSender.Result res;

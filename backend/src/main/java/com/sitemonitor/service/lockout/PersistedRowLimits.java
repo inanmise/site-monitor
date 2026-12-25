@@ -18,7 +18,8 @@ import java.util.List;
  * <ul>
  *   <li>{@link #secretReveals}: k6 gizli değer gösterimi — her başarılı gösterim {@code audit_log}'a
  *       {@code SCRIPTED_SECRET_REVEAL} yazar ({@code AuditService.persist} EŞZAMANLI, yanıt dönmeden satır işlenmiş olur).
- *       Kullanıcı başına dakikada / saatte sayılır (tek sorgu, {@code idx_audit_actor_id}).</li>
+ *       Kullanıcı başına dakikada / saatte sayılır (tek sorgu, {@code idx_audit_actor_id}). Aynı kural
+ *       {@link #heartbeatKeyReveals} için ({@code HEARTBEAT_KEY_REVEAL}, 2026-12-25).</li>
  *   <li>{@link #issueReports}: oturumsuz sorun bildirimi / istemci hatası — her kabul edilen bildirim
  *       {@code login_issue_reports}'a kaynak ({@code LOGIN} / {@code CLIENT_ERROR}) + IP ile yazılır. IP başına saatlik
  *       sayım ({@code idx_lir_ip_reported}, DeferredIndexBuilder).</li>
@@ -32,6 +33,8 @@ import java.util.List;
 public class PersistedRowLimits {
 
     public static final String EVENT_SECRET_REVEAL = "SCRIPTED_SECRET_REVEAL";
+    /** Nabız izleme sinyal anahtarı gösterimi (2026-12-25) — aynı kalıp: başarılı her gösterim denetime eşzamanlı yazılır. */
+    public static final String EVENT_HEARTBEAT_KEY_REVEAL = "HEARTBEAT_KEY_REVEAL";
 
     private static final DateTimeFormatter ISO =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
@@ -40,10 +43,16 @@ public class PersistedRowLimits {
     /** {@code login_issue_reports.ip_address} genişliği — kayıt {@code LoginIssueService} ile aynı kırpılır. */
     static final int IP_MAX = 50;
 
-    static final String SQL_REVEALS = "SELECT COUNT(*), MIN(event_time), "
-            + "COALESCE(SUM(CASE WHEN event_time >= ? THEN 1 ELSE 0 END), 0), "
-            + "MIN(CASE WHEN event_time >= ? THEN event_time END) "
-            + "FROM audit_log WHERE event_type = '" + EVENT_SECRET_REVEAL + "' AND %s AND event_time >= ?";
+    static final String SQL_REVEALS = revealsSql(EVENT_SECRET_REVEAL);
+    static final String SQL_HEARTBEAT_KEY_REVEALS = revealsSql(EVENT_HEARTBEAT_KEY_REVEAL);
+
+    /** Olay türü KOD SABİTİ olarak gömülür (kullanıcı girdisi değil); {@code %s} = kimlik koşulu. */
+    private static String revealsSql(String eventType) {
+        return "SELECT COUNT(*), MIN(event_time), "
+                + "COALESCE(SUM(CASE WHEN event_time >= ? THEN 1 ELSE 0 END), 0), "
+                + "MIN(CASE WHEN event_time >= ? THEN event_time END) "
+                + "FROM audit_log WHERE event_type = '" + eventType + "' AND %s AND event_time >= ?";
+    }
 
     static final String SQL_REPORTS = "SELECT COUNT(*), MIN(reported_at) FROM login_issue_reports "
             + "WHERE source = ? AND ip_address = ? AND reported_at >= ?";
@@ -67,10 +76,22 @@ public class PersistedRowLimits {
      * @return sayım; okunamadı ya da kimlik yok → {@code null}
      */
     public Window secretReveals(Long actorId, String actor, long nowMs, long minuteMs, long hourMs) {
+        return reveals(SQL_REVEALS, actorId, actor, nowMs, minuteMs, hourMs);
+    }
+
+    /**
+     * Bir kullanıcının pencere içindeki başarılı nabız anahtarı gösterimleri ({@code HEARTBEAT_KEY_REVEAL}) — sayım kuralı
+     * {@link #secretReveals} ile aynı.
+     */
+    public Window heartbeatKeyReveals(Long actorId, String actor, long nowMs, long minuteMs, long hourMs) {
+        return reveals(SQL_HEARTBEAT_KEY_REVEALS, actorId, actor, nowMs, minuteMs, hourMs);
+    }
+
+    private Window reveals(String sqlTemplate, Long actorId, String actor, long nowMs, long minuteMs, long hourMs) {
         if (actorId == null && (actor == null || actor.isBlank())) return null;
         String minuteCut = ISO.format(Instant.ofEpochMilli(nowMs - minuteMs));
         String hourCut = ISO.format(Instant.ofEpochMilli(nowMs - hourMs));
-        String sql = String.format(SQL_REVEALS, actorId != null ? "actor_id = ?" : "actor = ?");
+        String sql = String.format(sqlTemplate, actorId != null ? "actor_id = ?" : "actor = ?");
         Object who = actorId != null ? actorId : actor;
         try {
             List<Window> rows = jdbc.query(sql, (rs, i) -> new Window(
@@ -78,7 +99,7 @@ public class PersistedRowLimits {
                     minuteCut, minuteCut, who, hourCut);
             return rows.isEmpty() ? new Window(0, null, 0, null) : rows.getFirst();
         } catch (Exception e) {
-            log.warn("Gizli değer gösterim sayısı okunamadı — yalnız pod sınırı uygulanır: {}", e.getMessage());
+            log.warn("Gösterim sayısı okunamadı — yalnız pod sınırı uygulanır: {}", e.getClass().getSimpleName());
             return null;
         }
     }

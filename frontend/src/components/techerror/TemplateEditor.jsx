@@ -38,6 +38,7 @@ import {
   issueOptions, ratioOfWarning, ratioSectionsUsing,
 } from './techErrorModel.js'
 import { storageOwner } from '../../utils/personalStorage.js'
+import { downloadBlob } from '../../utils/csvExport.js'
 import TemplateVersionsDialog from './TemplateVersions.jsx'
 import TemplateImportDialog from './TemplateImport.jsx'
 import { DefaultBadge, SaveToLibraryDialog, useTeamLibrary } from './TemplateLibrary.jsx'
@@ -165,6 +166,9 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
   const [showErrors, setShowErrors] = useState(false)
   const [backup, setBackup] = useState(null)
   const seq = useRef(0)
+  // "Varsayılana dön" yanıtı sırası (inceleme 2026-12-25): art arda iki seçimde ilk isteğin GEÇ gelen yanıtı ikincinin
+  // yüklediği taslağı ezmesin; arada şablon yeniden okunduysa (en son hâli yükle, kanal değişti) eski yanıt uygulanmaz
+  const resetSeq = useRef(0)
   // Dil değişimi düzenlemeyi yeniden yüklemesin: yükleyici t'ye bağlı değil (yalnız hata metni için okunur)
   const tRef = useRef(t)
   tRef.current = t
@@ -366,17 +370,22 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
         toast.error(res?.error || t('te.tpl.previewPdfError'))
         return
       }
+      if (!win || win.closed) {
+        // Sekme açılamadı: indirme ORTAK yoldan (inceleme 2026-12-25) — bağlantı belgeye eklenir (Safari / iPad DOM dışı
+        // bağlantıyla indirme başlatmıyordu) ve tarayıcı indirmeyi başlatmadıysa "indirildi" denmez
+        if (downloadBlob(res.name || 'sablon-onizleme.pdf', res.blob)) toast.info(t('te.tpl.previewPdfDownloaded'))
+        else toast.error(t('te.tpl.previewPdfDownloadFailed'))
+        return
+      }
       const url = URL.createObjectURL(res.blob)
       let shown = false
-      if (win && !win.closed) {
-        try { win.location.href = url; shown = true } catch { shown = false }
-      }
+      try { win.location.href = url; shown = true } catch { shown = false }
       if (!shown) {
-        const a = document.createElement('a')
-        a.href = url
-        a.download = res.name || 'sablon-onizleme.pdf'
-        a.click()
-        toast.info(t('te.tpl.previewPdfDownloaded'))
+        try { win.close() } catch { /* kapanmış */ }
+        try { URL.revokeObjectURL(url) } catch { /* bırakılmış */ }
+        if (downloadBlob(res.name || 'sablon-onizleme.pdf', res.blob)) toast.info(t('te.tpl.previewPdfDownloaded'))
+        else toast.error(t('te.tpl.previewPdfDownloadFailed'))
+        return
       }
       // Adres 10 dk sonra bırakılır (hemen bırakılırsa sekme boş kalır; 60 sn sonra bırakılınca açık sekmede yeniden
       // yükleme / indirme bozuluyordu — R19 inceleme). Düzenleyici kapanırsa bekleyen adresler o anda bırakılır.
@@ -454,10 +463,14 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
       confirmText: fromLib ? t('te.lib.resetConfirm') : t('te.tpl.resetConfirm'), cancelText: t('te.cancel'),
     })
     if (!ok) return
+    const my = ++resetSeq.current
+    const loadAt = seq.current
+    const stale = () => my !== resetSeq.current || loadAt !== seq.current
     try {
       const res = fromLib
         ? await api.techErrors.teamTemplate(channel?.team_id, choice.entry.id)
         : await api.techErrors.defaultTemplate(choice?.lang || draft?.lang || 'tr')
+      if (stale()) return
       const tpl = res?.success ? res.data?.template : null
       if (tpl && typeof tpl === 'object' && Array.isArray(tpl.sections)) {
         replaceDraft(tpl)
@@ -469,6 +482,7 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
         resetLib.reload()
       } else toast.error(res?.error || t('te.loadError'), { details: res?.errorInfo })
     } catch (e) {
+      if (stale()) return
       toast.error(e?.message || t('te.loadError'))
     }
   }

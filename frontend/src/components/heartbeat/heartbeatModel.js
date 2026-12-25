@@ -5,12 +5,14 @@
  * Tür PASİFTİR: SiteMonitor hiçbir şeyi yoklamaz, zamanlanmış işler sinyal gönderir (POST `/api/public/heartbeat/<kimlik>`).
  * Bu yüzden "Şimdi kontrol et" yoktur; kart / detay durumu sunucunun `state` + `problems[]` + açık alarm alanlarından gelir.
  *
- * ANAHTAR KURALI: işin anahtarı (`hbk_…`) yalnız oluşturma / yenileme yanıtında BİR KEZ gelir. Yalnız açılış penceresinin
- * ref'inde yaşar; React durumuna, yerel depolamaya, taslağa, tosta, URL'ye ASLA yazılmaz. Başka her yerde örneklerde yer
- * tutucu `$SM_HEARTBEAT_KEY` (ortam değişkeni) kullanılır — {@link KEY_ENV}.
+ * ANAHTAR KURALI: işin anahtarı (`hbk_…`) oluşturma / yenileme yanıtında gelir; 2026-12-25'ten beri anahtarı
+ * yenileyebilen kişi Bağlantı sekmesinden yeniden görebilir (`POST …/key/reveal`, yalnız yeni anahtarlar). Değer YALNIZ
+ * açan bileşenin durumunda / ref'inde yaşar; yerel depolamaya, taslağa, tosta, URL'ye ASLA yazılmaz, süre / odak kaybıyla
+ * gizlenir. Örneklerde varsayılan yer tutucu `$SM_HEARTBEAT_KEY` (ortam değişkeni) — {@link KEY_ENV}.
  */
 import { zonedMs } from '../../utils/relativeTime.js'
 import { isValidIpEntry, normalizeIp } from '../admin/alarmfeed/alarmFeedModel.js'
+export { KEY_ENV, KEY_HEADER, buildExample, buildExamples } from './heartbeatExamplesModel.js'
 
 /** Durumlar — öncelik sırasıyla (sunucu `HeartbeatEvaluator.STATES`). */
 export const STATES = Object.freeze(['PAUSED', 'NO_KEY', 'FAILED', 'OVERRUN', 'LATE', 'RUNNING', 'WAITING', 'UP'])
@@ -20,10 +22,11 @@ export const SIGNALS = Object.freeze(['SUCCESS', 'FAIL', 'START', 'MISSED', 'OVE
 export const OUTCOMES = Object.freeze(['on_time', 'late', 'missed', 'failed', 'running', 'pending'])
 /** `problems[]` öğeleri. */
 export const PROBLEMS = Object.freeze(['LATE', 'FAIL', 'OVERRUN'])
-/** Uç hata kodları (sunucu `HeartbeatPingController` + anahtar uçları). */
+/** Uç hata kodları (sunucu `HeartbeatPingController` + anahtar uçları + anahtarı yeniden gösterme `HeartbeatKeyRevealController`). */
 export const ERROR_CODES = Object.freeze([
   'HEARTBEAT_KEY_MISSING', 'HEARTBEAT_UNAUTHORIZED', 'HEARTBEAT_KEY_IN_URL', 'HEARTBEAT_SOURCE_DENIED',
   'HEARTBEAT_UNKNOWN_SIGNAL', 'HEARTBEAT_DISABLED', 'HEARTBEAT_KEY_OWN_TEAM', 'HEARTBEAT_KEY_CHANGED',
+  'HEARTBEAT_NO_KEY', 'HEARTBEAT_KEY_NOT_STORED', 'HEARTBEAT_KEY_UNREADABLE',
 ])
 /** Etkinlik kaydı hata nedeni kodları (sunucu `ActivityLogService` / `HeartbeatAlarmText.CODE_*`; i18n `hbm.fail.*`). */
 export const REASON_CODES = Object.freeze(['HB_LATE', 'HB_FAIL', 'HB_OVERRUN'])
@@ -48,9 +51,6 @@ export const OVERLAP_OPTIONS = Object.freeze([0, 60, 1440])
 /** Beklenen sinyal aralığının tabanı (sn) — sunucu `ScriptedSchedule.Kind.HEARTBEAT`. */
 export const MIN_INTERVAL = 60
 export const DEFAULT_INTERVAL = 3600
-/** Örneklerdeki ortam değişkeni ve başlık adı. */
-export const KEY_ENV = 'SM_HEARTBEAT_KEY'
-export const KEY_HEADER = 'X-Heartbeat-Key'
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v)
 
@@ -262,53 +262,6 @@ export function absolutePingUrl(pingUrl, origin = (typeof window !== 'undefined'
   if (/^https?:\/\//i.test(s)) return { url: s, relative: false }
   const base = String(origin || '').replace(/\/+$/, '')
   return { url: `${base}${s.startsWith('/') ? '' : '/'}${s}`, relative: true }
-}
-
-const ENV_REF_BASH = '${SM_HEARTBEAT_KEY}'
-const CURL = 'curl -fsS -m 10 --retry 3 -X POST -H "$H"'
-
-/**
- * Ekranda gösterilen örnekler. `key` YALNIZ açılış penceresinde verilir (anahtar örneğe gömülür); başka her yerde
- * null → ortam değişkeni `$SM_HEARTBEAT_KEY`. Anahtar biçimi `hbk_` + base64url — tırnak içinde güvenle durur.
- * @returns {{ bash: string, wrapper: string, powershell: string, powershellFail: string, cron: string }}
- */
-export function buildExamples(pingUrl, key = null) {
-  const url = pingUrl || '<ping_url>'
-  const bashKey = key ? key : ENV_REF_BASH
-  const psKey = key ? `'${key}'` : '$env:SM_HEARTBEAT_KEY'
-  const bash = `URL=${url}; H="X-Heartbeat-Key: ${bashKey}"; ${CURL} "$URL"`
-  const wrapper = [
-    `URL=${url}`,
-    `H="X-Heartbeat-Key: ${bashKey}"`,
-    `${CURL} "$URL/start"`,
-    'if /opt/jobs/x.sh >/tmp/x.log 2>&1; then',
-    `  ${CURL} "$URL"`,
-    'else',
-    '  rc=$?',
-    `  tail -c 400 /tmp/x.log | ${CURL} -H "X-Heartbeat-Exit-Code: $rc" -H 'Content-Type: text/plain' --data-binary @- "$URL/fail"`,
-    'fi',
-  ].join('\n')
-  const powershell = [
-    "[Net.ServicePointManager]::SecurityProtocol='Tls12'",
-    `$h=@{'X-Heartbeat-Key'=${psKey}}`,
-    `Invoke-RestMethod -Method Post -Uri '${url}' -Headers $h -TimeoutSec 10`,
-  ].join('; ')
-  const powershellFail = [
-    "[Net.ServicePointManager]::SecurityProtocol='Tls12'",
-    `$h=@{'X-Heartbeat-Key'=${psKey}}`,
-    'try {',
-    '  & C:\\jobs\\x.ps1',
-    `  Invoke-RestMethod -Method Post -Uri '${url}' -Headers $h -TimeoutSec 10`,
-    '} catch {',
-    '  $msg = $_.Exception.Message',
-    `  Invoke-RestMethod -Method Post -Uri '${url}/fail' -Headers $h -ContentType 'text/plain; charset=utf-8' -Body $msg -TimeoutSec 10`,
-    '}',
-  ].join('\n')
-  const cron = [
-    '# chmod 600 /etc/sitemonitor/hb.key',
-    `0 2 * * * ${KEY_ENV}=$(cat /etc/sitemonitor/hb.key) /opt/jobs/run-with-heartbeat.sh`,
-  ].join('\n')
-  return { bash, wrapper, powershell, powershellFail, cron }
 }
 
 // ── Zaman ──────────────────────────────────────────────────────────────────────────────────────────────

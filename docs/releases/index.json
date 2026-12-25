@@ -1,9 +1,177 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-25T04:44:32Z",
+  "generatedAt": "2026-12-25T07:28:48Z",
   "repo": "inanmise/site-monitor",
-  "count": 947,
+  "count": 948,
   "releases": [
+    {
+      "version": "20.277.0",
+      "tag": "v20.277.0",
+      "releasedAt": "2026-12-25T07:28:41Z",
+      "commit": "5cc6416610099898083c21cce7de8b050175d884",
+      "prevVersion": "20.276.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 4,
+        "fix": 15,
+        "perf": 1,
+        "refactor": 0,
+        "docs": 0,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "panom",
+          "breaking": false,
+          "sha": "902ac68b",
+          "subject": "yayın penceresinin işlem bayrağı finally içinde temizlenir"
+        },
+        {
+          "type": "fix",
+          "scope": "nobet",
+          "breaking": false,
+          "sha": "eb8af17a",
+          "subject": "vardiya inceleme düzeltmeleri — gece vardiyalı günün kapanışı, yönetici postası, hatırlatma"
+        },
+        {
+          "type": "fix",
+          "scope": "mweb",
+          "breaking": false,
+          "sha": "93011a02",
+          "subject": "grup / etiket çiplerinin dokunmatik vuruş alanı komşuya binmez"
+        },
+        {
+          "type": "fix",
+          "scope": "panom",
+          "breaking": false,
+          "sha": "78e93cae",
+          "subject": "bağımsız inceleme düzeltmeleri — eski podda ek pano kaybı, yayın / içe aktarma uyarıları, tercih sınırı, takım taşıma yarışı"
+        },
+        {
+          "type": "fix",
+          "scope": "nabiz",
+          "breaking": false,
+          "sha": "6c2e0b79",
+          "subject": "inceleme düzeltmeleri — key_enc SQL maskesi, yenilemede gösterilen anahtar düşer, Windows / Node örnekleri"
+        },
+        {
+          "type": "test",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "fd0198cb",
+          "subject": "performans sınırları genişletildi, şablon 409 okuma reddi testi"
+        },
+        {
+          "type": "fix",
+          "scope": "guvenlik",
+          "breaking": false,
+          "sha": "9e1e3e7d",
+          "subject": "şüpheli giriş bildirimi sınırı ve yinelenen bildirim metni"
+        },
+        {
+          "type": "feat",
+          "scope": "panom",
+          "breaking": false,
+          "sha": "2324a8ac",
+          "subject": "birden çok pano, TV'de panolar arası dönüş, paylaş / dışa-içe aktar, takım panosu, geri al"
+        },
+        {
+          "type": "feat",
+          "scope": "pano",
+          "breaking": false,
+          "sha": "4a66c1c5",
+          "subject": "istatistik şeridi ve \"Sizin için — bugün\" daha görünür"
+        },
+        {
+          "type": "fix",
+          "scope": "onyuz",
+          "breaking": false,
+          "sha": "279644d9",
+          "subject": "okunamayan veri sonsuz \"yükleniyor\" kalmaz, oturum sıfırlanınca 7/24 şeridi önceki kullanıcıyı göstermez"
+        },
+        {
+          "type": "fix",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "d49ef18d",
+          "subject": "ön yüz inceleme düzeltmeleri — kanal listesi yazım maliyeti, örnek PDF indirmesi, eşzamanlılık"
+        },
+        {
+          "type": "feat",
+          "scope": "nabiz",
+          "breaking": false,
+          "sha": "3b29705e",
+          "subject": "kullanım kılavuzu, anahtarı yeniden gösterme, 23 gönderim örneği"
+        },
+        {
+          "type": "feat",
+          "scope": "nobet",
+          "breaking": false,
+          "sha": "f6d7b4a4",
+          "subject": "vardiyalar, göreve kişi atama, kanala gün özeti ve müdür bildirimi (paket N-C)"
+        },
+        {
+          "type": "fix",
+          "scope": "mweb",
+          "breaking": false,
+          "sha": "97f4b149",
+          "subject": "dokunmatik telefon / tablet yerleşim düzeltmeleri — 40 px hedefler, kesilmeyen adlar, sekme şeridi"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "ceec553a",
+          "subject": "test boşluğu incelemesi — yetki kapıları, AD kilit kaldırma, görece çarpan ve süre metni"
+        },
+        {
+          "type": "fix",
+          "scope": "bakim",
+          "breaking": false,
+          "sha": "55d699ba",
+          "subject": "bakım pencereleri hata avı — yazma düğmeleri sunucu kapısına uyar, eski hedefler korunur"
+        },
+        {
+          "type": "fix",
+          "scope": "guvenlik",
+          "breaking": false,
+          "sha": "744fd4e4",
+          "subject": "şüpheli giriş bildirimi tekrar ve döngüyle yöneticiyi postaya boğamaz"
+        },
+        {
+          "type": "perf",
+          "scope": "zamanlanmis",
+          "breaking": false,
+          "sha": "c5a83f18",
+          "subject": "bayat tarama, türev takım eşitlemesi ve hafta etiketi onarımı dar okur"
+        },
+        {
+          "type": "fix",
+          "scope": "dayaniklilik",
+          "breaking": false,
+          "sha": "6d172360",
+          "subject": "SMTP, push, WHOIS zaman aşımları ve telafi beklemesi sunucuda sınırlanır"
+        },
+        {
+          "type": "fix",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "8d62db98",
+          "subject": "onaylanmış rapor yeniden onaya gönderilmez; test postasında olay yetişmesi sınırdan sonra"
+        },
+        {
+          "type": "fix",
+          "scope": "inceleme",
+          "breaking": false,
+          "sha": "47ebacc1",
+          "subject": "nabız çizelgesi en yeni satırları okur, duraklatılmış sinyal yuva olmaz, kısmi yönetici eğilimi uzun tutulmaz"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.276.0",
       "tag": "v20.276.0",

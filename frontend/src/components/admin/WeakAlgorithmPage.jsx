@@ -22,10 +22,10 @@ export default function WeakAlgorithmPage() {
   return (
     <Tabs value={view} onValueChange={setView} className="min-w-0 gap-4">
       <TabsList aria-label={t('cinv.tabs')} className="h-auto! w-full flex-row! sm:w-fit" data-slot="wa-tabs">
-        <TabsTrigger value="findings" data-tab="findings" className="min-h-10 w-auto! flex-1 justify-center! gap-1.5 px-3 sm:min-h-8 sm:flex-none">
+        <TabsTrigger value="findings" data-tab="findings" className="min-h-10 w-auto! flex-1 justify-center! gap-1.5 px-3 sm:min-h-8 sm:flex-none pointer-coarse:min-h-10">
           <ShieldAlert aria-hidden="true" />{t('cinv.tab.findings')}
         </TabsTrigger>
-        <TabsTrigger value="crypto" data-tab="crypto" className="min-h-10 w-auto! flex-1 justify-center! gap-1.5 px-3 sm:min-h-8 sm:flex-none">
+        <TabsTrigger value="crypto" data-tab="crypto" className="min-h-10 w-auto! flex-1 justify-center! gap-1.5 px-3 sm:min-h-8 sm:flex-none pointer-coarse:min-h-10">
           <Atom aria-hidden="true" />{t('cinv.tab.crypto')}
         </TabsTrigger>
       </TabsList>

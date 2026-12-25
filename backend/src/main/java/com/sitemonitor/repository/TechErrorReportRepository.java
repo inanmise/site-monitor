@@ -346,6 +346,8 @@ public interface TechErrorReportRepository extends JpaRepository<TechErrorReport
      * bir istek varsa 0 (çağıran 409) — ancak istek {@code resendBefore}'dan eskiyse yeniden istenebilir (hatırlatma; yarıda
      * kalmış bir istek — pod öldü, belirteç / posta yazılamadı — böyle kurtarılır). İçerik arada değiştiyse 0 — çağıran taze
      * okuyup yeniden dener. {@code content_rev} sayaçtan önceki satırlarda NULL olabilir: COALESCE (inceleme 2026-10-17).
+     * Aynı içerik için ONAYLANMIŞ rapor yeniden istenmez (0 — çağıran 409): eski sekmeden gelen istek kararı silip PO'lara
+     * yeniden posta atıyor, onay sonrası başarısız gönderimin "Yöneticilere gönder" yolunu kapatıyordu (inceleme 2026-12-25).
      */
     @Modifying
     @Transactional
@@ -353,7 +355,8 @@ public interface TechErrorReportRepository extends JpaRepository<TechErrorReport
             + "r.approvalRequestedById = :by, r.approvalDecidedAt = NULL, r.approvalDecidedById = NULL, r.approvalNote = NULL "
             + "WHERE r.id = :id AND COALESCE(r.contentRev, 0) = :rev "
             + "AND (r.approvalState IS NULL OR r.approvalState <> 'PENDING' OR r.approvalRev IS NULL OR r.approvalRev <> :rev "
-            + "OR r.approvalRequestedAt IS NULL OR r.approvalRequestedAt < :resendBefore)")
+            + "OR r.approvalRequestedAt IS NULL OR r.approvalRequestedAt < :resendBefore) "
+            + "AND (r.approvalState IS NULL OR r.approvalState <> 'APPROVED' OR r.approvalRev IS NULL OR r.approvalRev <> :rev)")
     int requestApproval(@Param("id") Long id, @Param("rev") Long rev, @Param("at") Instant at, @Param("by") Long by,
                         @Param("resendBefore") Instant resendBefore);
 

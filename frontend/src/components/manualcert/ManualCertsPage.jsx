@@ -233,7 +233,7 @@ export default function ManualCertsPage({ systemRole, myTeams = NO_TEAMS, global
       ) : (
         <>
           <div data-slot="mcert-toolbar" className="mb-3 flex min-w-0 flex-wrap items-end gap-2">
-            <div className="flex w-full min-w-0 flex-col gap-1 sm:w-auto sm:flex-1 sm:max-w-sm">
+            <div className="flex w-full min-w-0 flex-col gap-1 sm:w-auto sm:min-w-60 sm:flex-1 sm:max-w-sm">
               <Label htmlFor="mcert-q" className="text-xs text-muted-foreground">{t('mcert.searchLabel')}</Label>
               <InputGroup className="h-10 sm:h-9 pointer-coarse:h-10">
                 <InputGroupInput id="mcert-q" type="search" data-page-search value={q} placeholder={t('mcert.search')} autoComplete="off"

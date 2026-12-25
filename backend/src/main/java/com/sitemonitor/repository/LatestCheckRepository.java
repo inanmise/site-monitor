@@ -55,8 +55,14 @@ public interface LatestCheckRepository extends JpaRepository<LatestCheck, String
         """)
     List<LatestCheck> findWeakAlgorithmCandidates();
 
-    /** Returns domain names whose last check timestamp is newer than the given ISO cutoff string. */
-    Set<LatestCheck> findByCheckedAtGreaterThanEqual(String cutoff);
+    /**
+     * Bayat süpürmesinin "taze" kümesi: son kontrolü {@code cutoff}'tan yeni alan adları — YALNIZ alan adı kolonu.
+     * 2026-12-25 inceleme (IB): eskiden {@code Set<LatestCheck>} dönüyordu — 5 dk'da bir tüm tablonun GENİŞ satırları (zincir
+     * JSON'u, iptal ayrıntısı, HSTS ilkesi …) okunuyor ve {@code @Data} hashCode'u 60+ alan üzerinden kuruluyordu, sadece
+     * alan adı kümesi için.
+     */
+    @Query("SELECT l.domain FROM LatestCheck l WHERE l.checkedAt >= :cutoff")
+    Set<String> findDomainsCheckedSince(@Param("cutoff") String cutoff);
 
     /** Domain rename: envanterde bir kayıt domain alanı değişince çağrılır
      *  — eski domain'in geçmiş kontrol kaydı yeni domain'e taşınır.

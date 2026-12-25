@@ -110,7 +110,7 @@ const PB_RESPONSES = {
 let saved = []
 let seriesCalls = []
 let weeklyListCalls = 0
-async function mock(page, { dashboard = null, noc = false, favorites = null, pb = false } = {}) {
+async function mock(page, { dashboard = null, noc = false, favorites = null, pb = false, teamBoards = null } = {}) {
   saved = []
   seriesCalls = []
   weeklyListCalls = 0
@@ -127,7 +127,8 @@ async function mock(page, { dashboard = null, noc = false, favorites = null, pb 
     } else if (p === '/api/me/permissions') {
       body = { success: true, data: { 'alerts.read': { view: true }, 'monitoring.read': { view: true }, 'oncall.read': { view: true }, 'system_health.read': { view: true }, 'data_quality.view': { view: true },
         ...(noc ? { 'maintenance.view': { view: true }, 'incidents.view': { view: true } } : {}),
-        ...(pb ? { 'maintenance.view': { view: true }, 'weekly_reports.read': { view: true }, 'inventory.list': { view: true } } : {}) } }
+        ...(pb ? { 'maintenance.view': { view: true }, 'weekly_reports.read': { view: true }, 'inventory.list': { view: true } } : {}),
+        ...(teamBoards ? { 'mydash.team_publish': { view: true } } : {}) } }
     } else if (p === '/api/me/preferences') {
       if (req.method() === 'PUT') {
         const b = JSON.parse(req.postData() || '{}')
@@ -199,6 +200,8 @@ async function mock(page, { dashboard = null, noc = false, favorites = null, pb 
       body = { success: true, data: { enabled: true, status: 'DEGRADED', stale: false, checks: [{ key: 'push', label: 'Push kuyruğu', status: 'PROBLEM', severity: 'WARNING', detail: 'Kuyrukta 15 dakikadan eski 12 bildirim bekliyor.' }] } }
     } else if (p === '/api/data-quality') {
       body = { success: true, data: { org: { score: 81, band: 'NEEDS_ATTENTION', findings: 34, delta_7d: -2 }, teams: [{ id: 5, name: LONG_TEAM, score: 62, band: 'POOR' }] } }
+    } else if (teamBoards && p === '/api/mydash/team-dashboards') {
+      body = { success: true, data: { items: teamBoards, manageable: [], can_publish: false, max_name: 40 } }
     } else if (pb && PB_RESPONSES[p]) {
       body = PB_RESPONSES[p](new URL(req.url()))
     }
@@ -1143,5 +1146,151 @@ test.describe('Panom yeni kutular — TV 1920×1080', () => {
       if (i === 0) await page.screenshot({ path: 'test-results/mydash-pb-tv.png' })
       if (i < pages - 1) await tv.locator('[data-slot="mydash-tv-next"]').click()
     }
+  })
+})
+
+// Birden çok pano (P-A, 2026-12-25): sekme şeridi (telefonda seçim kutusu), gerçek uzunlukta adlar sarar, yeni pano penceresi
+// sığar ve kaydedilen tercih gövdesi `dashboard.dashboards` taşır; takım panosu salt okunur sekme olarak gelir. TV'de panolar
+// arasında dönülür. Sayfa taşmaz, metin kırpılmaz, dokunmatik hedefler ≥ 40 px.
+const PA_EXTRA_NAME = 'Gece vardiyası kritik ödeme hizmetleri'
+const PA_DASHBOARD = { v: 1, name: 'Operasyon ana ekranı', active: 'main', widgets: [{ id: 'a-act', type: 'activity', size: 'md' }],
+  dashboards: [{ id: 'gece', name: PA_EXTRA_NAME, widgets: [{ id: 'g-st', type: 'storms', size: 'md' }] }] }
+const PA_TEAM_BOARDS = [{ team_id: 5, team_name: LONG_TEAM, name: 'Ekip ortak izleme ekranı (üretim)', version: 2, can_manage: false,
+  published_by_name: LONG_PERSON, published_at: '2026-12-24T09:30:00', layout: { v: 1, widgets: [{ id: 't-st', type: 'storms', size: 'md' }] } }]
+
+async function pickBoard(page, vp, id) {
+  if (vp.width < 640) await page.locator('[data-slot="mydash-board-select"]').selectOption(id)
+  else await page.locator(`[data-slot="mydash-board-tab"][data-board="${id}"]`).click()
+  await expect(page.locator('[data-slot="mydash-page"]')).toHaveAttribute('data-board', id)
+}
+
+async function fitsNoClip(page, vp, label) {
+  await page.waitForTimeout(300)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${label}: yatay taşma`).toBeLessThanOrEqual(1)
+  expect(await page.evaluate(clipped, '[data-slot="mydash-page"]'), `${label}: kırpılan metin`).toEqual([])
+  if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="mydash-page"]'), `${label}: küçük dokunma hedefi`).toEqual([])
+}
+
+for (const vp of VIEWPORTS) {
+  test.describe(`Panom birden çok pano — ${vp.name} ${vp.width}`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch })
+
+    test('sekmeler / seçim kutusu sığar; yeni pano kaydedilir; takım panosu salt okunur', async ({ page }) => {
+      test.setTimeout(150_000)
+      await mock(page, { dashboard: PA_DASHBOARD, teamBoards: PA_TEAM_BOARDS })
+      await page.goto('/?tab=mydash')
+      const root = page.locator('[data-slot="mydash-page"]')
+      await expect(root.locator('[data-slot="mydash-widget"][data-type="activity"]')).toBeVisible({ timeout: 20_000 })
+      await expect(root).toHaveAttribute('data-board', 'main')
+      if (vp.width < 640) {
+        await expect(page.locator('[data-slot="mydash-board-select"]')).toBeVisible()
+        await expect(page.locator('[data-slot="mydash-board-select"] option')).toHaveCount(3)
+        await expect(page.locator('[data-slot="mydash-board-tabs"]')).toBeHidden()
+      } else {
+        await expect(page.locator('[data-slot="mydash-board-tab"]')).toHaveCount(3)
+        await expect(page.locator('[data-slot="mydash-board-tab"][data-kind="team"]')).toContainText(LONG_TEAM)
+        await expect(page.locator('[data-slot="mydash-board-select-wrap"]')).toBeHidden()
+        // Uzun takım adı sekmede sarar, sekme kabın dışına taşmaz
+        const over = await page.evaluate(() => {
+          const list = document.querySelector('[data-slot="mydash-board-tabs"]').getBoundingClientRect()
+          return [...document.querySelectorAll('[data-slot="mydash-board-tab"]')].filter((tb) => tb.getBoundingClientRect().right > list.right + 1).map((tb) => tb.dataset.board)
+        })
+        expect(over, 'sekme taşması').toEqual([])
+      }
+      await expect(root.locator('h1, [data-slot="page-title"]').first()).toContainText('Operasyon ana ekranı')
+      await fitsNoClip(page, vp, 'ana pano')
+
+      // Ek panoya geç: adres ve başlık panoyu söyler, kutular o panonun
+      await pickBoard(page, vp, 'gece')
+      await expect.poll(() => new URL(page.url()).searchParams.get('md_d')).toBe('gece')
+      await expect(root.locator('[data-slot="mydash-widget"][data-type="storms"]')).toBeVisible()
+      await expect(root.locator('[data-slot="mydash-widget"][data-type="activity"]')).toHaveCount(0)
+      await expect(root.locator('h1, [data-slot="page-title"]').first()).toContainText(PA_EXTRA_NAME)
+
+      // Pano menüsü ekrana sığar, öğeler dokunmatikte ≥ 40 px
+      await root.locator('[data-slot="mydash-boards-menu"]').click()
+      const menu = page.locator('[data-slot="mydash-boards-menu-content"]')
+      await expect(menu).toBeVisible()
+      const mb = await menu.boundingBox()
+      expect(mb.x).toBeGreaterThanOrEqual(-1)
+      expect(mb.x + mb.width).toBeLessThanOrEqual(vp.width + 1)
+      if (vp.touch) {
+        // offsetHeight: açılış animasyonunun ölçeği (zoom-in-95) ölçümü küçültmez
+        const small = await page.evaluate(() => [...document.querySelectorAll('[data-slot="mydash-boards-menu-content"] [role="menuitem"]')]
+          .filter((m) => m.offsetHeight < 39.5).map((m) => m.textContent.trim().slice(0, 30)))
+        expect(small, 'küçük menü öğesi').toEqual([])
+      }
+      await menu.locator('[data-action="board-new"]').click()
+      const dlg = page.getByRole('dialog')
+      await expect(dlg.locator('[data-slot="mydash-board-name-input"]')).toBeVisible()
+      const db = await dlg.boundingBox()
+      expect(db.x).toBeGreaterThanOrEqual(-1)
+      expect(db.x + db.width).toBeLessThanOrEqual(vp.width + 1)
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[role="dialog"]'), 'küçük dokunma hedefi (pencere)').toEqual([])
+      await dlg.locator('[data-slot="mydash-board-name-input"]').fill('Hafta sonu ödeme servisleri ekranı')
+      const before = saved.length
+      await dlg.locator('[data-slot="mydash-board-name-save"]').click()
+      await expect(dlg).toBeHidden()
+      await expect.poll(() => saved.length).toBeGreaterThan(before)
+      const doc = saved.at(-1).dashboard
+      expect(doc.dashboards.map((d) => d.name)).toEqual([PA_EXTRA_NAME, 'Hafta sonu ödeme servisleri ekranı'])
+      expect(doc.dashboards.some((d) => String(d.id).startsWith('team-')), 'takım panosu kişisel belgeye yazılmaz').toBe(false)
+      expect(doc.active).toBe(doc.dashboards[1].id)
+      if (vp.width < 640) await expect(page.locator('[data-slot="mydash-board-select"] option')).toHaveCount(4)
+      else await expect(page.locator('[data-slot="mydash-board-tab"]')).toHaveCount(4)
+      await expect(root).toHaveAttribute('data-board', doc.dashboards[1].id)
+      await page.keyboard.press('Escape')
+
+      // Takım panosu: salt okunur bant, yayımlayan kişi sarar, Düzenle kapalı
+      await pickBoard(page, vp, 'team-5')
+      const banner = root.locator('[data-slot="mydash-team-banner"]')
+      await expect(banner).toBeVisible()
+      await expect(banner).toContainText(LONG_PERSON)
+      await expect(root.locator('[data-slot="mydash-widget"][data-type="storms"]')).toBeVisible()
+      await expect(root.locator('[data-slot="mydash-edit"]')).toBeDisabled()
+      await expect(root.locator('[data-slot="mydash-team-unpublish"]')).toHaveCount(0)
+      // Bant metni dar bir sütuna sıkışmaz (düğmeler metnin altında): başlık bandın genişliğinin çoğunu kullanır
+      const ratio = await banner.evaluate((el) => {
+        const title = el.querySelector('[data-slot="alert-title"]')
+        return title.getBoundingClientRect().width / el.getBoundingClientRect().width
+      })
+      expect(ratio, 'bant başlığı sıkışmış').toBeGreaterThan(0.6)
+      await fitsNoClip(page, vp, 'takım panosu')
+      await page.screenshot({ path: `test-results/mydash-pa-${vp.width}.png`, fullPage: false })
+    })
+  })
+}
+
+test.describe('Panom birden çok pano — TV 1920×1080', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } })
+  test('TV panolar arasında döner; başlık panonun adını söyler', async ({ page }) => {
+    test.setTimeout(120_000)
+    await mock(page, { dashboard: PA_DASHBOARD })
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem('sm.mydash.tv', JSON.stringify({ interval: 0, panels: 'stat', density: 'compact' }))
+        // Kişisel anahtar: sahip aynı değilse girişte silinir — oturum kullanıcısı (demo) sahip olarak yazılır
+        localStorage.setItem('sm.storage.owner', 'demo')
+        localStorage.setItem('sm.mydash.tvBoards', JSON.stringify({ mode: 'rotate', ids: [] }))
+      } catch { /* yok */ }
+    })
+    await page.goto('/?tab=mydash&md_tv=1')
+    const tv = page.locator('[data-slot="mydash-tv"]')
+    const boardOf = () => tv.locator('[data-slot="mydash-tv-board"]').getAttribute('data-board')
+    await expect(tv.locator('[data-slot="mydash-widget"][data-type="activity"]')).toBeVisible({ timeout: 20_000 })
+    await expect.poll(boardOf).toBe('main')
+    await expect(tv.locator('[data-slot="mydash-tv-board"]')).toContainText('Operasyon ana ekranı')
+    await expect(tv.locator('[data-slot="mydash-tv-boards-mode"]')).toHaveValue('rotate')
+    await page.mouse.move(400, 300)
+    await tv.locator('[data-slot="mydash-tv-next"]').click()
+    await expect.poll(boardOf).toBe('gece')
+    await expect(tv.locator('[data-slot="mydash-tv-board"]')).toContainText(PA_EXTRA_NAME)
+    await expect(tv.locator('[data-slot="mydash-widget"][data-type="storms"]')).toBeVisible()
+    await expect(tv.locator('[data-slot="mydash-widget"][data-type="activity"]')).toHaveCount(0)
+    expect(await page.evaluate(clipped, '[data-slot="mydash-tv"]'), 'kırpılan metin').toEqual([])
+    await page.screenshot({ path: 'test-results/mydash-pa-tv.png' })
+    await page.mouse.move(420, 320)
+    await tv.locator('[data-slot="mydash-tv-next"]').click()
+    await expect.poll(boardOf).toBe('main')
   })
 })

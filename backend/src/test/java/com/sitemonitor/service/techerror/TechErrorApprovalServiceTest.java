@@ -698,6 +698,42 @@ class TechErrorApprovalServiceTest {
     }
 
     @Test
+    @DisplayName("onaylanmış ve değişmemiş rapor yeniden onaya gönderilmez (inceleme 2026-12-25): eski sekmenin isteği 409 APPROVAL_ALREADY_APPROVED,"
+            + " karar silinmez, belirteç / posta yazılmaz, 'Yöneticilere gönder' yolu açık kalır; içerik değişince yeniden istenebilir")
+    void approvedUnchangedIsNotRequestedAgain() {
+        TechErrorChannel ch = channelWithExecs("ceo@example.com");
+        TechErrorReport r = service.createReport(ch, 2026, 9, tech.getId());
+        approvals.request(r, ch, team, tech.getId());
+        // Onay sonrası otomatik gönderim başarısız: onay KALIR, takım "Yöneticilere gönder" ile yeniden dener
+        when(sender.send(any(), any(), any(), any(), eq(TechErrorReportSender.Delivery.EXECUTIVE)))
+                .thenThrow(new CodedConflictException("PDF_BUSY", "meşgul"));
+        approvals.decide(service.report(r.getId()), ch, team, po1.getId(), true, "Uygun", "app");
+        TechErrorReport approved = service.report(r.getId());
+        assertThat(approved.getApprovalState()).isEqualTo("APPROVED");
+        long tokensBefore = tokens.count();
+        long mailsBefore = logs.count();
+        // Hem hemen hem de 10 dk sonra (yeniden gönderim penceresi) — onay asla geri alınmaz
+        for (Instant at : List.of(Instant.parse("2026-10-13T09:00:00Z"),
+                Instant.parse("2026-10-13T09:00:00Z").plus(TechErrorApprovalService.RESEND_AFTER).plusSeconds(60))) {
+            service.useClock(Clock.fixed(at, ZoneOffset.UTC));
+            assertThatThrownBy(() -> approvals.request(service.report(r.getId()), ch, team, tech.getId()))
+                    .isInstanceOf(CodedConflictException.class)
+                    .extracting(e -> ((CodedConflictException) e).getCode()).isEqualTo("APPROVAL_ALREADY_APPROVED");
+        }
+        TechErrorReport after = service.report(r.getId());
+        assertThat(after.getApprovalState()).isEqualTo("APPROVED");
+        assertThat(after.getApprovalDecidedById()).isEqualTo(po1.getId());
+        assertThat(after.getApprovalNote()).isEqualTo("Uygun");
+        assertThat(after.getApprovalRev()).isEqualTo(approved.getApprovalRev());
+        assertThat(tokens.count()).as("yeni belirteç yok").isEqualTo(tokensBefore);
+        assertThat(logs.count()).as("PO'lara yeni posta yok").isEqualTo(mailsBefore);
+        // İçerik değişti → onay eskidi, yeniden istek serbest
+        reports.touchContent(r.getId(), service.now());
+        approvals.request(service.report(r.getId()), ch, team, tech.getId());
+        assertThat(service.report(r.getId()).getApprovalState()).isEqualTo("PENDING");
+    }
+
+    @Test
     @DisplayName("PDF posta sınırına sığmıyor: onay postası eksiz gider ve bunu söyler; sebep PDF_TOO_LARGE; geçmiş olayı gerçek alıcıları ve sebebi taşır")
     void requestWhenPdfTooLarge() {
         when(sender.maxMailBytes()).thenReturn(1L);

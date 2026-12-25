@@ -178,7 +178,10 @@ class AuditEventCatalogTest {
         assertThat(AuditEventCatalog.categoryOf("HEARTBEAT_KEY_DENIED")).isEqualTo(AuditEventCatalog.SECURITY);
         // Sistem nabzı (System Health) olayı yok: HEARTBEAT_ öneki yalnız nabız izlemesinindir
         assertThat(AuditEventCatalog.TYPES.stream().filter(t -> t.startsWith("HEARTBEAT_")).toList())
-                .containsExactlyInAnyOrder("HEARTBEAT_KEY_ROTATE", "HEARTBEAT_KEY_PREVIOUS_REVOKE");
+                .containsExactlyInAnyOrder("HEARTBEAT_KEY_ROTATE", "HEARTBEAT_KEY_PREVIOUS_REVOKE", "HEARTBEAT_KEY_REVEAL");
+        // 2026-12-25: anahtarı yeniden gösterme bir gizli değer açığa çıkarmadır → GÜVENLİK (k6 gizli değer gösterimi gibi)
+        assertThat(AuditEventCatalog.categoryOf("HEARTBEAT_KEY_REVEAL")).isEqualTo(AuditEventCatalog.SECURITY)
+                .isEqualTo(AuditEventCatalog.categoryOf("SCRIPTED_SECRET_REVEAL"));
     }
 
     @Test

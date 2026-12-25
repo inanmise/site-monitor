@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Expand, LayoutGrid, Minimize, Palette, Pause, Play, RotateCcw, TriangleAlert, X } from 'lucide-react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronLeft, ChevronRight, Expand, LayoutGrid, Minimize, Palette, Pause, Play, RotateCcw, TriangleAlert, X } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import { setTvModeActive } from '../../utils/tvMode.js'
 import { Button } from '@/components/shadcn/button'
 import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-select'
 import { Toggle } from '@/components/shadcn/toggle'
+import {
+  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/shadcn/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { TV_INTERVALS, readTvSettings, statStyleOf, tvDetail, writeTvSettings } from './myDashModel.js'
 import { TV_DENSITIES, TV_GAP, cellSize, layoutTv } from './tvLayout.js'
 import { WIDGETS } from './widgets.jsx'
+import { DashPollContext, DashRangeContext } from './dashContext.js'
+import { nextBoardId, readTvBoards, tvBoardSequence, writeTvBoards } from './dashboardsModel.js'
 
 const CONTROLS_HIDE_MS = 4000
 const PAD = 48   // ana alanın iç boşluğu (ölçüm yokken tahmin)
@@ -143,27 +148,49 @@ function TvFrame({ rootRef, pokeRef, label, cur, count, header, children }) {
 /**
  * @param permsFailed  yetkiler okunamadı (inceleme 4): yetki isteyen kutular listede YOK — duvar ekranı bunu her an görünür
  *                     bir şeritle söyler (denetimlerle birlikte gizlenmez), "sakin" görünmez; `onRetryPerms` yeniden dener.
+ * @param boards       (P-A, 2026-12-25) kişinin panoları `[{id, name, widgets, range, pollMs}]`; en az iki pano varsa üst çubukta
+ *                     "Yalnız bu pano / Panolar arasında dön" seçimi (bu tarayıcıda hatırlanır). Dönüşte panonun son sayfasından
+ *                     sonra sıradaki panoya geçilir; YALNIZ görünen panonun kutuları çizilir (gizli panolar yoklama yapmaz).
+ *                     Verilmezse bugünkü tek pano davranışı (`widgets`).
+ * @param currentId    sayfada açık pano (dönüş yoksa yalnız o gösterilir)
  */
-export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = false, onRetryPerms, scopeOf = () => null }) {
+export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = false, onRetryPerms, scopeOf = () => null, boards = null, currentId = null }) {
   const t = useT()
+  // Pano verilmezse (tek pano, eski çağıran) sayfanın sağladığı dönem / yoklama korunur
+  const rangeCtx = useContext(DashRangeContext)
+  const pollCtx = useContext(DashPollContext)
   const [vw, vh] = useViewport()
   const [settings, setSettings] = useState(readTvSettings)
   const mainRef = useRef(null)
   const area = useAvailableArea(mainRef, vw, vh)
+  const hasBoards = Array.isArray(boards) && boards.length > 0
+  const boardList = useMemo(() => (hasBoards ? boards : [{ id: '_', name: null, widgets: widgets || [] }]),
+    [hasBoards, boards, widgets])
+  const [boardSel, setBoardSel] = useState(readTvBoards)
+  const startId = currentId && boardList.some((b) => b.id === currentId) ? currentId : boardList[0].id
+  const seq = useMemo(() => tvBoardSequence(boardList, boardSel, startId), [boardList, boardSel, startId])
+  const seqKey = seq.join(',')
+  const multi = seq.length >= 2
+  // Konum: hangi pano, o panonun kaçıncı sayfası (tek durum — pano değişince sayfa sıfırlanır)
+  const [pos, setPos] = useState({ board: null, slide: 0 })
+  const activeBoardId = seq.includes(pos.board) ? pos.board : (seq.includes(startId) ? startId : seq[0])
+  const activeBoard = boardList.find((b) => b.id === activeBoardId) || boardList[0]
+  const activeWidgets = activeBoard.widgets
   // Sayfalar (2026-10-13): yoğunluğa göre en çok ızgara, iki boyutlu ilk-uyan dizilim, her sayfa kendi en büyük hücreli
   // ızgarası — ekranda daha çok kutu, az kutulu sayfada boş alan kalmaz (tvLayout.js)
   const pages = useMemo(() => layoutTv(
-    (widgets || []).filter((w) => WIDGETS[w.type]).map((w) => ({ id: w.id, size: w.size, detail: tvDetail(w, settings.panels), widget: w })),
+    (activeWidgets || []).filter((w) => WIDGETS[w.type]).map((w) => ({ id: w.id, size: w.size, detail: tvDetail(w, settings.panels), widget: w })),
     area.w, area.h, settings.density,
-  ), [widgets, area.w, area.h, settings.density, settings.panels])
-  const [slide, setSlide] = useState(0)
+  ), [activeWidgets, area.w, area.h, settings.density, settings.panels])
+  const slide = pos.board === activeBoardId ? pos.slide : 0
+  const setSlide = useCallback((v) => setPos((p) => ({ board: p.board, slide: typeof v === 'function' ? v(p.slide) : v })), [])
   const [paused, setPaused] = useState(false)
   const [fullscreen, setFullscreen] = useState(() => typeof document !== 'undefined' && !!document.fullscreenElement)
   const rootRef = useRef(null)
   const pokeRef = useRef(() => {})
   const count = pages.length
   const cur = count ? Math.min(slide, count - 1) : 0
-  const { fit, clipped } = useFitScale(mainRef, [cur, count, area.w, area.h, settings.panels, settings.density])
+  const { fit, clipped } = useFitScale(mainRef, [cur, count, area.w, area.h, settings.panels, settings.density, activeBoardId])
 
   // Yerleşim etkisi (2026-10-13): katman DOM'a girdiği anda hareketsizlik çıkışı ertelenir ve kaydırma kilitlenir — pasif
   // etkide, katman görünürken bayrağın henüz inmediği kısa bir aralık vardı (yavaş CI'da AppTvIdle testi yakaladı)
@@ -219,14 +246,33 @@ export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = fa
     return () => document.removeEventListener('fullscreenchange', on)
   }, [])
 
-  // Sayfa dönüşü
+  // Sayfa (ve panolar arası) dönüşü: panonun son sayfasından sonra sıradaki panoya geçilir (P-A)
   useEffect(() => {
-    if (!settings.interval || paused || count < 2) return undefined
-    const id = setInterval(() => setSlide((p) => (p + 1) % count), settings.interval * 1000)
+    if (!settings.interval || paused || (count < 2 && !multi)) return undefined
+    const id = setInterval(() => setPos((p) => {
+      const c = Math.max(count, 1)
+      const s = p.board === activeBoardId ? Math.min(Math.max(p.slide, 0), c - 1) : 0
+      if (s + 1 < c) return { board: activeBoardId, slide: s + 1 }
+      if (multi) return { board: nextBoardId(seq, activeBoardId), slide: 0 }
+      return { board: activeBoardId, slide: 0 }
+    }), settings.interval * 1000)
     return () => clearInterval(id)
-  }, [settings.interval, paused, count])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.interval, paused, count, multi, seqKey, activeBoardId])
 
-  const go = useCallback((dir) => setSlide((p) => (count ? (Math.min(p, count - 1) + dir + count) % count : 0)), [count])
+  // Önceki / sonraki: sayfalar arasında; ilk / son sayfadan sonra (dönüş açıkken) önceki / sonraki panoya
+  const go = useCallback((dir) => setPos((p) => {
+    const c = Math.max(count, 1)
+    const s = p.board === activeBoardId ? Math.min(Math.max(p.slide, 0), c - 1) : 0
+    const n = s + dir
+    if (n >= 0 && n < c) return { board: activeBoardId, slide: n }
+    if (multi) {
+      const i = seq.indexOf(activeBoardId)
+      return { board: seq[(i + dir + seq.length) % seq.length], slide: dir < 0 ? Number.MAX_SAFE_INTEGER : 0 }
+    }
+    return { board: activeBoardId, slide: (n + c) % c }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [count, activeBoardId, multi, seqKey])
 
   // Denetimleri göster (zamanlayıcı ve görünürlük TvFrame'de — bu bileşen göster / gizle ile yeniden çizilmez)
   const poke = useCallback(() => pokeRef.current(), [])
@@ -240,6 +286,8 @@ export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = fa
     const onKey = (e) => {
       poke()
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return
+      // Pano seçim menüsü (portal) açıkken oklar menüde gezer, TV sayfasını değiştirmez
+      if (e.target?.closest?.('[role="menu"], [data-radix-popper-content-wrapper]')) return
       // Üstte BAŞKA bir pencere (komut paleti, bakım / pasif hesap geri sayımı …) odaktaysa TV karışmaz (inceleme 4):
       // eskiden Tab odağı TV denetimlerine çekiyor, Escape o pencere yerine TV'yi kapatıyordu.
       const dlg = e.target?.closest?.('[role="dialog"], [role="alertdialog"]')
@@ -297,23 +345,48 @@ export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = fa
     writeTvSettings(next)
     setSlide(0)
   }
+  // Panolar arası dönüş (P-A): "yalnız bu pano" ya da "seçili panolar arasında dön" — bu tarayıcıda hatırlanır
+  const allBoardIds = boardList.map((b) => b.id)
+  const setBoardMode = (mode) => {
+    const next = { ...boardSel, mode: mode === 'rotate' ? 'rotate' : 'current' }
+    setBoardSel(next)
+    writeTvBoards(next)
+    setPos({ board: activeBoardId, slide: 0 })
+  }
+  const boardChecked = (id) => (boardSel.ids.length ? boardSel.ids.includes(id) : true)
+  const toggleBoard = (id, on) => {
+    const base = boardSel.ids.length ? boardSel.ids.filter((x) => allBoardIds.includes(x)) : allBoardIds
+    const set = new Set(on ? [...base, id] : base.filter((x) => x !== id))
+    const next = { ...boardSel, ids: allBoardIds.filter((x) => set.has(x)) }
+    setBoardSel(next)
+    writeTvBoards(next)
+  }
+  const chosenCount = allBoardIds.filter(boardChecked).length
+  const boardName = (b) => b.name || t('mydash.title')
 
   const btn = 'h-10 min-w-10'
   const header = (
       <>
         <div className="flex min-w-0 items-center gap-2 text-lg font-semibold sm:text-xl">
           <LayoutGrid className="size-5 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 [overflow-wrap:anywhere]">{t('mydash.title')}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]" data-slot="mydash-tv-board" data-board={hasBoards ? activeBoardId : undefined}>
+            {boardName(activeBoard)}
+          </span>
+          {multi && (
+            <span className="shrink-0 text-sm font-normal text-muted-foreground tabular-nums" data-slot="mydash-tv-boardinfo">
+              {t('mydash.tv.boardOf', seq.indexOf(activeBoardId) + 1, seq.length)}
+            </span>
+          )}
         </div>
         <span className="text-lg text-muted-foreground sm:text-xl"><TvClock /></span>
         {/* Tek sayfada da YER kaplar (görünmez): üst çubuk boyu sayfa sayısıyla değişirse ölçülen alan → yerleşim → sayfa
             sayısı döngüye girebiliyordu (inceleme 2026-10-13) */}
-        <span className={cn('text-sm text-muted-foreground tabular-nums', count < 2 && 'invisible')} aria-hidden={count < 2 || undefined}
+        <span className={cn('text-sm text-muted-foreground tabular-nums', count < 2 && !multi && 'invisible')} aria-hidden={(count < 2 && !multi) || undefined}
           aria-live="polite" data-slot="mydash-tv-pageinfo">
           {t('mydash.tv.page', cur + 1, Math.max(1, count))}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <div className={cn('flex flex-wrap items-center gap-2', count < 2 && 'invisible')} aria-hidden={count < 2 || undefined}
+          <div className={cn('flex flex-wrap items-center gap-2', count < 2 && !multi && 'invisible')} aria-hidden={(count < 2 && !multi) || undefined}
             data-slot="mydash-tv-nav">
             <>
               <Button type="button" variant="outline" size="icon" className={btn} aria-label={t('mydash.tv.prev')} title={t('mydash.tv.prev')} onClick={() => go(-1)}>
@@ -336,6 +409,43 @@ export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = fa
               </NativeSelect>
             </>
           </div>
+          {boardList.length > 1 && (
+            <>
+              <NativeSelect value={boardSel.mode} onChange={(e) => setBoardMode(e.target.value)} className="h-10"
+                aria-label={t('mydash.tv.boards')} title={t('mydash.tv.boardsTitle')} data-slot="mydash-tv-boards-mode">
+                <NativeSelectOption value="current">{t('mydash.tv.boardsCurrent')}</NativeSelectOption>
+                <NativeSelectOption value="rotate">{t('mydash.tv.boardsRotate')}</NativeSelectOption>
+              </NativeSelect>
+              {boardSel.mode === 'rotate' && (
+                <DropdownMenu modal={false}>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="outline" className={cn(btn, 'gap-1.5 px-3')} data-slot="mydash-tv-boards-pick"
+                      aria-label={t('mydash.tv.boardsPickAria', chosenCount, allBoardIds.length)}>
+                      <span>{t('mydash.tv.boardsPick', chosenCount, allBoardIds.length)}</span>
+                      <ChevronDown aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" collisionPadding={8} className="z-(--z-menu) max-w-[min(22rem,calc(100vw-2rem))]"
+                    data-slot="mydash-tv-boards-menu">
+                    <DropdownMenuLabel className="whitespace-normal [overflow-wrap:anywhere]">{t('mydash.tv.boardsPickTitle')}</DropdownMenuLabel>
+                    <DropdownMenuSeparator />
+                    {boardList.map((b) => (
+                      <DropdownMenuCheckboxItem key={b.id} checked={boardChecked(b.id)} onCheckedChange={(on) => toggleBoard(b.id, !!on)}
+                        onSelect={(e) => e.preventDefault()} className="whitespace-normal [overflow-wrap:anywhere]"
+                        data-slot="mydash-tv-boards-item" data-board={b.id}>
+                        {boardName(b)}
+                      </DropdownMenuCheckboxItem>
+                    ))}
+                    {chosenCount < 2 && (
+                      <p className="m-0 px-2 py-1.5 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="mydash-tv-boards-few">
+                        {t('mydash.tv.boardsFew')}
+                      </p>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </>
+          )}
           <NativeSelect value={settings.density} onChange={(e) => setDensity(e.target.value)} className="h-10"
             aria-label={t('mydash.tv.density')} title={t('mydash.tv.densityTitle')} data-slot="mydash-tv-density">
             {TV_DENSITIES.map((d) => (
@@ -373,8 +483,10 @@ export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = fa
         </div>
       )}
 
+      <DashRangeContext.Provider value={hasBoards ? (activeBoard.range ?? null) : rangeCtx}>
+      <DashPollContext.Provider value={hasBoards ? (activeBoard.pollMs ?? null) : pollCtx}>
       <main ref={mainRef} className={cn('min-h-0 flex-1 p-4 sm:p-6', fit < 1 && !clipped ? 'overflow-hidden' : 'overflow-y-auto')} data-fit={fit}
-        data-clipped={clipped || undefined}>
+        data-clipped={clipped || undefined} data-board={hasBoards ? activeBoardId : undefined}>
         {count === 0 ? (
           <p className="m-0 text-lg text-muted-foreground">{t('mydash.emptyBody')}</p>
         ) : pages.map((page, i) => {
@@ -382,7 +494,7 @@ export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = fa
           // ölçeklenir (useFitScale) — kırpılmaz
           const cell = cellSize(area.w, area.h, page.cols, page.rows)
           return (
-            <div key={i} hidden={i !== cur} data-slot="mydash-tv-page" data-index={i} data-active={i === cur ? 'true' : undefined}
+            <div key={`${activeBoardId}-${i}`} hidden={i !== cur} data-slot="mydash-tv-page" data-index={i} data-active={i === cur ? 'true' : undefined}
               data-cols={page.cols} data-rows={page.rows}
               className={cn('min-h-full', i === cur ? 'grid' : 'hidden')}
               style={{
@@ -396,7 +508,7 @@ export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = fa
                 const def = WIDGETS[w.type]
                 if (!def) return null
                 const C = def.Component
-                return <C key={w.id} refreshKey={refreshKey}
+                return <C key={`${activeBoardId}:${w.id}`} refreshKey={refreshKey}
                   frame={{ widget: w, tv: true, edit: false, span: c, place: { col, row, c, r }, stat: statStyleOf(w, true, settings.panels),
                     tvPanel: !item.detail, ...scopeOf(w) }} />
               })}
@@ -404,6 +516,8 @@ export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = fa
           )
         })}
       </main>
+      </DashPollContext.Provider>
+      </DashRangeContext.Provider>
     </TvFrame>
   )
 }

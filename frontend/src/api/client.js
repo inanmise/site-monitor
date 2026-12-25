@@ -1286,6 +1286,16 @@ export const api = {
     // `opts.timeoutMs`: çağıranın süre sınırı (eksikler penceresi 20 sn; yoksa okuma varsayılanı)
     team: (key, fresh = false, opts = {}) => request(`/data-quality/teams/${encodeURIComponent(key)}${fresh === true ? '?fresh=1' : ''}`, opts),
   },
+  // Kişisel Panom takım panoları (P-A, 2026-12-25): yönetici kendi panolarından birini takımına yayımlar; üyeler
+  // salt okunur sekme görür. Eski pod 404 / 405 döner (sekme hiç çizilmez) — `withStatus` ile ayrılır.
+  mydash: {
+    teamDashboards: (opts = {}) => request('/mydash/team-dashboards', { withStatus: true, timeoutMs: 20000, ...opts }),
+    publishTeamDashboard: (teamId, body) => request(`/mydash/team-dashboards/${encodeURIComponent(teamId)}`,
+      { method: 'PUT', body: JSON.stringify(body), withStatus: true }),
+    unpublishTeamDashboard: (teamId, version) => request(
+      `/mydash/team-dashboards/${encodeURIComponent(teamId)}${version != null ? `?version=${encodeURIComponent(version)}` : ''}`,
+      { method: 'DELETE', withStatus: true }),
+  },
   /**
    * Kripto envanteri / PQC hazırlık (2026-10-10) — Zayıf Algoritma sayfasının sekmesi; `weak_algo.read` + görüş kapsamı.
    * Sunucu 120 sn paylaşır, `fresh=true` (Yenile) belleği en fazla 5 sn'de bir atlar. `auditExport` dışa aktarım
@@ -2263,6 +2273,11 @@ export const api = {
       assign: (teamId, body) => write(`${team(teamId)}/assignments`, 'POST', body),
       clearAssignment: (teamId, scope, key) =>
         write(`${team(teamId)}/assignments/${encodeURIComponent(scope)}/${encodeURIComponent(key)}`, 'DELETE'),
+      // N-C (2026-12-24): vardiya devir notu `{note, note_version}` ve göreve kişi atama `{date, task_id, period_kind, period_key,
+      // user_id (opak; boş = kimse) | reset: true}`. Eski sunucu → 404 / 405.
+      saveShiftNote: (teamId, date, shiftId, body) =>
+        write(`${team(teamId)}/days/${encodeURIComponent(date)}/shifts/${encodeURIComponent(shiftId)}/note`, 'PUT', body),
+      assignTask: (teamId, body) => write(`${team(teamId)}/items/assignee`, 'PUT', body),
       calendar: (teamId, { from, to, signal } = {}) => read(`${team(teamId)}/calendar${qs({ from, to })}`, { signal }),
       // "Sorunlar ve notlar" paneli (2026-12-10): seçili gün ya da en çok 7 günlük aralığın notları ve sorunları (salt okunur)
       notes: (teamId, { from, to, signal } = {}) => read(`${team(teamId)}/notes${qs({ from, to })}`, { signal }),
@@ -3775,6 +3790,11 @@ export const api = {
     }),
     // Yenileme sonrası örtüşmeyi (eski anahtarın geçerlilik süresini) hemen bitirir
     revokePreviousHeartbeatKey: (id) => request(`/monitoring/heartbeat/${id}/key/previous`, { method: 'DELETE', withStatus: true }),
+    // Anahtarı YENİDEN göster (2026-12-25): yenileme yetkisi (kendi takım). POST + no-store; { key, key_hint, created_at }
+    // yalnız çağıranın bileşen durumunda yaşar. 404 HEARTBEAT_NO_KEY, 409 HEARTBEAT_KEY_NOT_STORED | _UNREADABLE, 429.
+    revealHeartbeatKey:      (id, { signal } = {}) => request(`/monitoring/heartbeat/${id}/key/reveal`, {
+      method: 'POST', withStatus: true, timeoutMs: 20_000, ...(signal ? { signal } : {}),
+    }),
     // Zamanlama önizlemesi (dbquery gövdesi + grace_seconds) → next[] + deadlines[]; 20 sn'de yanıt yoksa "bilinmiyor"
     heartbeatSchedulePreview: (schedule, { signal } = {}) => request('/monitoring/heartbeat/schedule-preview', {
       method: 'POST', body: JSON.stringify(schedule), withStatus: true, timeoutMs: 20_000, ...(signal ? { signal } : {}),

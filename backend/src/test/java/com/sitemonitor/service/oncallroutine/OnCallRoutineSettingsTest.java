@@ -133,4 +133,22 @@ class OnCallRoutineSettingsTest {
         assertThat(lenient.problems().sla().highHours()).isEqualTo(4);
         assertThat(lenient.problems().recurring().count()).isEqualTo(3);
     }
+
+    @Test
+    @DisplayName("gün özeti / yönetici bildirimi: varsayılan kapalı, kanonik JSON'da yazılmaz, telde her zaman; boolean değilse alan adlı hata")
+    void dayNotices() {
+        Settings d = OnCallRoutineSettings.defaults();
+        assertThat(d.channelSummary()).isFalse();
+        assertThat(d.managerNotice()).isFalse();
+        assertThat(OnCallRoutineSettings.toJson(d)).doesNotContain("channel_summary").doesNotContain("manager_notice");
+        assertThat(OnCallRoutineSettings.toWire(d)).containsEntry("channel_summary", false).containsEntry("manager_notice", false);
+        Settings on = OnCallRoutineSettings.apply(d, Map.of("channel_summary", true, "manager_notice", true));
+        assertThat(on.channelSummary()).isTrue();
+        assertThat(on.managerNotice()).isTrue();
+        assertThat(OnCallRoutineSettings.read(OnCallRoutineSettings.toJson(on))).isEqualTo(on);
+        assertThatThrownBy(() -> OnCallRoutineSettings.apply(d, Map.of("channel_summary", "evet")))
+                .satisfies(e -> assertThat(fieldOf(e)).isEqualTo("settings.channel_summary"));
+        assertThatThrownBy(() -> OnCallRoutineSettings.apply(d, Map.of("manager_notice", 1)))
+                .satisfies(e -> assertThat(fieldOf(e)).isEqualTo("settings.manager_notice"));
+    }
 }

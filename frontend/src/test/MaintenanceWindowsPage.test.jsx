@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, within, act } from './test-utils.jsx'
 import { pressMenuTrigger } from './helpers/dropdownMenu.js'
 import MaintenanceWindowsPage from '../components/MaintenanceWindowsPage.jsx'
+import { formFromWindow, buildPayload } from '../components/maintenance/MaintenanceEditor.jsx'
+import { rowActionItems } from '../components/maintenance/MaintenanceList.jsx'
 
 const { withApiFallback } = await vi.hoisted(() => import('./apiMock.js'))
 const mobile = vi.hoisted(() => ({ on: false }))
@@ -406,5 +408,65 @@ describe('MaintenanceWindowsPage — tek pencere odağı (?window=, 2026-12-03 D
     expect(document.querySelector('[data-slot="mw-focus"]')).toBeNull()
     await act(async () => { window.dispatchEvent(new CustomEvent('sm:tab-params', { detail: { window: 3 } })) })
     await waitFor(() => expect(listNames()).toEqual(['3']))
+  })
+})
+
+describe('MaintenanceWindowsPage — hata avı (2026-12-25)', () => {
+  it('türü bilinmeyen eski hedef (`{type:"?"}`) düzenlenip kaydedilince alarm anahtarı DEĞİŞMEZ', () => {
+    const w = { ...ACTIVE, targets: [{ type: '?', target: 'https://legacy.example.com/path' }, { type: null, target: 'plain.example.com' }, { type: 'http', target: 'https://api.example.com/' }] }
+    const form = formFromWindow(w)
+    expect(form.targets).toEqual(['?:https://legacy.example.com/path', '?:plain.example.com', 'http:https://api.example.com/'])
+    const body = buildPayload({ ...form, mode: 'once' }, [])
+    expect(body.targets.map(({ type, target }) => ({ type, target }))).toEqual([
+      { type: '?', target: 'https://legacy.example.com/path' },
+      { type: '?', target: 'plain.example.com' },
+      { type: 'http', target: 'https://api.example.com/' },
+    ])
+  })
+
+  it('satır eylemleri sunucu bayraklarına uyar: can_edit:false → yalnız Geçmiş; can_delete:false → Sil yok; bayraksız (eski sunucu) → bugünkü davranış', () => {
+    const t = (k) => k
+    const noop = () => {}
+    const acts = { onEdit: noop, onTogglePause: noop, onEndNow: noop, onHistory: noop, onDelete: noop }
+    const visible = (w) => rowActionItems(w, t, acts).filter((a) => !a.hidden).map((a) => a.key)
+    expect(visible({ ...ACTIVE })).toEqual(['end', 'pause', 'edit', 'history', 'delete'])
+    expect(visible({ ...ACTIVE, can_edit: false, can_delete: false })).toEqual(['history'])
+    expect(visible({ ...ACTIVE, can_edit: true, can_delete: false })).toEqual(['end', 'pause', 'edit', 'history'])
+  })
+
+  it('yazamadığı pencerede (can_edit:false) şerit / liste / ajanda düzenleme düğmesi çizmez; yazabildiğinde çizer', async () => {
+    const foreign = { ...ACTIVE, can_edit: false, can_delete: false, team_id: 9 }
+    const own = { ...DAILY, can_edit: true, can_delete: true }
+    setup([foreign, own], 'TEAM_ADMIN', false)
+    await screen.findAllByText('DB bakımı')
+    const strip = document.querySelector('[data-slot="mw-active-card"][data-id="1"]')
+    expect(strip).toBeInTheDocument()
+    expect(within(strip).queryByRole('button', { name: /(End now|Şimdi bitir)/ })).toBeNull()
+    expect(within(strip).queryByRole('button', { name: /(Edit|Düzenle)/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^DB bakımı — (End now|Şimdi bitir|Pause|Duraklat|Edit|Düzenle|Delete|Sil)$/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /^DB bakımı — (Changes|Değişiklikler)$/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Günlük yedekleme — (Edit|Düzenle)$/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Günlük yedekleme — (Delete|Sil)$/ })).toBeInTheDocument()
+    tab(/Agenda|Ajanda/)
+    await waitFor(() => expect(document.querySelector('[data-slot="mw-agenda-item"][data-id="1"]')).toBeInTheDocument())
+    expect(within(document.querySelector('[data-slot="mw-agenda-item"][data-id="1"]')).queryByRole('button')).toBeNull()
+    expect(within(document.querySelector('[data-slot="mw-agenda-item"][data-id="3"]')).getByRole('button', { name: /(Edit|Düzenle)/ })).toBeInTheDocument()
+  })
+
+  it('geç gelen ESKİ liste yanıtı yeni yanıtı ezmez (sıra koruması)', async () => {
+    setup()
+    await screen.findByText('Ödeme gece bakımı')
+    let resolveStale
+    api.monitoring.maintenance.list
+      .mockReturnValueOnce(new Promise((r) => { resolveStale = r }))
+      .mockResolvedValueOnce(ok([DONE, PAUSED, { ...WEEKLY, status: 'paused', active: false }, DAILY, ACTIVE, FAR]))
+    fireEvent.click(screen.getByRole('button', { name: /^(Refresh|Yenile)$/ }))
+    await waitFor(() => expect(api.monitoring.maintenance.list).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('button', { name: /^Ödeme gece bakımı — (Pause|Duraklat)$/ }))
+    await waitFor(() => expect(api.monitoring.maintenance.list).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(document.querySelector('[data-slot="mw-list"] [data-id="2"]')).toHaveAttribute('data-status', 'paused'))
+    await act(async () => { resolveStale(ok(ALL)) })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(document.querySelector('[data-slot="mw-list"] [data-id="2"]')).toHaveAttribute('data-status', 'paused')
   })
 })

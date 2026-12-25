@@ -145,6 +145,17 @@ public class OnCallRoutineItem {
     @Column(name = "steps_json", columnDefinition = "TEXT")
     private String stepsJson;
 
+    /**
+     * O dönemin atananı (2026-12-24, N-C): NULL = şablonun varsayılan atananı geçerli, 0 = o gün kimse (varsayılan kaldırıldı),
+     * &gt; 0 = kullanıcı. Tik sürümünü artırmaz (eşzamanlı tik bozulmaz).
+     */
+    @JsonIgnore
+    @Column(name = "assignee_id")
+    private Long assigneeId;
+
+    @Column(name = "assignee_name", length = 200)
+    private String assigneeName;
+
     @Column(nullable = false)
     private Integer version = 0;
 

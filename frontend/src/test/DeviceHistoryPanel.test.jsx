@@ -235,6 +235,24 @@ describe('DeviceHistoryPanel', () => {
     await waitFor(() => expect(api.me.logoutOtherDevices).toHaveBeenCalled())
   })
 
+  it('ayni giris ikinci kez bildirilirse (duplicate) "gonderildi" denmez: ilk bildirimin referansi soylenir', async () => {
+    api.me.reportSuspiciousLogin.mockResolvedValue({ success: true, ref: 'LIR-2026-000007', duplicate: true })
+    render(<DeviceHistoryPanel />)
+    await screen.findAllByText('Windows · Chrome')
+
+    fireEvent.click(screen.getByRole('button', { name: /Show or hide details|Ayrıntıyı aç/i }))
+    fireEvent.click(await screen.findByText(/This was not me|Bu girişi ben yapmadım/i))
+    let dlg = await screen.findByRole('dialog')
+    fireEvent.click(within(dlg).getByText(/^Report$|^Bildir$/))
+    await waitFor(() => expect(api.me.reportSuspiciousLogin).toHaveBeenCalledWith(11))
+
+    expect(await screen.findByText(/You already reported this sign-in — reference LIR-2026-000007/)).toBeInTheDocument()
+    expect(screen.queryByText(/Reported\. It is worth changing/)).toBeNull()
+    dlg = await screen.findByRole('dialog')
+    expect(dlg).toHaveTextContent('You reported this sign-in before (reference: LIR-2026-000007)')
+    expect(dlg).not.toHaveTextContent('Your report has been sent')
+  })
+
   it('"Simdi degil" secilirse HICBIR SEY iptal edilmez', async () => {
     api.me.reportSuspiciousLogin.mockResolvedValue({ success: true, ref: 'LIR-2026-000007' })
     render(<DeviceHistoryPanel />)

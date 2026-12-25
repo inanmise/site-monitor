@@ -403,6 +403,8 @@ describe('Panom — bağımsız inceleme düzeltmeleri (2026-12-24)', () => {
     act(() => setterRef.current?.({ ...before }))
     await new Promise((res) => setTimeout(res, 0))
     expect(document.querySelector('[data-slot="mydash-settings-lost"]')).toBeNull()
+    // Ret kendi bandıyla söylenir (inceleme 2026-12-25)
+    expect(document.querySelector('[data-slot="mydash-save-rejected"]')).toHaveTextContent(EN['mydash.boards.saveRejected'])
   })
 
   it('sıfırla: görünen "eski sürüm" bandı kalkar ve sunucu yanıtı onu geri getirmez', async () => {

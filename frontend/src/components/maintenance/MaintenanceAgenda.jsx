@@ -51,7 +51,7 @@ export default function MaintenanceAgenda({ windows, now, canManage, onOpen, tea
                     running && 'bg-success/[0.05]')}>
                   <span className="text-[0.86em] font-semibold text-foreground tabular-nums">{range(start, end, w.timezone)}</span>
                   <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                    {canManage ? (
+                    {canManage && w.can_edit !== false ? (
                       <Button type="button" variant="link" size="sm" onClick={() => onOpen(w)}
                         aria-label={t('a11y.rowAction', w.name, t('mw.edit'))}
                         // max-w-full: sarmalı (flex-wrap) satırda öğe küçülmez, max-content genişliğini korur → uzun ad taşardı (768/390 ölçümü)

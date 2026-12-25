@@ -151,10 +151,23 @@ public class SmtpMailService {
         if (s.getSslTrust() != null && !s.getSslTrust().isBlank()) {
             props.put("mail.smtp.ssl.trust", s.getSslTrust());
         }
-        props.put("mail.smtp.connectiontimeout", String.valueOf(orDefault(s.getConnectionTimeoutMs(), 10000)));
-        props.put("mail.smtp.timeout", String.valueOf(orDefault(s.getReadTimeoutMs(), 15000)));
-        props.put("mail.smtp.writetimeout", String.valueOf(orDefault(s.getWriteTimeoutMs(), 15000)));
+        props.put("mail.smtp.connectiontimeout", String.valueOf(timeoutMs(s.getConnectionTimeoutMs(), 10000)));
+        props.put("mail.smtp.timeout", String.valueOf(timeoutMs(s.getReadTimeoutMs(), 15000)));
+        props.put("mail.smtp.writetimeout", String.valueOf(timeoutMs(s.getWriteTimeoutMs(), 15000)));
         return sender;
+    }
+
+    /** SMTP zaman aşımının üst sınırı (5 dk) — daha uzunu gönderim iş parçacığını dakikalarca tutar. */
+    static final int MAX_TIMEOUT_MS = 300_000;
+
+    /**
+     * Kayıtlı SMTP zaman aşımı → JavaMail değeri. JavaMail'de 0 ve negatif "sonsuz bekle" demektir: Ayarlar ekranı alanı
+     * doğrulamadığı için 0 kaydedilirse her gönderim (bildirim iş parçacıkları, zamanlanmış raporlar) yanıt vermeyen bir
+     * SMTP sunucusunda süresiz asılı kalıyordu. Boş / 0 / negatif → varsayılan, üst sınır {@link #MAX_TIMEOUT_MS}.
+     */
+    static int timeoutMs(Integer v, int def) {
+        if (v == null || v <= 0) return def;
+        return Math.min(v, MAX_TIMEOUT_MS);
     }
 
     /** Test e-postası gövdesi (HTML) — önizleme galerisi ve testler için gönderimden ayrı. */
@@ -184,10 +197,6 @@ public class SmtpMailService {
                 .build();
     }
 
-    private static int orDefault(Integer v, int def) {
-        return v != null ? v : def;
-    }
-
     /** Tek satır SMTP bağlamı (host/port/auth/TLS/timeout) — PAROLA ASLA dahil edilmez. */
     private static String smtpContextOf(SmtpSettings s) {
         boolean auth = Boolean.TRUE.equals(s.getAuthEnabled());
@@ -197,9 +206,9 @@ public class SmtpMailService {
                 + " starttls=" + Boolean.TRUE.equals(s.getStartTlsEnable())
                 + "/req=" + Boolean.TRUE.equals(s.getStartTlsRequired())
                 + " sslTrust=" + (s.getSslTrust() != null && !s.getSslTrust().isBlank() ? s.getSslTrust() : "-")
-                + " timeout(conn/read/write)=" + orDefault(s.getConnectionTimeoutMs(), 10000)
-                + "/" + orDefault(s.getReadTimeoutMs(), 15000)
-                + "/" + orDefault(s.getWriteTimeoutMs(), 15000) + "ms";
+                + " timeout(conn/read/write)=" + timeoutMs(s.getConnectionTimeoutMs(), 10000)
+                + "/" + timeoutMs(s.getReadTimeoutMs(), 15000)
+                + "/" + timeoutMs(s.getWriteTimeoutMs(), 15000) + "ms";
     }
 
     private static String rootMessage(Throwable e) {

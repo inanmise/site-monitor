@@ -43,6 +43,9 @@ public final class OnCallRoutineTemplate {
     public static final int MAX_SIGNALS_PER_TASK = 4;
     /** Ham gövde sınırı (ayrıştırmadan önce). */
     public static final int MAX_JSON_BYTES = 512 * 1024;
+    /** Günlük vardiya sayısı (2026-12-24, N-C): 0 = vardiyasız (bugünkü davranış birebir). */
+    public static final int MAX_SHIFTS = 4;
+    public static final int MAX_SHIFT_NAME = 40;
 
     public record Link(String label, String url) { }
 
@@ -54,7 +57,8 @@ public final class OnCallRoutineTemplate {
     public record Task(String id, String title, String description, List<Link> links, List<String> signals,
                        boolean required, boolean active, String frequency, Integer weekday, String monthlyRule,
                        Integer monthDay, Integer nth, String windowFrom, String windowTo, List<Long> contactUserIds,
-                       OnCallRoutineQuality.Quality quality, String onceDate, String condition) {
+                       OnCallRoutineQuality.Quality quality, String onceDate, String condition, String shiftId,
+                       Long assigneeUserId) {
         public Task {
             links = links == null ? List.of() : List.copyOf(links);
             signals = signals == null ? List.of() : List.copyOf(signals);
@@ -62,6 +66,17 @@ public final class OnCallRoutineTemplate {
             if (quality != null && quality.isEmpty()) quality = null;
             if (onceDate != null && onceDate.isBlank()) onceDate = null;
             if (condition != null && condition.isBlank()) condition = null;
+            if (shiftId != null && shiftId.isBlank()) shiftId = null;
+            if (assigneeUserId != null && assigneeUserId <= 0) assigneeUserId = null;
+        }
+
+        /** Vardiya ve varsayılan sorumlusu olmayan görev (2026-12-24 N-C öncesi biçim). */
+        public Task(String id, String title, String description, List<Link> links, List<String> signals,
+                    boolean required, boolean active, String frequency, Integer weekday, String monthlyRule,
+                    Integer monthDay, Integer nth, String windowFrom, String windowTo, List<Long> contactUserIds,
+                    OnCallRoutineQuality.Quality quality, String onceDate, String condition) {
+            this(id, title, description, links, signals, required, active, frequency, weekday, monthlyRule, monthDay, nth,
+                    windowFrom, windowTo, contactUserIds, quality, onceDate, condition, null, null);
         }
 
         /** Tek seferlik tarih ve koşul alansız görev (2026-12-24 N-A öncesi biçim). */
@@ -114,13 +129,48 @@ public final class OnCallRoutineTemplate {
         }
     }
 
-    public record Template(List<Section> sections) {
+    /**
+     * Vardiya (2026-12-24, N-C). Saatler rutin gününün takvim tarihindedir (Europe/Istanbul); {@code end ≤ start} = gece
+     * yarısını geçer, bitiş ertesi gündedir (yalnız sıradaki SON vardiya). Vardiyalar çakışmaz, aralarında boşluk olabilir.
+     */
+    public record Shift(String id, String name, String start, String end) {
+        public boolean crossesMidnight() {
+            return end.compareTo(start) <= 0;
+        }
+
+        public int startMinutes() {
+            return minutes(start);
+        }
+
+        public int endMinutes() {
+            return minutes(end);
+        }
+
+        static int minutes(String hhmm) {
+            return Integer.parseInt(hhmm.substring(0, 2)) * 60 + Integer.parseInt(hhmm.substring(3, 5));
+        }
+    }
+
+    public record Template(List<Section> sections, List<Shift> shifts) {
         public Template {
             sections = sections == null ? List.of() : List.copyOf(sections);
+            shifts = shifts == null ? List.of() : List.copyOf(shifts);
+        }
+
+        /** Vardiyasız şablon (N-C öncesi biçim). */
+        public Template(List<Section> sections) {
+            this(sections, List.of());
         }
 
         public static Template empty() {
             return new Template(List.of());
+        }
+
+        /** Vardiya; yoksa ya da kimlik boşsa null. */
+        public Shift shift(String id) {
+            if (id == null) return null;
+            for (Shift s : shifts) if (id.equals(s.id())) return s;
+            return null;
         }
 
         public int taskCount() {
@@ -223,6 +273,9 @@ public final class OnCallRoutineTemplate {
             throw field("template", "Şablonda en çok " + MAX_SECTIONS + " bölüm olabilir. Bazı bölümleri birleştirip yeniden kaydedin.",
                     "A template can have at most " + MAX_SECTIONS + " sections. Merge some sections and save again.");
         }
+        List<Shift> shifts = shifts(root.get("shifts"), strict);
+        Set<String> shiftIds = new HashSet<>();
+        for (Shift sh : shifts) shiftIds.add(sh.id());
         Set<String> ids = new HashSet<>();
         List<Section> sections = new ArrayList<>();
         int total = 0, active = 0, links = 0;
@@ -261,7 +314,7 @@ public final class OnCallRoutineTemplate {
                                         + "whose day has passed.");
                         break;
                     }
-                    Task t = task(to, sp, ids, strict);
+                    Task t = task(to, sp, ids, shiftIds, strict);
                     if (t == null) continue;
                     boolean counted = countsTowardLimits(t, strict, today);
                     if (counted && sectionCounted >= MAX_TASKS_PER_SECTION) {
@@ -285,7 +338,7 @@ public final class OnCallRoutineTemplate {
                                 "A template can have at most " + MAX_LINKS + " links. Remove some links.");
                         t = new Task(t.id(), t.title(), t.description(), List.of(), t.signals(), t.required(), t.active(),
                                 t.frequency(), t.weekday(), t.monthlyRule(), t.monthDay(), t.nth(), t.windowFrom(), t.windowTo(),
-                                t.contactUserIds(), t.quality(), t.onceDate(), t.condition());
+                                t.contactUserIds(), t.quality(), t.onceDate(), t.condition(), t.shiftId(), t.assigneeUserId());
                     }
                     ids.add(t.id());
                     tasks.add(t);
@@ -300,10 +353,94 @@ public final class OnCallRoutineTemplate {
             }
             sections.add(new Section(sid, title, win[0], win[1], tasks));
         }
-        return new Template(sections);
+        return new Template(sections, shifts);
     }
 
-    private static Task task(Object o, String sp, Set<String> ids, boolean strict) {
+    /**
+     * Vardiyalar (N-C): ≤ {@link #MAX_SHIFTS}, kimlik desene uygun ve tekrarsız, ad 1–{@link #MAX_SHIFT_NAME}, başlangıç ve
+     * bitiş SS:dd (aynı olamaz). Başlangıca göre sıralanır; yalnız SON vardiya gece yarısını geçebilir, ardışık vardiyalar
+     * çakışmaz (bitiş ≤ sonrakinin başlangıcı; gece yarısını geçen son vardiyanın bitişi ≤ ilk vardiyanın başlangıcı). Katı
+     * okumada ihlal alan hatası; esnek okumada bozuk / çakışan vardiya düşer (kalanlar korunur).
+     */
+    private static List<Shift> shifts(Object raw, boolean strict) {
+        if (raw == null) return List.of();
+        if (!(raw instanceof List<?> list)) {
+            if (strict) throw field("template.shifts", "Vardiya listesi bozuk. Sayfayı yenileyip yeniden deneyin.",
+                    "The shift list is broken. Reload the page and try again.");
+            return List.of();
+        }
+        if (strict && list.size() > MAX_SHIFTS) {
+            throw field("template.shifts", "Bir günde en çok " + MAX_SHIFTS + " vardiya olabilir.",
+                    "A day can have at most " + MAX_SHIFTS + " shifts.");
+        }
+        List<Shift> raw2 = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (Object o : list) {
+            if (raw2.size() >= MAX_SHIFTS) break;
+            if (!(o instanceof Map<?, ?> m)) {
+                if (strict) throw field("template.shifts", "Bir vardiyanın biçimi bozuk. Sayfayı yenileyip yeniden deneyin.",
+                        "A shift has a broken format. Reload the page and try again.");
+                continue;
+            }
+            String id = str(m.get("id"));
+            if (id == null || !ID.matcher(id).matches() || seen.contains(id)) {
+                if (strict) throw field("template.shifts", "Bir vardiyanın kimliği geçersiz ya da yinelenmiş. Sayfayı yenileyip yeniden deneyin.",
+                        "A shift has an invalid or repeated id. Reload the page and try again.");
+                continue;
+            }
+            String p = "template.shifts." + id + ".";
+            String name = singleLine(m.get("name"));
+            if (name == null || name.isEmpty() || name.length() > MAX_SHIFT_NAME) {
+                if (strict) throw field(p + "name", "Vardiya adı 1–" + MAX_SHIFT_NAME + " karakter olmalı (ör. Sabah).",
+                        "The shift name must be 1–" + MAX_SHIFT_NAME + " characters (e.g. Morning).");
+                if (name == null || name.isEmpty()) continue;
+                name = name.substring(0, MAX_SHIFT_NAME);
+            }
+            String start = hhmm(m.get("start"), p + "start", strict);
+            String end = hhmm(m.get("end"), p + "end", strict);
+            if (start == null) {
+                if (strict) throw field(p + "start", "Vardiyanın başlangıç saatini girin (SS:dd).", "Enter the shift's start time (HH:mm).");
+                continue;
+            }
+            if (end == null) {
+                if (strict) throw field(p + "end", "Vardiyanın bitiş saatini girin (SS:dd).", "Enter the shift's end time (HH:mm).");
+                continue;
+            }
+            if (start.equals(end)) {
+                if (strict) throw field(p + "end", "Bitiş saati başlangıçla aynı olamaz.", "The end time can't equal the start time.");
+                continue;
+            }
+            seen.add(id);
+            raw2.add(new Shift(id, name, start, end));
+        }
+        raw2.sort(java.util.Comparator.comparing(Shift::start).thenComparing(Shift::id));
+        List<Shift> out = new ArrayList<>();
+        for (int i = 0; i < raw2.size(); i++) {
+            Shift sh = raw2.get(i);
+            boolean last = i == raw2.size() - 1;
+            String p = "template.shifts." + sh.id() + ".";
+            if (sh.crossesMidnight() && !last) {
+                if (strict) throw field(p + "end", "Yalnız günün son vardiyası gece yarısını geçebilir. Bitiş saatini düzeltin.",
+                        "Only the day's last shift can cross midnight. Fix the end time.");
+                continue;
+            }
+            Shift prev = out.isEmpty() ? null : out.get(out.size() - 1);
+            if (prev != null && prev.end().compareTo(sh.start()) > 0) {
+                if (strict) throw field(p + "start", "Vardiyalar çakışıyor: \"" + sh.name() + "\" önceki vardiya bitmeden başlıyor.",
+                        "The shifts overlap: \"" + sh.name() + "\" starts before the previous shift ends.");
+                continue;
+            }
+            if (sh.crossesMidnight() && !out.isEmpty() && sh.end().compareTo(out.get(0).start()) > 0) {
+                if (strict) throw field(p + "end", "Gece yarısını geçen vardiya ertesi günün ilk vardiyasıyla çakışıyor. Bitiş saatini düzeltin.",
+                        "The shift crossing midnight overlaps the next day's first shift. Fix the end time.");
+                continue;
+            }
+            out.add(sh);
+        }
+        return out;
+    }
+
+    private static Task task(Object o, String sp, Set<String> ids, Set<String> shiftIds, boolean strict) {
         if (!(o instanceof Map<?, ?> tm)) {
             if (strict) throw field(sp + "tasks", "Bir görevin biçimi bozuk. Sayfayı yenileyip yeniden deneyin.",
                     "A task has a broken format. Reload the page and try again.");
@@ -389,8 +526,32 @@ public final class OnCallRoutineTemplate {
         String[] win = window(tm.get("window_from"), tm.get("window_to"), p, strict);
         List<Long> contacts = contacts(tm.get("contact_user_ids"), p, strict);
         OnCallRoutineQuality.Quality quality = OnCallRoutineQuality.parse(tm, p, strict);
+        String shiftId = null;
+        Object shRaw = tm.get("shift_id");
+        if (shRaw != null && !(shRaw instanceof String ss && ss.isBlank())) {
+            String sh = str(shRaw);
+            if (!"DAILY".equals(freq) && !OnCallRoutineCodes.FREQ_ONCE.equals(freq)) {
+                if (strict) throw field(p + "shift_id", "Vardiya yalnız günlük ve tek seferlik görevlerde seçilebilir.",
+                        "A shift can only be chosen for daily and one-off tasks.");
+            } else if (sh == null || !shiftIds.contains(sh)) {
+                if (strict) throw field(p + "shift_id", "Seçilen vardiya şablonda yok. Görev için var olan bir vardiya seçin ya da \"Tüm gün\" bırakın.",
+                        "The chosen shift isn't in the template. Choose an existing shift or leave \"Whole day\".");
+            } else {
+                shiftId = sh;
+            }
+        }
+        Long assignee = null;
+        Object asRaw = tm.get("assignee_user_id");
+        if (asRaw != null) {
+            if (asRaw instanceof Number n && n.doubleValue() == Math.rint(n.doubleValue()) && n.longValue() > 0) {
+                assignee = n.longValue();
+            } else if (strict) {
+                throw field(p + "assignee_user_id", "Varsayılan sorumlu geçersiz. Kişiyi listeden yeniden seçin.",
+                        "The default assignee is invalid. Pick the person from the list again.");
+            }
+        }
         return new Task(tid, title, desc, links, signals, required, activeFlag, freq, weekday, rule, monthDay, nth, win[0], win[1],
-                contacts, quality, onceDate, condition);
+                contacts, quality, onceDate, condition, shiftId, assignee);
     }
 
     /**
@@ -635,6 +796,19 @@ public final class OnCallRoutineTemplate {
             secs.add(sm);
         }
         root.put("sections", secs);
+        // N-C (2026-12-24): yalnız tanımlıysa yazılır (vardiyasız şablonların kanonik JSON'u birebir aynı)
+        if (!t.shifts().isEmpty()) {
+            List<Object> sh = new ArrayList<>();
+            for (Shift x : t.shifts()) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("id", x.id());
+                m.put("name", x.name());
+                m.put("start", x.start());
+                m.put("end", x.end());
+                sh.add(m);
+            }
+            root.put("shifts", sh);
+        }
         return root;
     }
 
@@ -659,6 +833,9 @@ public final class OnCallRoutineTemplate {
         // N-A (2026-12-24): yalnız tanımlıysa yazılır (eski şablonların kanonik JSON'u birebir aynı)
         if (OnCallRoutineCodes.FREQ_ONCE.equals(k.frequency()) && k.onceDate() != null) m.put("once_date", k.onceDate());
         if (k.condition() != null) m.put("condition", k.condition());
+        // N-C (2026-12-24): vardiya ve varsayılan sorumlu yalnız tanımlıysa yazılır
+        if (k.shiftId() != null) m.put("shift_id", k.shiftId());
+        if (k.assigneeUserId() != null) m.put("assignee_user_id", k.assigneeUserId());
         // Paket A (2026-12-11): kalite alanları yalnız tanımlıysa yazılır (eski şablonların JSON'u birebir aynı)
         OnCallRoutineQuality.putWire(m, k.quality());
         return m;
@@ -731,6 +908,8 @@ public final class OnCallRoutineTemplate {
         m.put("unit", OnCallRoutineQuality.MAX_UNIT);
         m.put("measure_text", OnCallRoutineQuality.MAX_MEASURE_TEXT);
         m.put("once_max_ahead_days", OnCallRoutineCodes.ONCE_MAX_AHEAD_DAYS);
+        m.put("shifts", MAX_SHIFTS);
+        m.put("shift_name", MAX_SHIFT_NAME);
         return m;
     }
 }

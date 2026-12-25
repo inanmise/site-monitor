@@ -10,20 +10,21 @@ import { Checkbox } from '@/components/shadcn/checkbox'
 import { Label } from '@/components/shadcn/label'
 import { formatDateSec } from '../../api/client'
 import HeartbeatExamples, { CodeBlock } from './HeartbeatExamples.jsx'
+import HeartbeatGuideButton from './HeartbeatGuideButton.jsx'
 import { KEY_ENV, absolutePingUrl } from './heartbeatModel.js'
 
 /**
- * Anahtarı BİR KEZ gösteren pencere (Nabız İzleme, 2026-11-26).
+ * Yeni anahtarı gösteren pencere (Nabız İzleme, 2026-11-26; 2026-12-25'ten beri anahtar şifreli saklanır ve yenileyebilen
+ * kişi Bağlantı sekmesinden yeniden görebilir — pencere yine "şimdi kopyalayın" der, çünkü yeniden görmek yetki ister).
  *
  * <p>Anahtar bu bileşenin durumuna girmez: çağıran sayfa onu bir `ref`te tutar (`keyRef.current`) ve pencere kapanınca
  * ref'i boşaltır. Böylece anahtar React durum ağacında, yerel depolamada, taslakta, URL'de, tostta YOK; pencere
  * kapandıktan sonra hiçbir yoldan geri okunamaz. Kod bloğu seçilebilir (kopyalama çalışmazsa elle seçilir).
  *
- * <p>Kapatma ONAY ister ("Anahtarı kaydettim" işaretlenmediyse): yanlışlıkla kapatılırsa anahtar kaybolur — tek yol
- * yenilemektir. Örtü tıklaması ve Escape pencereyi kapatmaz.
+ * <p>Kapatma ONAY ister ("Anahtarı kaydettim" işaretlenmediyse). Örtü tıklaması ve Escape pencereyi kapatmaz.
  *
  * Test kancaları: kök `hbm-reveal` (+ `data-kind` created|rotated), anahtar `hbm-reveal-key`, adres `hbm-reveal-url`,
- * onay kutusu `hbm-reveal-saved`, kapat `hbm-reveal-close`.
+ * onay kutusu `hbm-reveal-saved`, kapat `hbm-reveal-close`, kılavuz `hbm-reveal-guide`.
  */
 export default function HeartbeatKeyRevealDialog({ open, keyRef, name, pingUrl, kind = 'created', prevExpiresAt = null, onClose }) {
   const t = useT()
@@ -78,6 +79,9 @@ export default function HeartbeatKeyRevealDialog({ open, keyRef, name, pingUrl, 
         <section className="flex min-w-0 flex-col gap-2">
           <h3 className="m-0 text-sm font-semibold">{t('hbm.ex.title')}</h3>
           <HeartbeatExamples pingUrl={url.url} keyValue={key || null} />
+          <div>
+            <HeartbeatGuideButton monitor={{ name, ping_url: pingUrl }} variant="link" slot="hbm-reveal-guide" label={t('hbm.guide.openFull')} />
+          </div>
         </section>
       </div>
     </ModalShell>

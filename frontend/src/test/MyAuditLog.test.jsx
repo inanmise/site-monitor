@@ -218,6 +218,22 @@ describe('MyAuditLog (Etkinliklerim — zaman çizelgesi)', () => {
     expect(api.me.logoutOtherDevices).not.toHaveBeenCalled()
   })
 
+  it('aynı giriş yeniden bildirilirse (duplicate) "gönderildi" denmez; ilk bildirimin referansı gösterilir', async () => {
+    api.me.reportSuspiciousLogin.mockResolvedValue({ success: true, ref: 'R-7', duplicate: true })
+    render(<MyAuditLog />)
+    const row = (await screen.findByText('Sign-in attempt blocked — too many tries')).closest('[data-slot="activity-entry"]')
+    fireEvent.click(within(row).getByRole('button', { expanded: false }))
+    fireEvent.click(within(row).getByRole('button', { name: /This was not me/ }))
+    const dlg = await screen.findByRole('dialog')
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Report' }))
+    await waitFor(() => expect(api.me.reportSuspiciousLogin).toHaveBeenCalledWith(103))
+    expect(await screen.findByText(/You already reported this sign-in — reference R-7/)).toBeInTheDocument()
+    expect(screen.queryByText(/Reported\. It is worth changing/)).toBeNull()
+    const next = (await screen.findByText('Protect your account?')).closest('[role="dialog"]')
+    expect(next).toHaveTextContent('You reported this sign-in before (reference: R-7)')
+    expect(next).not.toHaveTextContent('Your report has been sent')
+  })
+
   it('sayfa içi arama: yalnız görünen sayfayı süzer, kapsamı söyler; eşleşme yoksa dürüst boş durum', async () => {
     render(<MyAuditLog />)
     await screen.findAllByText('Signed in from Chrome on Windows')

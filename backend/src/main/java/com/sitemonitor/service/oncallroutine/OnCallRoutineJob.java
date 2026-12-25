@@ -335,6 +335,15 @@ public class OnCallRoutineJob {
                 log.warn("Nöbet devri değerlendirilemedi (takım {}): {}", c.teamId(), e.toString());
             }
         }
+        // Gün özeti (kanal) + yönetici bildirimi (2026-12-24, N-C): yalnız takım ayarı açıksa; kapanıştan SONRA (aynı tur)
+        for (TeamCtx c : ctxs) {
+            if (stopping()) break;
+            try {
+                notifier.dayNotices(c, now);
+            } catch (RuntimeException e) {
+                log.warn("Nöbet rutini gün bildirimleri değerlendirilemedi (takım {}): {}", c.teamId(), e.toString());
+            }
+        }
         return new int[] {reminders, closedDays, periods, handovers};
     }
 
@@ -399,8 +408,9 @@ public class OnCallRoutineJob {
     }
 
     /**
-     * Gün kapanışı (§5.4): etkinleşme gününden sonra, iş günü, gün sonunda duraklatılmamış / silinmemiş, ertesi gün 00:30
-     * sonrası. Tarama [bugün − 8, bugün − 1] ve — kalıcı işaret ({@code day_closed_through}) daha gerideyse — işaretin
+     * Gün kapanışı (§5.4): etkinleşme gününden sonra, iş günü, gün sonunda duraklatılmamış / silinmemiş, kapanma anı geçmiş
+     * ({@link #closeAt}: ertesi gün 00:30; gece yarısını geçen son vardiyada o vardiyanın bitişi + 30 dk).
+     * Tarama [bugün − 8, bugün − 1] ve — kalıcı işaret ({@code day_closed_through}) daha gerideyse — işaretin
      * ertesinden başlar (en çok {@link #MAX_CATCHUP_DAYS} gün): iş 8 günden uzun durduysa kaçan günler geç de olsa kapanır.
      * Bir gün fazladan geriye bakılır: kullanıcının yeniden açtığı geçmiş gün düzenleme penceresinden ÇIKTIĞI gün kapanır
      * ({@link #closeDue}). Rutin sonradan duraklatılsa ya da silinse de gün sonu onu ETKİN bulmuş gün kapanır (2026-12-11):
@@ -449,7 +459,7 @@ public class OnCallRoutineJob {
                     decided = true;
                 }
             } else {
-                decided = !stillPending(d, now, row);
+                decided = !stillPending(c, d, now, row);
             }
             if (contiguous && decided) decidedThrough = d;
             else contiguous = false;
@@ -464,10 +474,18 @@ public class OnCallRoutineJob {
         return n + closeOwed(c, state, now, budget);
     }
 
-    /** Kapanması henüz gelmemiş ama sonra kapanabilecek gün: ertesi gün 00:30 olmadı ya da yeniden açılmış ve düzenlenebilir. */
-    static boolean stillPending(LocalDate d, Instant now, DayRow row) {
-        if (now.isBefore(OnCallRoutineCalendar.at(d.plusDays(1), CLOSE_AFTER))) return true;
+    /**
+     * Kapanması henüz gelmemiş ama sonra kapanabilecek gün: kapanma anı ({@link OnCallRoutineService#dayCloseAt} — ertesi gün
+     * 00:30, gece yarısını geçen son vardiyada vardiya bitişi + 30 dk) gelmedi ya da yeniden açılmış ve düzenlenebilir.
+     */
+    static boolean stillPending(TeamCtx c, LocalDate d, Instant now, DayRow row) {
+        if (now.isBefore(closeAt(c, d))) return true;
         return reopenedAndEditable(row, d, OnCallRoutineCalendar.localDate(now));
+    }
+
+    /** Günün kapanma anı — tek kural {@link OnCallRoutineService#dayCloseAt} (takımın güncel şablonuyla). */
+    static Instant closeAt(TeamCtx c, LocalDate d) {
+        return OnCallRoutineService.dayCloseAt(c == null ? null : c.template(), d);
     }
 
     /**
@@ -517,7 +535,7 @@ public class OnCallRoutineJob {
                         break;
                     }
                     if (res == OnCallRoutineService.CloseResult.CLOSED) n++;
-                } else if (stillPending(d, now, row) && c.workday(d) && !c.inDeletedSpan(d)) {
+                } else if (stillPending(c, d, now, row) && c.workday(d) && !c.inDeletedSpan(d)) {
                     keepFrom = d;
                     break;
                 }
@@ -536,10 +554,10 @@ public class OnCallRoutineJob {
         return n;
     }
 
-    /** Borç günü kapatılmalı mı: iş günü, silinmiş dönemde değil, ertesi gün 00:30 sonrası, gün açık ve yeniden açılmış değil. */
+    /** Borç günü kapatılmalı mı: iş günü, silinmiş dönemde değil, kapanma anı ({@link #closeAt}) geçmiş, gün açık ve yeniden açılmış değil. */
     static boolean owedDue(TeamCtx c, LocalDate d, Instant now, DayRow row) {
         if (!c.workday(d) || c.inDeletedSpan(d)) return false;
-        if (now.isBefore(OnCallRoutineCalendar.at(d.plusDays(1), CLOSE_AFTER))) return false;
+        if (now.isBefore(closeAt(c, d))) return false;
         if (row != null && !OnCallRoutineCodes.DAY_OPEN.equals(row.status())) return false;
         return !reopenedAndEditable(row, d, OnCallRoutineCalendar.localDate(now));
     }
@@ -603,7 +621,7 @@ public class OnCallRoutineJob {
         if (!c.workday(d) || c.paused(d)) return false;
         // Rutinin silinmiş olduğu gün (2026-12-02): geri getirildikten sonra da MISSED / INCOMPLETE yapılmaz
         if (c.inDeletedSpan(d)) return false;
-        if (now.isBefore(OnCallRoutineCalendar.at(d.plusDays(1), CLOSE_AFTER))) return false;
+        if (now.isBefore(closeAt(c, d))) return false;
         if (row != null && !OnCallRoutineCodes.DAY_OPEN.equals(row.status())) return false;
         return !reopenedAndEditable(row, d, OnCallRoutineCalendar.localDate(now));
     }
@@ -752,7 +770,7 @@ public class OnCallRoutineJob {
 
     /**
      * Önceki devir dönemi son 24 saatte bittiyse: kapanma zamanı GELMİŞ günlerini kapat, özeti sakla, bildirimi gönder. Gün
-     * YALNIZ {@link #closeDue} doğruysa kapanır (ertesi gün 00:30 sonrası): devir saati gün başlangıcından geç olan rotasyonda
+     * YALNIZ {@link #closeDue} doğruysa kapanır (kapanma anı geçmiş — {@link #closeAt}): devir saati gün başlangıcından geç olan rotasyonda
      * (gün 09:00, devir Pazartesi 10:00) devir günü önceki döneme aittir ve devir anında hâlâ BUGÜN'dür — öğlen kapatılmaz,
      * görevleri MISSED olmaz, sonraki tamamlaması geç sayılmaz. Bitmemiş gün özete girmez ({@code OnCallRoutineService
      * .daySettled}); gün kapanışı onu ertesi gece kapatır.

@@ -71,4 +71,38 @@ class LoginIssueReportRepositoryTest {
         assertThat(repo.countMineByStatus("n12345")).singleElement()
                 .satisfies(r -> assertThat(((Number) r[1]).longValue()).isEqualTo(2L));
     }
+
+    private LoginIssueReport dispute(String user, String source, String ref, String at) {
+        LoginIssueReport r = new LoginIssueReport();
+        r.setReportedAt(at);
+        r.setMessage("m");
+        r.setStatus("OPEN");
+        r.setSource(source);
+        r.setUsername(user);
+        r.setLinkedReference(ref);
+        return repo.save(r);
+    }
+
+    @Test
+    @DisplayName("inceleme IA (2026-12-25): şüpheli giriş bildirimi — aynı satırın önceki kaydı bulunur (kullanıcı adı büyük/küçük harf duyarsız), saatlik sayım yalnız kendi 'audit#' kayıtlarını sayar")
+    void loginDisputeLookupAndHourlyCount() {
+        LoginIssueReport own = dispute("N12345", "USER_REPORT", "audit#42", "2026-12-25T10:00:00");
+        LoginIssueReport newer = dispute("N12345", "USER_REPORT", "audit#42", "2026-12-25T10:05:00");
+        dispute("N12345", "USER_REPORT", "audit#43", "2026-12-25T09:00:00");
+        dispute("N12345", "USER_REPORT", "audit#44", "2026-12-25T08:00:00");      // saat penceresinin dışında
+        dispute("N12345", "USER_REPORT", "LIR-2026-000001", "2026-12-25T10:10:00"); // çökme köprüsü, sayılmaz
+        dispute("N12345", "CLIENT_ERROR", "audit#45", "2026-12-25T10:10:00");    // başka kaynak, sayılmaz
+        dispute("N99999", "USER_REPORT", "audit#42", "2026-12-25T10:10:00");     // başka kullanıcı
+
+        List<Object[]> rows = repo.findLoginDisputeRefs("n12345", "audit#42", PageRequest.of(0, 1));
+        assertThat(rows).singleElement().satisfies(r -> {
+            assertThat(((Number) r[0]).longValue()).isEqualTo(newer.getId());
+            assertThat(r[1]).isEqualTo("2026-12-25T10:05:00");
+        });
+        assertThat(own.getId()).isLessThan(newer.getId());
+        assertThat(repo.findLoginDisputeRefs("n12345", "audit#99", PageRequest.of(0, 1))).isEmpty();
+
+        assertThat(repo.countLoginDisputesSince("n12345", "2026-12-25T09:00:00")).isEqualTo(3L);
+        assertThat(repo.countLoginDisputesSince("n99999", "2026-12-25T09:00:00")).isEqualTo(1L);
+    }
 }

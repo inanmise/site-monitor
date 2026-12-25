@@ -327,6 +327,11 @@ public class TechErrorApprovalService {
                         "There is already a pending approval request for this report. Wait for the PO's decision; you can resend the request after "
                                 + RESEND_AFTER.toMinutes() + " minutes, or at once if the report changes."));
             }
+            if ("APPROVED".equals(again.getApprovalState()) && again.getApprovalRev() != null && again.getApprovalRev() == againRev) {
+                throw new CodedConflictException("APPROVAL_ALREADY_APPROVED", Msg.t(
+                        "Bu rapor bu haliyle zaten onaylandı; yeniden onaya gönderilmez. Yöneticilere gönderilmediyse \"Yöneticilere gönder\" ile gönderin; içeriği değiştirirseniz yeniden onay istenir.",
+                        "This report has already been approved as it is, so it isn't sent for approval again. If it hasn't reached the executives, use \"Send to executives\"; changing the content asks for approval again."));
+            }
             throw new CodedConflictException("REPORT_CHANGED", Msg.t(
                     "Rapor siz onaya gönderirken değişti. Sayfayı yenileyip içeriği gördükten sonra yeniden onaya gönderin.",
                     "The report changed while you were submitting it. Reload the page, check the content and submit it again."));

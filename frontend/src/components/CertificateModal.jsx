@@ -525,7 +525,7 @@ export default function CertificateModal({ domain, alertLevel, onClose, initialD
         <TabsList variant="line" data-tour="cert-modal-tabs"
           className="hidden h-auto w-full flex-nowrap justify-start gap-x-0.5 gap-y-1 border-b bg-background pb-1 sm:sticky sm:top-0 sm:z-10 sm:flex group-data-[orientation=horizontal]/tabs:h-auto">
           {tabDefs.map((td) => (
-            <TabsTrigger key={td.value} value={td.value} className="flex-none gap-1.5">
+            <TabsTrigger key={td.value} value={td.value} className="flex-none gap-1.5 pointer-coarse:min-h-10 pointer-coarse:min-w-10">
               <SimpleTooltip content={wideTabs ? null : td.label}>
                 <span className="inline-flex items-center gap-1.5">
                   <td.Icon aria-hidden="true" className="size-3.5" />

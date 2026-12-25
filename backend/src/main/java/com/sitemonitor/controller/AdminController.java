@@ -86,6 +86,10 @@ public class AdminController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.service.reminder.ReminderService reminderService;
 
+    /** Takım panosu (Kişisel Panom P-A, 2026-12-25): takım silinince yayındaki pano onaydan sonra silinir. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.TeamDashboardService teamDashboardService;
+
     /**
      * Hatırlanan girişler (2026-10-22, hata avı AUTH-1 / AUTH-10) — kullanıcı silinince ve yönetici parolayı sıfırlayınca
      * token'lar silinir. Alan enjeksiyonu + isteğe bağlı: {@code @RequiredArgsConstructor} imzası değişmez.
@@ -4368,6 +4372,7 @@ public class AdminController {
         }
         if (onCallRoutineService != null) onCallRoutineService.deleteForTeam(id);   // kendi try'ı: hata = WARN, yetim kuralı temizler
         if (reminderService != null) reminderService.deleteForTeam(id);   // kendi try'ı: hata = WARN, yetim kuralı temizler
+        if (teamDashboardService != null) teamDashboardService.deleteForTeam(id);   // takım panosu (P-A): onaydan sonra, kendi işleminde
         int grantsRemoved = teamAccessGrants != null ? teamAccessGrants.deleteForTeam(id) : 0;   // sahibi ya da alıcısı bu takım
         if (grantsRemoved > 0) auditService.recordAction("TEAM_ACCESS_GRANT_DELETE", session, request, "TEAM", id.toString(),
                 com.sitemonitor.service.AuditDetail.of("cascade", "team_delete", "count", grantsRemoved));
@@ -4847,6 +4852,10 @@ public class AdminController {
         AppUser target = userRepo.findById(id)
                 .orElseThrow(() -> new NoSuchElementException("User not found: " + id));
         requireTeamScopedAdmin(session, target.getTeamId());
+        // 2026-12-25 (test boşluğu incelemesi): ADMIN / AUDIT hesabının rol / takım / org rol kilidini yalnız global
+        // yönetici kaldırır (düzenleme / silme / geçici parolayla aynı kural). Kapsamlı müdür ya da TEAM_ADMIN kilidi
+        // kaldırınca sonraki AD girişinde rol eşlemesi elle sabitlenmiş ADMIN rolünü düşürebiliyordu.
+        requireCanAdministerTarget(session, target);
         requirePerm(session, "users.crud", "edit");
         // Kilit kalkinca rol AD yonetimine doner; kaybolan gercek SABITLENMIS roldur.
         String detail = AuditDetail.of("username", target.getUsername(),
@@ -4864,6 +4873,10 @@ public class AdminController {
         AppUser target = userRepo.findById(id)
                 .orElseThrow(() -> new NoSuchElementException("User not found: " + id));
         requireTeamScopedAdmin(session, target.getTeamId());
+        // 2026-12-25 (test boşluğu incelemesi): ADMIN / AUDIT hesabının rol / takım / org rol kilidini yalnız global
+        // yönetici kaldırır (düzenleme / silme / geçici parolayla aynı kural). Kapsamlı müdür ya da TEAM_ADMIN kilidi
+        // kaldırınca sonraki AD girişinde rol eşlemesi elle sabitlenmiş ADMIN rolünü düşürebiliyordu.
+        requireCanAdministerTarget(session, target);
         requirePerm(session, "users.crud", "edit");
         // Kilit kalkınca takımlar AD yönetimine döner; kaybolan gerçek SABİTLENMİŞ üyelik kümesidir.
         String detail = AuditDetail.of("username", target.getUsername(),
@@ -4931,6 +4944,10 @@ public class AdminController {
         AppUser target = userRepo.findById(id)
                 .orElseThrow(() -> new NoSuchElementException("User not found: " + id));
         requireTeamScopedAdmin(session, target.getTeamId());
+        // 2026-12-25 (test boşluğu incelemesi): ADMIN / AUDIT hesabının rol / takım / org rol kilidini yalnız global
+        // yönetici kaldırır (düzenleme / silme / geçici parolayla aynı kural). Kapsamlı müdür ya da TEAM_ADMIN kilidi
+        // kaldırınca sonraki AD girişinde rol eşlemesi elle sabitlenmiş ADMIN rolünü düşürebiliyordu.
+        requireCanAdministerTarget(session, target);
         requirePerm(session, "users.crud", "edit");
         String detail = AuditDetail.of("username", target.getUsername(),
                 "org_role_before", target.getOrgRole());

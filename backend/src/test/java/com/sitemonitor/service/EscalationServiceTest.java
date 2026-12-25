@@ -3565,6 +3565,38 @@ class EscalationServiceTest {
     }
 
     @Test
+    @DisplayName("Açılış telafisi: negatif alan-adları-arası bekleme döngüyü kesmez — kaçırılan İKİ bildirim de gider")
+    void catchUp_negativeInterDomainDelay_sendsEveryMissedNotification() {
+        com.sitemonitor.model.SmtpSettings broken = new com.sitemonitor.model.SmtpSettings();
+        broken.setInterDomainDelayMs(-5);   // Ayarlar ekranı alanı doğrulamıyor
+        when(smtpSettings.getOrDefaults()).thenReturn(broken);
+        teamsAandB();
+        AlertEvent first = stampedCertAlert("catchup-a.example.com", "CRITICAL", 5);
+        AlertEvent second = stampedCertAlert("catchup-b.example.com", "CRITICAL", 5);
+        second.setId(901L);
+        String stale = ISO.format(Instant.now().minus(25, ChronoUnit.HOURS));
+        first.setLastReAlertAt(stale);
+        second.setLastReAlertAt(stale);
+        when(alertEventRepo.findByResolvedFalseAndAcknowledgedFalseOrderByCreatedAtDesc()).thenReturn(List.of(first, second));
+        when(alertEventRepo.findById(900L)).thenReturn(Optional.of(first));
+        when(alertEventRepo.findById(901L)).thenReturn(Optional.of(second));
+        when(alertEventRepo.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        service.catchUpMissedDailyAlerts();
+
+        verify(emailService, times(2)).sendAlert(any(String[].class), contains("[RE-ALERT]"), anyString(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Alan-adları-arası bekleme sınırları: boş 3 sn, negatif 0, üst sınır 1 dk")
+    void interDomainDelay_isClamped() {
+        assertThat(EscalationService.clampInterDomainDelay(null)).isEqualTo(3000L);
+        assertThat(EscalationService.clampInterDomainDelay(-1)).isZero();
+        assertThat(EscalationService.clampInterDomainDelay(250)).isEqualTo(250L);
+        assertThat(EscalationService.clampInterDomainDelay(Integer.MAX_VALUE)).isEqualTo(EscalationService.MAX_INTER_DOMAIN_DELAY_MS);
+    }
+
+    @Test
     @DisplayName("E11: KRİTİK (5 gün) alarmın re-alert vakti geçici timeout'a denk gelirse ERTELENİR — olayın hiçbir alanı değişmez")
     void reAlert_transientError_onVerifiedCriticalAlert_isPostponedUntouched() {
         String domain = "flaky-critical.example.com";

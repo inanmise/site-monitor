@@ -7,7 +7,7 @@ import TeamBadge from '../ui/TeamBadge.jsx'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { cn } from '@/lib/utils'
-import { LEVEL_TONE, dayText, fmtDuration, isInfoOnly, itemTime, kindMeta, relativeTime, toMs } from './inboxModel.js'
+import { LEVEL_TONE, dayText, fmtDuration, isInfoOnly, itemTime, kindMeta, relativeTime, routineCountText, toMs } from './inboxModel.js'
 import { alertTypeLabel } from '../../utils/alertTypeMeta.js'
 
 /** Görev satırının alt türü okunur metne (2026-12-03, D1): iletilen alarm türü etiketi, nöbet yer değişimi, rapor dönemi. */
@@ -17,6 +17,8 @@ function taskSub(it, t) {
   if (it.kind === 'approval_pending') return it.sub ? t('inbox.reportPeriod', it.sub) : null
   // Hatırlatmanın `sub`'ı bitiş GÜNÜ (yyyy-MM-dd) — zaman çizgisinde biçimlenmiş yazılır, özette ham ISO gösterilmez
   if (it.kind === 'reminder_due') return null
+  // Nöbet rutini: `sub` bana atanmış bekleyen görev SAYISI
+  if (it.kind === 'routine_assigned') return routineCountText(it.sub, t)
   return it.sub
 }
 
@@ -70,6 +72,9 @@ export default function InboxRow({ it, unread, dismissed = false, history = fals
     // `at` UTC anıdır (…Z): ilk 10 karakteri İstanbul gününden bir gün geri olabilir (23:30 → önceki gün). Gün sunucunun
     // İstanbul günüdür (`sub`, 2026-12-24 düzeltmesi).
     parts.push(t('inbox.dueOn', dayText(it.sub, locale)))
+  } else if (it.kind === 'routine_assigned' && dayText(at, locale)) {
+    // `at` rutin GÜNÜDÜR (yyyy-MM-ddT00:00:00) — saat yazılmaz
+    parts.push(t('inbox.routineDay', dayText(at, locale)))
   } else if (it.kind === 'action_overdue' && dayText(at, locale)) {
     parts.push(t('inbox.dueOn', dayText(at, locale)))
   } else if (at) {

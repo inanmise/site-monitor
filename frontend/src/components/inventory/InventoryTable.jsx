@@ -23,6 +23,7 @@ import { Avatar, AvatarFallback, AvatarGroup } from '@/components/shadcn/avatar'
 import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table'
 import { cn } from '@/lib/utils'
+import { CHIP_TOUCH_HIT, CHIP_ROW_TOUCH_GAP } from '../ui/chipTouch.js'
 import { expiredAgoText, expiresInText } from '../../utils/dayPhrases.js'
 import ManualCertBadge from '../manualcert/ManualCertBadge.jsx'
 import { isManualCert } from '../manualcert/manualCertModel.js'
@@ -184,7 +185,7 @@ export function ContactsCell({ r, t }) {
 export function TagChip({ tag, onClick }) {
   return (
     <Button type="button" variant="outline" size="xs" data-inv-tag={tag} onClick={(e) => { e.stopPropagation(); onClick?.(e) }}
-      className="h-auto rounded-full px-1.5 py-px text-[.74em] font-normal text-muted-foreground shadow-none hover:border-primary hover:bg-transparent hover:text-primary dark:hover:bg-transparent">
+      className={cn('h-auto rounded-full px-1.5 py-px text-[.74em] font-normal text-muted-foreground shadow-none hover:border-primary hover:bg-transparent hover:text-primary dark:hover:bg-transparent', CHIP_TOUCH_HIT)}>
       {tag}
     </Button>
   )
@@ -194,7 +195,7 @@ export function TagChip({ tag, onClick }) {
 export function GroupChip({ name, onClick }) {
   return (
     <Button type="button" variant="outline" size="xs" data-inv-group={name} onClick={(e) => { e.stopPropagation(); onClick?.(e) }}
-      className="h-auto gap-1 rounded-full px-1.5 py-px text-[.74em] font-medium text-foreground shadow-none hover:border-primary hover:bg-transparent hover:text-primary dark:hover:bg-transparent has-[>svg]:px-1.5">
+      className={cn('h-auto gap-1 rounded-full px-1.5 py-px text-[.74em] font-medium text-foreground shadow-none hover:border-primary hover:bg-transparent hover:text-primary dark:hover:bg-transparent has-[>svg]:px-1.5', CHIP_TOUCH_HIT)}>
       <FolderOpen aria-hidden="true" className="size-3" />{name}
     </Button>
   )
@@ -382,7 +383,7 @@ export default function InventoryTable({
                       sarar (Button `inline`), nokta yalnız kalmaz, sütun bitişik sütunlara binmez */}
                   <div className="flex w-max max-w-[15rem] min-w-[12rem] items-start gap-2">
                     <StatusDot r={r} className="mt-[.45em]" />
-                    <div className="flex min-w-0 flex-1 flex-col gap-0.5 whitespace-normal">
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5 whitespace-normal pointer-coarse:gap-2">
                       <span className="min-w-0">
                         <Button type="button" variant="link" data-inv-domain="true" onClick={(e) => { e.stopPropagation(); onShow(r) }}
                           className="inline h-auto p-0 text-left leading-snug font-bold break-all whitespace-normal text-foreground hover:text-primary">
@@ -393,7 +394,7 @@ export default function InventoryTable({
                       </span>
                       {!compact && r.description && <span className="truncate text-[.8em] text-muted-foreground" title={r.description}>{r.description}</span>}
                       {((!show('group') && r.group_name) || (!show('tags') && r.tags)) && (
-                        <span className="flex flex-wrap gap-1">
+                        <span className={cn('flex flex-wrap gap-1', CHIP_ROW_TOUCH_GAP)}>
                           {!show('group') && r.group_name && <GroupChip name={r.group_name} onClick={() => onGroupClick?.(r.group_name)} />}
                           {!show('tags') && tagList(r).slice(0, 3).map((tag) => <TagChip key={tag} tag={tag} onClick={() => onTagClick(tag)} />)}
                         </span>
@@ -425,7 +426,7 @@ export default function InventoryTable({
                 {show('flags') && <TableCell className={cellCls}><FlagCluster r={r} t={t} compact={compact} /></TableCell>}
                 {show('domain_exp') && <TableCell className={cn(dim, 'whitespace-nowrap')}>{r.domain_expiry ? <span className={cn('font-bold', dexp != null && dexp <= 30 && 'text-amber-700 dark:text-amber-400')}>{formatDateOnly(r.domain_expiry)}{r.domain_registrar ? ` · ${r.domain_registrar}` : ''}</span> : '—'}</TableCell>}
                 {show('interval') && <TableCell className={cn(dim, 'whitespace-nowrap')}>{r.check_interval_hours ? t('inv.intervalHours', r.check_interval_hours) : t('inv.intervalInherit')}</TableCell>}
-                {show('tags') && <TableCell className={cellCls} onClick={stop}><span className="flex flex-wrap gap-1">{r.tags ? tagList(r).map((tag) => <TagChip key={tag} tag={tag} onClick={() => onTagClick(tag)} />) : '—'}</span></TableCell>}
+                {show('tags') && <TableCell className={cellCls} onClick={stop}><span className={cn('flex flex-wrap gap-1', CHIP_ROW_TOUCH_GAP)}>{r.tags ? tagList(r).map((tag) => <TagChip key={tag} tag={tag} onClick={() => onTagClick(tag)} />) : '—'}</span></TableCell>}
                 {show('platform') && <TableCell className={cellCls}>{r.platform ? <span className="whitespace-nowrap" title={r.platform_detail || ''}>{platformLabel(r.platform, platformNames)}{r.platform_detail ? <span className="text-muted-foreground"> · {r.platform_detail}</span> : null}</span> : <span className="text-muted-foreground">—</span>}</TableCell>}
                 {show('updated') && <TableCell className={cn(dim, 'whitespace-nowrap')}>{r.updated_at ? formatDate(r.updated_at) : '—'}{r.updated_by_name ? <span> · {r.updated_by_name}</span> : null}</TableCell>}
                 <TableCell className={cellCls} onClick={stop}>

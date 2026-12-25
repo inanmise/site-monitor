@@ -687,7 +687,9 @@ class OnCallRoutineServiceH2Test {
         });
         for (String t : OnCallRoutineTestRig.TABLES) {
             if (!t.equals("oncall_routine_problem_images") && !t.equals("oncall_routine_notices")
-                    && !t.equals("oncall_routine_item_images")) {
+                    && !t.equals("oncall_routine_item_images")
+                    // vardiya notu yalnız vardiyalı şablonda yazılır (OnCallRoutineShiftsH2Test.shiftNoteDeletedWithTeam)
+                    && !t.equals("oncall_routine_shift_notes")) {
                 assertThat(rig.count(t)).as(t).isPositive();
             }
         }

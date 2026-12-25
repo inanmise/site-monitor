@@ -48,7 +48,7 @@ describe('açık / kapalı', () => {
     renderOpen()
     expect($('or-guide').dataset.open).toBe('true')
     expect($$('or-guide-section').map((s) => s.dataset.section)).toEqual(GUIDE_SECTIONS.map((s) => s.id))
-    expect(GUIDE_SECTIONS).toHaveLength(12)
+    expect(GUIDE_SECTIONS).toHaveLength(13)
     expect($$('or-guide-trigger').map((b) => b.getAttribute('aria-expanded'))).toEqual(
       GUIDE_SECTIONS.map((_, i) => (i === 0 ? 'true' : 'false')))
     expect(screen.getByText(TR['or.guide.s.who.1'])).toBeInTheDocument()
@@ -149,6 +149,25 @@ describe('metin', () => {
       expect(dict['or.guide.s.problems.2']).toContain(num('SLA_NOTICE_WINDOW_HOURS'))
       expect(dict['or.guide.s.problems.3']).toContain(num('RECURRING_DEFAULT_COUNT'))
       expect(dict['or.guide.s.problems.3']).toContain(num('RECURRING_DEFAULT_DAYS'))
+    }
+  })
+
+  it('vardiyalar: en çok vardiya, devir notu sınırı ve hatırlatma öne alması Java kaynağıyla aynı', () => {
+    const codes = readJavaMain('service/oncallroutine/OnCallRoutineCodes.java')
+    const tpl = readJavaMain('service/oncallroutine/OnCallRoutineTemplate.java')
+    const maxShifts = tpl.match(/MAX_SHIFTS\s*=\s*(\d+)/)[1]
+    const noteMax = codes.match(/SHIFT_NOTE_MAX\s*=\s*(\d+)/)[1]
+    const lead = codes.match(/SHIFT_REMINDER_LEAD\s*=\s*java\.time\.Duration\.ofMinutes\((\d+)\)/)[1]
+    const grace = codes.match(/SHIFT_CLOSE_GRACE\s*=\s*java\.time\.Duration\.ofMinutes\((\d+)\)/)[1]
+    const close = JOB_SRC.match(/CLOSE_AFTER = LocalTime\.of\((\d+), (\d+)\)/)
+    const hm = `${close[1].padStart(2, '0')}:${close[2].padStart(2, '0')}`
+    for (const dict of [TR, EN]) {
+      expect(dict['or.guide.s.shifts.1']).toContain(maxShifts)
+      expect(dict['or.guide.s.shifts.4']).toContain(noteMax)
+      expect(dict['or.guide.s.shifts.4']).toContain(lead)
+      // gün kapanışı: max(ertesi gün CLOSE_AFTER, son vardiya bitişi + SHIFT_CLOSE_GRACE) — OnCallRoutineService.dayCloseAt
+      expect(dict['or.guide.s.shifts.2']).toContain(hm)
+      expect(dict['or.guide.s.shifts.2']).toContain(grace)
     }
   })
 

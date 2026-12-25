@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from './test-utils.jsx'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, waitFor, act } from './test-utils.jsx'
+import { restoreRealTimers } from './helpers/fakeTimers.js'
 import Login from '../pages/Login.jsx'
 
 const { withApiFallback } = await vi.hoisted(() => import('./apiMock.js'))
@@ -90,5 +91,36 @@ describe('Login — sistem bakımı kartı', () => {
     await waitFor(() => expect(document.querySelector('[data-slot="login-maintenance"]')).toHaveAttribute('data-state', 'completed'))
     expect(document.querySelector('[data-slot="login-maintenance"]')).toHaveTextContent(/Planned maintenance is complete/)
     expect(document.querySelector('[data-slot="login-maintenance"]')).not.toHaveTextContent(/closed for system maintenance/)
+  })
+})
+
+// 2026-12-25 (uçtan uca inceleme, ön yüz): bakım durumu düz setInterval ile yoklanıyordu — gizli sekmede açık kalan
+// giriş sayfası dakikada bir istek atmaya devam ediyordu. Artık istatistiklerle aynı görünürlük-farkındalıklı yoklama.
+describe('Login — bakım yoklaması gizli sekmede durur', () => {
+  const setHidden = (hidden) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+  beforeEach(() => {
+    vi.clearAllMocks(); localStorage.clear()
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+  })
+  afterEach(() => {
+    restoreRealTimers()
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+  })
+
+  it('gizliyken istek yok; görünür olunca bir kez tazeler', async () => {
+    vi.useFakeTimers()
+    api.getSystemMaintenanceStatus.mockResolvedValue({ success: true, data: { state: 'none' } })
+    render(<Login onLogin={() => {}} />)
+    await act(async () => {})
+    expect(api.getSystemMaintenanceStatus).toHaveBeenCalledTimes(1)
+    act(() => { setHidden(true) })
+    await act(async () => { vi.advanceTimersByTime(5 * 60_000) })
+    expect(api.getSystemMaintenanceStatus).toHaveBeenCalledTimes(1)
+    act(() => { setHidden(false) })
+    await act(async () => {})
+    expect(api.getSystemMaintenanceStatus).toHaveBeenCalledTimes(2)
   })
 })

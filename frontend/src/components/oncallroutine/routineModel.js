@@ -25,6 +25,11 @@ export const SKIP_REASON_MAX = 300
 /** Not sınırları (sunucu). */
 export const ITEM_NOTE_MAX = 1000
 export const DAY_NOTE_MAX = 4000
+/** Vardiya devir notu (N-C; sunucu `OnCallRoutineCodes.SHIFT_NOTE_MAX`) ve görev atama / devralma notu. */
+export const SHIFT_NOTE_MAX = 500
+/** Görev atamasının kaynağı (N-C; sunucu `OnCallRoutineCodes.ASSIGNEE_DAY` / `ASSIGNEE_TEMPLATE`, küçük harf). */
+export const ASSIGNEE_SOURCE_DAY = 'day'
+export const ASSIGNEE_SOURCE_TEMPLATE = 'template'
 export const PROBLEM_NOTE_MIN = 3
 export const PROBLEM_NOTE_MAX = 4000
 export const MAX_IMAGES_PER_PROBLEM = 4
@@ -307,8 +312,11 @@ export function sameItem(a, b) {
   if (a === b) return true
   if (!a || !b || a.optimistic) return false
   const keys = ['state', 'state_by_name', 'state_at', 'skip_reason', 'note', 'note_version', 'version', 'problems_open',
-    'title', 'description', 'removed', 'snapshot_differs', 'item_id', 'window_from', 'window_to', 'due_day', 'required']
+    'title', 'description', 'removed', 'snapshot_differs', 'item_id', 'window_from', 'window_to', 'due_day', 'required', 'shift_id',
+    'assignee_cleared']
   for (const k of keys) if ((a[k] ?? null) !== (b[k] ?? null)) return false
+  // N-C: atanan kişi (gün atamasında sürüm artmayabilir)
+  if (JSON.stringify(a.assignee ?? null) !== JSON.stringify(b.assignee ?? null)) return false
   // Kalite alanları (paket A): adım / onay / kanıt değişimi sürümü artırmadan gelebilir
   for (const k of QUALITY_SCALARS) if ((a[k] ?? null) !== (b[k] ?? null)) return false
   for (const k of QUALITY_OBJECTS) if (JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null)) return false
@@ -564,6 +572,7 @@ export const ERROR_CODES = Object.freeze([
   'RATE_LIMITED', 'VALIDATION_FAILED', 'ROUTINE_DELETED', 'ROUTINE_NOT_DELETED', 'SHARE_SOURCE_NOT_FOUND', 'SHARE_NO_RECIPIENT',
   'COMMENT_NOT_FOUND', 'MESSAGE_TEMPLATES_MANAGER_ONLY', 'EVIDENCE_REQUIRED', 'VERIFY_NOT_MET', 'VERIFY_UNAVAILABLE',
   'APPROVAL_SAME_PERSON', 'APPROVAL_NOT_ALLOWED', 'APPROVAL_NOT_NEEDED', 'STEP_NOT_FOUND', 'ITEM_IMAGE_LIMIT',
+  'SHIFT_NOT_FOUND', 'SHIFT_NOTE_NOT_ALLOWED',
 ])
 
 /** Olay geçmişi türleri (§2.9) — her biri `or.ev.<TÜR>` metnine sahiptir. */
@@ -573,7 +582,7 @@ export const EVENT_KINDS = Object.freeze([
   'DAY_NOTE', 'DAY_CLOSE', 'HANDOVER_NOTE', 'HANDOVER_ACK', 'TAKEOVER', 'TAKEOVER_CLEAR', 'ROUTINE_DELETE',
   'ROUTINE_RESTORE', 'ROUTINE_START_FRESH', 'SHARE', 'PROBLEM_ASSIGN', 'PROBLEM_COMMENT', 'PROBLEM_COMMENT_DELETE',
   'ITEM_APPROVED', 'ITEM_UNAPPROVED', 'ITEM_IMAGE',
-  'PROBLEM_LINK',
+  'PROBLEM_LINK', 'SHIFT_NOTE', 'TASK_ASSIGN',
 ])
 
 /** Canlı sayaç anahtarları (§6, sunucu `OnCallRoutineSignals.KEYS` sırası). */
@@ -582,7 +591,7 @@ export const SIGNAL_KEYS = Object.freeze([
 ])
 
 /** Sorumlunun kaynak kodları. */
-export const RESPONSIBLE_SOURCES = Object.freeze(['SCHEDULE', 'OVERRIDE', 'TAKEOVER_DAY', 'TAKEOVER_WEEK', 'NONE'])
+export const RESPONSIBLE_SOURCES = Object.freeze(['SCHEDULE', 'OVERRIDE', 'TAKEOVER_DAY', 'TAKEOVER_WEEK', 'NONE', 'TAKEOVER_SHIFT'])
 
 /** Sunucu hata metni yoksa / ham kodsa kullanılacak çeviri anahtarı. */
 export function errorKey(code) {

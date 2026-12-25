@@ -147,6 +147,22 @@ describe('Görsel paneli', () => {
     expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument()
   })
 
+  it('sessiz yeniden okuma düşerse uyarı bandı çıkar, görseller kalır; bandın "Tekrar dene"si dokunmatikte ≥ 40 px (inceleme 2026-12-25)', async () => {
+    render(<ImagesPanelPage reportId="100" />)
+    await screen.findByRole('heading', { level: 1 })
+    te().report.mockRejectedValueOnce(new Error('Sunucuya ulaşılamadı; bağlantınızı kontrol edin.'))
+    other.postMessage({ reportId: '100', kind: KIND_REPORT, from: 'w-main' })
+    // Bant başlığından bulunur (düğmenin kendi kancasına güvenmeden): düzeltme öncesi düğme vardı ama 32 px kalıyordu
+    const banner = (await screen.findByText(/Sayfa yenilenemedi; son okunan hâli görüyorsunuz/)).closest('[data-slot="alert"]')
+    const retry = within(banner).getByRole('button', { name: 'Tekrar dene' })
+    expect(screen.getByText('Sunucuya ulaşılamadı; bağlantınızı kontrol edin.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument()
+    // 768 px dokunmatik tablette bant düğmesi (shadcn sm = 32 px) 40 px'e çıkar
+    expect(retry.className).toMatch(/pointer-coarse:min-h-10/)
+    fireEvent.click(retry)
+    await waitFor(() => expect(screen.queryByText(/Sayfa yenilenemedi; son okunan hâli görüyorsunuz/)).toBeNull())
+  })
+
   it('görsel bölümü olmayan şablon: boş durum (neden + ne yapılacağı)', async () => {
     te().report.mockResolvedValue(reportResponse({ template: { ...TEMPLATE, sections: TEMPLATE.sections.filter((s) => s.kind !== 'images') } }))
     render(<ImagesPanelPage reportId="100" />)

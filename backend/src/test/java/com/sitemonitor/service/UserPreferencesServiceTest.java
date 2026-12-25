@@ -1,5 +1,6 @@
 package com.sitemonitor.service;
 
+import com.sitemonitor.config.GlobalExceptionHandler;
 import com.sitemonitor.model.UserPreference;
 import com.sitemonitor.repository.UserPreferenceRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -382,6 +383,179 @@ class UserPreferencesServiceTest {
         List<Object> many = new ArrayList<>(widgets);
         many.add(map("id", "extra", "type", "activity", "size", "sm"));
         assertThatThrownBy(() -> service.merge(3L, map("dashboard", map("widgets", many)))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    // ── P-A birden çok pano (2026-12-25) ──────────────────────────────────────────────────────────────────────────
+
+    private static Map<String, Object> board(String id, String name, Object... widgetTypes) {
+        List<Object> ws = new ArrayList<>();
+        for (int i = 0; i < widgetTypes.length; i++) ws.add(map("id", "x" + i, "type", widgetTypes[i], "size", "sm"));
+        return map("id", id, "name", name, "widgets", ws);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> boardsOf(Map<String, Object> d) {
+        return (List<Map<String, Object>>) d.get("dashboards");
+    }
+
+    @Test
+    @DisplayName("P-A: ek panolar belgenin İÇİNDE saklanır; ad / etkin sekme / kimlik kuralları; geçersiz ek pano düşer, 400 değil")
+    void multipleDashboardsNormalizer() {
+        var main = List.<Object>of(map("id", "w1", "type", "alerts_open", "size", "md"));
+        var d = savedDashboard(map("widgets", main, "name", "  Panom  ", "active", "ops",
+                "dashboards", List.of(board("ops", "Operasyon", "storms"), board("main", "Ana kopya", "oncall"),
+                        board("team-5", "Takım öneki", "oncall"), board("ops", "Tekrar", "oncall"),
+                        board("BAD id", "Kötü kimlik", "oncall"), board("noname", "   ", "oncall"),
+                        board("bidi", "Ad\u202E", "oncall"), board("toolong", "x".repeat(41), "oncall"),
+                        map("id", "badw", "name", "Kötü kutu", "widgets", List.of(map("id", "W 1", "type", "x", "size", "md"))),
+                        board("emoji", "😀".repeat(40), "activity"))));
+        assertThat(d).containsEntry("name", "Panom").containsEntry("active", "ops");
+        assertThat(widgetsOf(d)).hasSize(1);
+        assertThat(boardsOf(d)).extracting(b -> b.get("id")).containsExactly("ops", "emoji");
+        assertThat(boardsOf(d).get(0)).containsEntry("name", "Operasyon").containsEntry("v", 1);
+        assertThat((List<?>) boardsOf(d).get(0).get("widgets")).hasSize(1);
+        // known saklanmaz; geçersiz etkin sekme yok sayılır
+        var d2 = savedDashboard(map("widgets", main, "active", "BAD ID", "known", List.of("ops", "emoji"), "dashboards", List.of()));
+        assertThat(d2).doesNotContainKeys("active", "known", "dashboards");
+        // İlk panonun kutu kuralı bugünkü gibi 400 verir
+        assertThatThrownBy(() -> savedDashboard(map("widgets", List.of(map("id", "W 1", "type", "x", "size", "md")),
+                "dashboards", List.of(board("ops", "Operasyon", "storms"))))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("P-A: en çok 8 pano (ilk + 7 ek) — fazlası düşer")
+    void multipleDashboardsCap() {
+        List<Object> many = new ArrayList<>();
+        for (int i = 0; i < 10; i++) many.add(board("b" + i, "Pano " + i, "activity"));
+        var d = savedDashboard(map("widgets", List.of(), "dashboards", many));
+        assertThat(boardsOf(d)).hasSize(UserPreferencesService.MAX_DASHBOARDS - 1);
+        assertThat(boardsOf(d)).extracting(b -> b.get("id")).containsExactly("b0", "b1", "b2", "b3", "b4", "b5", "b6");
+    }
+
+    @Test
+    @DisplayName("P-A: eski istemci (dashboards anahtarı yok) ek panoları, adı ve etkin sekmeyi korur; null ilk panoyu sıfırlar, ek panolar kalır")
+    void oldClientKeepsExtraDashboards() {
+        var main = List.<Object>of(map("id", "w1", "type", "alerts_open", "size", "md"));
+        savedDashboard(map("widgets", main, "name", "Panom", "active", "ops",
+                "dashboards", List.of(board("ops", "Operasyon", "storms"))));
+        // eski istemci yalnız ilk panoyu yazar
+        var d = savedDashboard(map("widgets", List.of(map("id", "w9", "type", "oncall", "size", "sm"))));
+        assertThat(widgetsOf(d)).extracting(w -> w.get("id")).containsExactly("w9");
+        assertThat(d).containsEntry("name", "Panom").containsEntry("active", "ops");
+        assertThat(boardsOf(d)).extracting(b -> b.get("id")).containsExactly("ops");
+        // null = ilk panoyu varsayılana döndür, ek panolar kalır (widgets alanı yok)
+        var r = service.merge(3L, map("dashboard", null));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> afterReset = (Map<String, Object>) r.prefs().get("dashboard");
+        assertThat(afterReset).doesNotContainKey("widgets").containsEntry("name", "Panom");
+        assertThat(boardsOf(afterReset)).extracting(b -> b.get("id")).containsExactly("ops");
+        // ek pano yokken null anahtarı siler (bugünkü davranış); bilinen pano (known) bilerek silinir
+        savedDashboard(map("widgets", main, "dashboards", List.of(), "known", List.of("ops")));
+        assertThat(service.merge(3L, map("dashboard", null)).prefs()).doesNotContainKey("dashboard");
+    }
+
+    @Test
+    @DisplayName("P-A: eski kopyadan yapılan kayıt başka sekmenin eklediği panoyu silmez (known); bilerek silinen pano gider")
+    void staleSaveNeverDropsDashboard() {
+        var main = List.<Object>of(map("id", "w1", "type", "alerts_open", "size", "md"));
+        // A sekmesi "ops" ekler
+        savedDashboard(map("widgets", main, "dashboards", List.of(board("ops", "Operasyon", "storms")), "known", List.of()));
+        // B sekmesi "ops"u hiç görmedi, "sec" ekliyor (known boş) → ops korunur, sona eklenir
+        var d = savedDashboard(map("widgets", main, "dashboards", List.of(board("sec", "Güvenlik", "activity")), "known", List.of()));
+        assertThat(boardsOf(d)).extracting(b -> b.get("id")).containsExactly("sec", "ops");
+        // A sekmesi ops'u biliyor ve siliyor (known içinde) → gerçekten gider
+        var d2 = savedDashboard(map("widgets", main, "dashboards", List.of(board("sec", "Güvenlik", "activity")),
+                "known", List.of("sec", "ops")));
+        assertThat(boardsOf(d2)).extracting(b -> b.get("id")).containsExactly("sec");
+        // known biçim dışı kimlikleri yok sayar
+        var d3 = savedDashboard(map("widgets", main, "dashboards", List.of(), "known", List.of("BAD ID", 7)));
+        assertThat(boardsOf(d3)).extracting(b -> b.get("id")).containsExactly("sec");
+    }
+
+    @Test
+    @DisplayName("P-A: ilk pano varsayılan düzende (widgets yok) + ek pano listesi kabul edilir; ek pano da kalmazsa belge silinir")
+    void mainDefaultWithExtras() {
+        var d = savedDashboard(map("name", "Panom", "dashboards", List.of(board("ops", "Operasyon", "storms")), "known", List.of()));
+        assertThat(d).doesNotContainKey("widgets").containsEntry("name", "Panom");
+        assertThat(boardsOf(d)).extracting(b -> b.get("id")).containsExactly("ops");
+        // son ek pano bilerek silinir ve ilk pano varsayılanda → belge yok
+        assertThat(service.merge(3L, map("dashboard", map("dashboards", List.of(), "known", List.of("ops")))).prefs())
+                .doesNotContainKey("dashboard");
+        // ek pano listesi olmadan widgets bugünkü gibi zorunlu
+        assertThatThrownBy(() -> savedDashboard(map("name", "Panom"))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("P-A inceleme: yamadaki GEÇERSİZ ek pano (ad / kutu) saklı kopyasıyla korunur — known'da olsa da silinmez; saklıda yoksa düşer")
+    void invalidPatchBoardKeepsStoredCopy() {
+        var main = List.<Object>of(map("id", "w1", "type", "alerts_open", "size", "md"));
+        savedDashboard(map("widgets", main, "dashboards", List.of(board("ops", "Operasyon", "storms"), board("sec", "Güvenlik", "activity")),
+                "known", List.of()));
+        // ops'un gövdesi bozuk, sec'in adı bozuk, yeni "neo" bozuk; istemci hepsini biliyor (known) → ops ve sec saklı kopyayla kalır
+        var d = savedDashboard(map("widgets", main, "known", List.of("ops", "sec", "neo"), "dashboards", List.of(
+                map("id", "ops", "name", "Operasyon 2", "widgets", List.of(map("id", "W 1", "type", "x", "size", "md"))),
+                board("sec", "   ", "oncall"),
+                map("id", "neo", "name", "Yeni", "widgets", "bozuk"))));
+        assertThat(boardsOf(d)).extracting(b -> b.get("id")).containsExactly("ops", "sec");
+        assertThat(boardsOf(d).get(0)).containsEntry("name", "Operasyon");
+        assertThat(widgetsOf(boardsOf(d).get(0))).extracting(w -> w.get("type")).containsExactly("storms");
+        assertThat(boardsOf(d).get(1)).containsEntry("name", "Güvenlik");
+        // geçerli yama saklı kopyanın yerine geçer (yedek yalnız geçersiz girdide)
+        var d2 = savedDashboard(map("widgets", main, "known", List.of("ops", "sec"), "dashboards", List.of(
+                board("ops", "Operasyon 3", "oncall"), board("sec", "Güvenlik", "activity"))));
+        assertThat(boardsOf(d2).get(0)).containsEntry("name", "Operasyon 3");
+        // saf normalleştirici: yedeksiz çağrı bugünkü gibi düşürür
+        assertThat(UserPreferencesService.normalizeExtraDashboards(List.of(board("ops", "   ", "oncall")))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("P-A inceleme: saklı ek panolar geri eklenince 64 KB aşılırsa kararlı kodlu 400 (PREFERENCES_TOO_LARGE); belge değişmez")
+    void tooLargeAfterStoredReAddIsCoded() {
+        List<Object> full = new ArrayList<>();
+        full.add(map("id", "n0", "type", "note", "size", "md", "note", "ş".repeat(1000)));
+        for (int i = 1; i < 24; i++) {
+            full.add(map("id", "w" + i, "type", "stat_alarms_critical", "size", "sm", "style", "stat",
+                    "title", "😀".repeat(60), "scope", map("team_ids", List.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), "types", List.of("http"))));
+        }
+        List<Object> tabA = new ArrayList<>();
+        for (int i = 0; i < 3; i++) tabA.add(map("id", "a" + i, "name", "A " + i, "widgets", full));
+        savedDashboard(map("widgets", full, "dashboards", tabA, "known", List.of()));
+        String before = db.get(3L).getPrefs();
+        // B sekmesi A'nın panolarını hiç görmedi (known boş): kendi 3 panosu tek başına sığar ama saklılar geri eklenince sığmaz
+        List<Object> tabB = new ArrayList<>();
+        for (int i = 0; i < 3; i++) tabB.add(map("id", "b" + i, "name", "B " + i, "widgets", full));
+        assertThat(UserPreferencesService.jsonBytes(map("dashboard", map("widgets", full, "dashboards", tabB))))
+                .isLessThan(UserPreferencesService.MAX_BYTES);
+        assertThatThrownBy(() -> savedDashboard(map("widgets", full, "dashboards", tabB, "known", List.of())))
+                .isInstanceOf(GlobalExceptionHandler.CodedBadRequestException.class)
+                .satisfies(e -> assertThat(((GlobalExceptionHandler.CodedBadRequestException) e).getCode())
+                        .isEqualTo(UserPreferencesService.PREFERENCES_TOO_LARGE))
+                .hasMessageContaining("64 KB");
+        assertThat(db.get(3L).getPrefs()).isEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("P-A: 8 dolu pano 64 KB belge sınırını aşarsa 400; takım yerleşimi kuralı + JSON bayt ölçümü")
+    void multipleDashboardsSizeAndTeamLayout() {
+        List<Object> full = new ArrayList<>();
+        full.add(map("id", "n0", "type", "note", "size", "md", "note", "ş".repeat(1000)));
+        for (int i = 1; i < 24; i++) {
+            full.add(map("id", "w" + i, "type", "stat_alarms_critical", "size", "sm", "style", "stat",
+                    "title", "😀".repeat(60), "scope", map("team_ids", List.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), "types", List.of("http"))));
+        }
+        assertThat(UserPreferencesService.jsonBytes(map("widgets", full)) * 8).isGreaterThan(UserPreferencesService.MAX_BYTES);
+        List<Object> boards = new ArrayList<>();
+        for (int i = 0; i < 7; i++) boards.add(map("id", "b" + i, "name", "Pano " + i, "widgets", full));
+        assertThatThrownBy(() -> savedDashboard(map("widgets", full, "dashboards", boards)))
+                .isInstanceOf(IllegalArgumentException.class);
+        var team = UserPreferencesService.normalizeTeamLayout(map("widgets", List.of(map("id", "w1", "type", "oncall", "size", "sm")),
+                "name", "x", "dashboards", List.of(board("ops", "Operasyon", "storms")), "range", "7d"));
+        assertThat(team).doesNotContainKeys("name", "dashboards", "active").containsEntry("range", "7d");
+        assertThatThrownBy(() -> UserPreferencesService.normalizeTeamLayout("x")).isInstanceOf(IllegalArgumentException.class);
+        assertThat(UserPreferencesService.jsonBytes(map("a", "ş"))).isEqualTo("{\"a\":\"ş\"}".getBytes(StandardCharsets.UTF_8).length);
+        assertThat(UserPreferencesService.jsonBytes(null)).isZero();
+        assertThat(UserPreferencesService.fromJson("{bad")).isNull();
+        assertThat(UserPreferencesService.fromJson(UserPreferencesService.toJson(map("v", 1)))).containsEntry("v", 1);
     }
 
     @Test

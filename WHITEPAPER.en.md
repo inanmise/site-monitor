@@ -858,9 +858,128 @@ Unlike the other types it is **passive**: Site Monitor connects to nothing. Each
 
 **Grace period and maximum runtime.** The **grace period** (30 seconds – 24 hours, 5 minutes by default) is how long after the expected moment the signal may still arrive; when it runs out, a **"Heartbeat Late"** alert opens. The optional **maximum runtime** is for jobs that send `/start` when they begin: if no end signal arrives within that time, a **"Job Overran Its Runtime"** alert opens. A run that started before the deadline and ends within that time does not make its result late. If the job reports a failure with `/fail`, a **"Scheduled Job Failed"** alert opens. These are job alerts; they do not count as availability outages.
 
-**The key is shown only once.** When you save the monitor, Site Monitor generates a key for the job and shows it **only once**; once the window is closed it can't be seen again (only its last four characters stay on screen). Keep the key on the job's server (for example in a file with permissions 600 or in the `SM_HEARTBEAT_KEY` environment variable). The key goes in the `X-Heartbeat-Key` header; a key put in the address is refused. If you lose the key or think it leaked, use **Rotate key**: a new one is generated and the old one stops working at once or after the period you choose (1 hour / 1 day). Only the monitor's own team can create or rotate the key; someone editing through an access share can't. For a monitor saved without a key, the schedule starts when its first key is created.
+**Key.** When you save the monitor, Site Monitor generates a key for the job and shows it in a window. Keep the key on the job's server (for example in a file with permissions 600 or in the `SM_HEARTBEAT_KEY` environment variable). If you lose it, someone in the monitor's own team who can edit the monitor can view it again with **Show key** on the **Connection** tab: the value hides itself after 30 seconds, when you leave the window or when the tab is hidden, every view is written to the audit log, and viewing it too often in a short while (10 a minute, 30 an hour) is blocked for a while. You can also have the shown key written into the examples; the scheduler and CI examples still read it from a secret. Someone editing through an access share and the 24/7 team can't see the key. A key generated before this feature was not stored and can't be shown; rotate it once and the new one can be viewed. The key goes in the `X-Heartbeat-Key` header; a key put in the address is refused. If you think the key leaked, use **Rotate key**: a new one is generated and the old one stops working at once or after the period you choose (1 hour / 1 day). Only the monitor's own team can create or rotate the key. For a monitor saved without a key, the schedule starts when its first key is created.
 
-**Sending signals.** For success send `POST <address>`, for a failure `POST <address>/fail` (a short error text of up to 8 KB may go in the body), for the start `POST <address>/start`. The optional headers are `X-Heartbeat-Exit-Code` (exit code) and `X-Heartbeat-Run-Id` (pairs the start and the end of one run; a different value for every run is recommended, for example the date — the same value sent again within half a period is a retry and is recorded once, while in the next run it is a new run). The **Connection** tab has ready-made bash, wrapper-script, PowerShell and cron examples. When **Allowed sources** (up to 20 IP addresses or CIDR ranges) is set, only signals from these addresses are accepted.
+**Sending signals.** The **How to use** button in the page header and the monitor's **Connection** tab hold everything in this section, with ready-made examples that use the monitor's real address and copy buttons. In short:
+
+| When | Request |
+|---|---|
+| When the job starts (optional) | `POST <address>/start` |
+| When the job ends successfully | `POST <address>` (or `<address>/success`) |
+| When the job fails | `POST <address>/fail` |
+
+- **Method:** `POST` only; any other method returns `405`.
+- **Address:** `https://<sitemonitor>/api/public/heartbeat/<id>` — the id starts with `hb_` and is not secret; copy the address from the Connection tab.
+- **`X-Heartbeat-Key`** (required): the key. Never put it in the address — a request whose address carries a key is refused with `400 HEARTBEAT_KEY_IN_URL` and nothing is recorded; rotate that key.
+- **`X-Heartbeat-Run-Id`** (optional, up to 64 characters): pairs the start and the end of one run. A different value for every run is recommended, for example the date — the same value sent again within half a period is a retry and is recorded once, while in the next run it is a new run.
+- **`X-Heartbeat-Exit-Code`** (optional): the job's exit code; a non-zero code sent to the success address makes the signal a **failure**.
+- **Body** (optional, up to 8 KB): plain text (becomes the message) or JSON `{"message": "…", "run_id": "…", "exit_code": 0}`. If the header and the body disagree, the request is refused. Key-, password- and token-like values in the message are stored masked.
+
+When **Allowed sources** (up to 20 IP addresses or CIDR ranges) is set, only signals from these addresses are accepted.
+
+Responses (every response other than `200` carries a `code` and a description in its body):
+
+| Response | Code | What to do |
+|---|---|---|
+| 200 | — | Recorded. The body has `signal`, `duplicate` (a retry, not counted twice), `paused`, `received_at`, `next_expected_at`, `deadline_at`. |
+| 400 | `HEARTBEAT_KEY_IN_URL` | Remove the key from the address, send it in the header and rotate the key (the address may be in logs). |
+| 400 | `VALIDATION_FAILED` | The run id, exit code or body format is wrong; see the field name in the response. |
+| 401 | `HEARTBEAT_KEY_MISSING` | There is no `X-Heartbeat-Key` header; send the key in the header. |
+| 401 | `HEARTBEAT_UNAUTHORIZED` | The key is wrong or expired, the address is wrong or the monitor has no key (all give the same answer); check the key and the address. |
+| 403 | `HEARTBEAT_SOURCE_DENIED` | The job's IP address is not in the monitor's allowed sources; add it. |
+| 404 | `HEARTBEAT_UNKNOWN_SIGNAL` | The suffix at the end of the address is unknown; only `/start`, `/fail` and `/success` are valid. |
+| 405 | `METHOD_NOT_ALLOWED` | Use `POST`. |
+| 413 | `PAYLOAD_TOO_LARGE` | The body is larger than 8 KB; shorten the message. |
+| 429 | `RATE_LIMITED` | Sent too often (a per-address or per-monitor minute limit) or too many wrong keys tried; wait as long as `Retry-After` says and don't put the signal into a tight retry loop. |
+| 503 | `HEARTBEAT_DISABLED` | Signal intake has been switched off by an administrator. |
+| 503 | `LOCK_CONFLICT`, `DB_UNAVAILABLE` | A temporary problem; retry after a few seconds (`curl --retry` is enough). |
+
+**Sending methods.** The Connection tab and the guide have 23 ready-made examples; all of them send the key in the `X-Heartbeat-Key` header, wait at most 10 seconds per try, retry at most twice and never stop or fail the job when a signal can't be sent. The scheduler and CI examples read the key from an environment variable or a secret — don't write the key into a crontab or a pipeline file.
+
+| Environment | Ready-made examples |
+|---|---|
+| Shell | curl (bash), wget (BusyBox), wrapper script (start + result, `trap`) |
+| Windows | PowerShell 5.1, PowerShell 7, CMD (curl.exe), Task Scheduler |
+| Languages | Python (urllib / requests), Node.js 18+, Java 11+, C# / .NET, Go, PHP (cURL), Ruby |
+| Schedulers & CI | cron, systemd timer, Kubernetes CronJob, Jenkins, GitLab CI, GitHub Actions, Ansible, Docker / compose |
+
+Recommended shell script (with start, run id and exit code):
+
+```bash
+URL="https://<sitemonitor>/api/public/heartbeat/<id>"
+RUN="$(date +%Y%m%d%H%M%S)"
+hb() { curl -fsS -m 10 --connect-timeout 5 --retry 2 --retry-delay 2 -X POST -H "X-Heartbeat-Key: ${SM_HEARTBEAT_KEY}" -H "X-Heartbeat-Run-Id: $RUN" "$@" >/dev/null 2>&1 || true; }
+hb "$URL/start"
+/opt/jobs/backup.sh; rc=$?   # the real job
+hb -H "X-Heartbeat-Exit-Code: $rc" "$URL"   # 0 = success, other = failure
+exit $rc
+```
+
+Windows PowerShell 5.1:
+
+```powershell
+# Windows PowerShell 5.1 — start, then success or fail
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$url = 'https://<sitemonitor>/api/public/heartbeat/<id>'
+$h = @{ 'X-Heartbeat-Key' = $env:SM_HEARTBEAT_KEY; 'X-Heartbeat-Run-Id' = (Get-Date -Format 'yyyyMMddHHmmss') }
+function Send-Heartbeat($suffix, $message) {
+  for ($i = 0; $i -lt 3; $i++) {
+    try {
+      Invoke-RestMethod -Method Post -Uri ($url + $suffix) -Headers $h -Body $message -ContentType 'text/plain; charset=utf-8' -TimeoutSec 10 | Out-Null
+      return
+    } catch { Start-Sleep -Seconds 2 }
+  }
+}
+Send-Heartbeat '/start' $null
+try {
+  & C:\jobs\backup.ps1
+  if ($LASTEXITCODE) { throw "exit $LASTEXITCODE" }
+  Send-Heartbeat '' $null
+} catch {
+  # the failure message goes in the body (8 KB at most)
+  Send-Heartbeat '/fail' $_.Exception.Message
+}
+```
+
+Kubernetes CronJob (the key is read from a Secret):
+
+```yaml
+# kubectl create secret generic sitemonitor-heartbeat --from-file=key=./hb.key   (key from a file)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: job
+              image: registry.example.com/backup:1.0   # the image needs curl
+              env:
+                - name: SM_URL
+                  value: "https://<sitemonitor>/api/public/heartbeat/<id>"
+                - name: SM_HEARTBEAT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: sitemonitor-heartbeat
+                      key: key
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  hb() { curl -fsS -m 10 --connect-timeout 5 --retry 2 --retry-delay 2 -X POST -H "X-Heartbeat-Key: $SM_HEARTBEAT_KEY" -H "X-Heartbeat-Run-Id: $HOSTNAME" "$@" >/dev/null 2>&1 || true; }
+                  hb "$SM_URL/start"
+                  /app/backup.sh; rc=$?
+                  hb -H "X-Heartbeat-Exit-Code: $rc" "$SM_URL"
+                  exit $rc
+```
+
+To test the first signal, run `curl -i -m 10 -X POST -H "X-Heartbeat-Key: ${SM_HEARTBEAT_KEY}" "<address>"` on the job's server: it should return `200` and the next expected moment, and the signal shows on the **Signals** tab within seconds. Behind a proxy add `curl -x` or `HTTPS_PROXY`, and `--cacert` for a corporate certificate; the job server's clock does not matter (Site Monitor records the time).
 
 **States.** The card and the detail window show the server's state: **On time**, **Running** (the job started, its end is awaited), **Waiting for the first signal**, **Late**, **Failed**, **Overrun**, **No key** (the job can't send signals and no alert opens; the card offers **Create key**) and **Paused**. An unknown state is never shown in green. The strip at the bottom of the card shows the last 24 hours of signals hour by hour: an hour without a signal is grey (normal for a job that runs once a day), an hour with a problem is red, an on-time hour is green. Next to it is the **on-time rate** of the last 30 days: every missed expected moment counts once (the first 100 periods of a long outage), a late result never counts its period a second time, and signals sent to a paused monitor are not counted.
 
@@ -1312,7 +1431,7 @@ In HTTP / Website, Port, Ping, DNS, Keyword, Page Integrity, Page Speed and Synt
 
 **Port monitoring through the proxy.** The **Corporate proxy** field on the Port form is **Direct** by default, so existing monitors keep their route. Choose **Always via proxy** or **Same as inventory** and TCP, TLS, HTTP and Banner checks run through the corporate proxy `CONNECT` tunnel; the result then shows the target is reachable *from the proxy network*, and the response time includes the proxy hop. Proxies only open tunnels to the ports they allow, so the form always lists the **ports that can be checked through the proxy** (443 and 8443 by default; see Settings → Monitoring → *Ports the proxy allows CONNECT to*). With the proxy selected, the form warns you if the port is not on that list or if the type is **UDP**: UDP cannot go through an HTTP proxy and always runs directly. If the proxy refuses a tunnel, the check fails with **"proxy refused the tunnel"** (with the allowed ports in the message) rather than reporting the port as closed.
 
-**Heartbeat Monitoring.** This tab follows the same layout, but because the type is passive there is no **Check Now**: the state changes only with the signals the job sends. A card shows the last signal, the next expected moment (with its latest time) and the last run time, with the signal strip of the last 24 hours underneath. The detail window has **Signals**, **Timeline**, **Connection** (signal address, key and examples) and **Chart** tabs. Remember to copy the key shown when you save; it is never shown again. For details, see [10.12 Heartbeat Monitoring](#1012-heartbeat-monitoring).
+**Heartbeat Monitoring.** This tab follows the same layout, but because the type is passive there is no **Check Now**: the state changes only with the signals the job sends. A card shows the last signal, the next expected moment (with its latest time) and the last run time, with the signal strip of the last 24 hours underneath. The detail window has **Signals**, **Timeline**, **Connection** (signal address, key and examples) and **Chart** tabs. Copy the key shown when you save; if you lose it, the monitor's own team can view it again with **Show key** on the Connection tab. The **How to use** button in the page header explains with examples how to send the signal. For details, see [10.12 Heartbeat Monitoring](#1012-heartbeat-monitoring).
 
 Clicking a monitor opens a tabbed detail window:
 
@@ -1598,7 +1717,7 @@ The checks a team's on-call person does every workday — dashboards, error incr
 | Handover | At the end of a handover period (the weekly on-call schedule's period, else the calendar week) the period's summary — days, skipped and missed tasks, open problems, the "Note for the next on-call person" — goes to the team by e-mail and push; the new on-call person sees the summary on the page and presses "I took over". The handover note can only be written for the current and the previous handover period |
 | Week, History, Statistics | "Week" shows the days of the week together with the weekly tasks. "History" is a month calendar: completed, completed with skipped tasks, missed, holiday, paused days and days that passed while the routine was deleted each with their own colour and text. "Statistics" gives completion rates per task and per person and exports to Excel. A day without a record, or one that cannot be read, is never shown green |
 | Template | The team's checklist is edited in the "Template" view: add and order sections and tasks, time windows, frequency, links, counters. Copying the list from an Azure DevOps wiki and pasting it into **Import from wiki** builds sections, tasks, links and frequency (from headings such as "Weekly" or "Monthly") with a preview; you can also start from a ready example template. Every save is kept as a version, and the version history shows what changed. If someone else saved while you were editing, you are told who and when; your draft is backed up in the browser. A change shows at once on an open day — a task ticked before the change also shows its latest version (title, description, links, required or not), and the tick and its note stay; completed days don't change |
-| Team settings | The "Settings" view: workdays (Monday–Friday by default), no routine on public holidays, start of day (09:00 by default — whose on-call day it is is decided at this time), reminder times, section-end and morning reminders, completion and handover notices (e-mail and push separately), the message templates of the "Notify people" window (only the team manager changes them), problem management (resolution time and recurring-problem rule), pausing the routine |
+| Team settings | The "Settings" view: workdays (Monday–Friday by default), no routine on public holidays, start of day (09:00 by default — whose on-call day it is is decided at this time), reminder times, section-end and morning reminders, completion and handover notices (e-mail and push separately), the message templates of the "Notify people" window (only the team manager changes them), problem management (resolution time and recurring-problem rule), posting the day summary to the Teams / Slack channel and telling the manager about incomplete days (both off by default), pausing the routine |
 | Deleting and restoring the routine | Only a team manager or a global administrator deletes the routine (template and settings): "Delete routine" at the bottom of the Settings view; the confirmation says what stops and what is kept. Once deleted, reminders, day and period closing, completion and handover notices stop, and nobody can tick tasks or change the template; day records, ticks, notes, problems, handover notes and statistics are not deleted and stay visible. A band at the top of the page says who deleted it and when; for a manager the first option is **Restore** (the routine continues where it left off — days that passed while it was deleted don't count as "missed", aren't expected days in the statistics and stay read-only, and reminders and notices missed meanwhile are not sent afterwards; if you delete and restore on the same day, that day works as normal), the second **Start afresh** (the template is emptied, the old template stays in the version history, settings and history are kept; the routine starts again once tasks are saved). Team members see the band as information only. Deleted routines are kept indefinitely |
 | Guide | The "How does the on-call routine work?" card at the top of the page explains the roles, setting up the template, the rules of weekly and monthly tasks (with an example), the daily flow, handover, reminders, notifying people and deleting / restoring. It is closed every time the page opens; the one-line "How does the on-call routine work? (show the guide)" link opens it and the × at its top right closes it (the choice isn't kept, so it is closed again next time). In the template the rule of each frequency is written under the task's frequency choice |
 | Menu badge | The number of required tasks still pending today in the teams you are on call for appears next to the menu entry; red when a task is overdue or a reminder time has passed, amber otherwise. When it cannot be read, no badge is drawn (it never says "0") |
@@ -1612,6 +1731,10 @@ The checks a team's on-call person does every workday — dashboards, error incr
 **Quality rules (optional).** In the template, the **Quality rules** part of a task's details applies to that task only; a task with none of them works as before. **Measurement field** (number, percent, yes / no or text; unit and minimum / maximum): a value is entered when the task is ticked; if it is required, a tick without a value is refused. A value outside the range does not block the tick — the task row shows a warning and suggests **opening a problem** prefilled with the measured value. **Evidence** (note, image or either): the task cannot be marked done without it; images are added from the task row (PNG / JPEG, at most 4 per task). Skipping is not affected by these rules. **Instructions** (short text with headings, lists, bold, code and http(s) links; raw HTML is never drawn) and **sub-steps** (at most 20) open in the task row; steps can be ticked one by one, with who and when, but are not required to mark the task done. **System check**: when the chosen live counter (e.g. open alerts = 0) meets the condition, a "Verified by the system — confirm" button appears and the tick is recorded with the verified counter value; the task is never ticked automatically, and nothing is offered when the counter is hidden or cannot be read. **Four-eyes approval**: another person approves the done mark (the person who ticked it, or another account of the same person, cannot); a task awaiting approval keeps the day from completing — skip the remaining tasks with one reason in the completion dialog ("completed with skipped tasks") to record the day without approval. Measurement, check and approver details show in the task row, the event history and the Excel export.
 
 **One-off and conditional tasks.** A task's frequency can also be **one-off**: the task appears only on the chosen day (Istanbul time); the day must be a workday — a holiday or weekend is refused on save and the error shows under the field. A one-off task whose day has passed stays in the collapsed **Past one-off tasks** group of the template; removing it does not delete its history. People who can edit the template add a one-off task for today straight from the Today view with **Add a task for today only**: the task is added through the normal template save (version check, version history, audit record). A daily task can have a **condition**; on a workday it is on the list only when the condition holds: **First workday after a holiday** (the first workday after one or more public holidays; an ordinary weekend does not count), **If a critical alarm opened yesterday** (a CRITICAL alarm opened on one of the team's monitors on the previous calendar day), **Workday after a maintenance window** (a maintenance window of the team, or for all monitors, started since the previous workday — deployments are usually done in maintenance windows) and **Only on maintenance days** (the team has a maintenance window that day). Conditions look only at past days. The condition decision of a day is stored with that day: even if an alarm or maintenance record changes later, the list, closing and statistics of a closed day stay the same. If the condition cannot be read (e.g. the database did not answer) the task appears with "The condition could not be checked — do it if it applies"; it is not required and is never counted as missed.
+
+**Shifts and task assignment.** The template's **Shifts** part splits the day into at most 4 shifts: a name (up to 40 characters), a start and an end time (Istanbul time; e.g. Morning 08:00–16:00, Evening 16:00–00:00). Shifts cannot overlap and gaps are allowed; only the day's last shift can cross midnight. A template without shifts works as before. A daily task can be bound to a shift (weekly and monthly tasks cannot); deleting a shift moves its tasks back to the whole day after a confirmation. Each shift's owner is the alarm on-call person at the moment the shift starts; **I take over the shift** changes only who owns that shift's routine (order: a day take-over, then a shift take-over, then a week take-over, then the on-call schedule), and a team manager can give the shift to another member. The **Shifts** card in the Today view shows each shift's times, owner, resolved task count and the current shift; a chip on the task row names the task's shift. The shift owner (or a team manager) writes the **Shift handover note** (up to 500 characters); the next shift sees it as "Previous shift's note" (the day's first shift sees the previous day's last shift). 30 minutes before a shift ends, its owner gets a push when the shift's required tasks are still pending; on a template with shifts the day's 16:30 / 17:30 reminders count only tasks without a shift. Completing the day and the statistics stay per day, but a day never closes before its last shift ends: it closes at 00:30 the next day or 30 minutes after the last shift ends, whichever is later — a day with a 22:00–06:00 night shift closes after 06:30 the next morning, and the manager e-mail and the channel summary go only after that close. In the template a task can get an active team member as its **Default assignee**; someone who can tick the task can use **Assign to a person** in the task menu on the day page to give it to another member for that day, choose **Assign to nobody today** or go **Back to the template person**. Assignment never blocks ticking — every team member can still tick the task. Tasks assigned to you show an "Assigned to you" chip on the row, in the **My tasks** tab of the inbox and in the "My on-call routine" box on the Personal dashboard; a passive assignee or one who left the team is flagged. The template's version history also shows shifts added, removed, renamed or re-timed and changes to a task's shift / default assignee.
+
+**Day summary to the channel and manager notice.** Two switches in the team settings, both off by default. With **Post a Teams / Slack day summary** on, a short summary (the day's state, done / required tasks, skipped tasks and open problems) is posted once to the Teams / Slack channel of the team's default notification group when the day is completed or closed overnight; with no channel nothing is posted and the reason goes to the notification log. A Teams Workflows "accepted" (202) answer is recorded as "delivery to the channel not confirmed", never as sent. With **Tell the manager about incomplete or missed days** on, when the nightly close ends a day as "incomplete" or "missed", an e-mail goes to the team manager (the team leader when there is none or the manager is passive) listing the missed tasks and their owner — shift by shift on a template with shifts. Each notice is sent at most once per day, waits during system maintenance, and every decision is written to the notification log.
 
 **Manager panel, monthly compliance report and audit trail.** A global administrator and AUDIT see every team, a scoped manager the teams they manage, on one screen through the **Manager panel** button in the page header: today's state (overdue, missed, open, completed), the on-time completion rate of the last 30 days and its change against the previous 30 days, open problems (high severity counted separately), the trend of the last 12 weeks and the person responsible. The team in the worst state comes first; you can search by team or person, and a team name opens that team's routine. When a figure cannot be read it shows "—" and the panel says so — it is never shown green; a team access grant or membership of the 24/7 team does not open this panel. When **Monthly compliance report** is turned on in the team's **Settings** view (off by default), on the 1st of every month at 09:00 the previous month's summary — compliance rate, missed days, the most skipped tasks and the tasks that found the most problems — goes by e-mail with a PDF to the team manager, or else to the managers who manage the team; it is sent at most once a month and waits during system maintenance. The same figures appear in the monthly executive summary as the "On-call routine compliance" section. The **audit trail PDF** (at most 366 days) collects the ticks, skip reasons, notes and problems of the chosen range with who and when in one document; the document has a number and a data digest (SHA-256). Uploading the file or pasting the data digest into **Verify PDF** tells you whether the document is the same as the one Site Monitor produced. This is an integrity check — not a corporate e-signature or a legal signature. **Task effectiveness** in the **Statistics** view suggests reviewing tasks that found no problem in the last 90 days or were mostly skipped, and lists the tasks that found the most problems.
 

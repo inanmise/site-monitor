@@ -343,3 +343,43 @@ describe('sorun yönetimi (paket B)', () => {
     expect(r().saveSettings).not.toHaveBeenCalled()
   })
 })
+
+describe('gün özeti ve yönetici bildirimi (N-C)', () => {
+  it('eski sunucu (alanlar yok): iki anahtar çizilmez', async () => {
+    await mount()
+    expect($('or-set-channel-summary')).toBeNull()
+    expect($('or-set-manager-notice')).toBeNull()
+  })
+
+  it('alanlar gelince varsayılan KAPALI görünür; açılınca yalnız o alan gider', async () => {
+    r().template.mockResolvedValue(loaded({ settings: { ...SETTINGS, channel_summary: false, manager_notice: false } }))
+    await mount()
+    const cs = $('or-set-channel-summary')
+    const mn = $('or-set-manager-notice')
+    expect(cs.getAttribute('aria-checked')).toBe('false')
+    expect(mn.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(mn)
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(r().saveSettings).toHaveBeenCalled())
+    expect(lastBody()).toEqual({ version: 3, settings: { manager_notice: true } })
+  })
+
+  it('salt okunur kullanıcıda anahtarlar kilitli', async () => {
+    r().template.mockResolvedValue(loaded({ settings: { ...SETTINGS, channel_summary: true, manager_notice: false } }))
+    await mount({ canEdit: false })
+    expect($('or-set-channel-summary').getAttribute('aria-checked')).toBe('true')
+    expect($('or-set-channel-summary').disabled).toBe(true)
+  })
+
+  it('sunucu alan hatası alanın altında', async () => {
+    r().template.mockResolvedValue(loaded({ settings: { ...SETTINGS, channel_summary: false, manager_notice: false } }))
+    r().saveSettings.mockResolvedValueOnce({ success: false, status: 400, code: 'VALIDATION_FAILED',
+      error: 'Gün özeti ayarı açık / kapalı olmalı.', field: 'settings.channel_summary',
+      fields: { 'settings.channel_summary': 'Gün özeti ayarı açık / kapalı olmalı.' } })
+    await mount()
+    fireEvent.click($('or-set-channel-summary'))
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(field('settings.channel_summary').querySelector('[data-slot="or-set-error"]')?.textContent)
+      .toBe('Gün özeti ayarı açık / kapalı olmalı.'))
+  })
+})

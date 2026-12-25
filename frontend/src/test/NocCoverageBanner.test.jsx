@@ -7,6 +7,7 @@ vi.mock('../api/client', () => ({ api: withApiFallback({ noc: { coverage: vi.fn(
 import { api } from '../api/client'
 import NocCoverageBanner, { DISMISS_KEY, resetNocBannerCache } from '../components/noc/NocCoverageBanner.jsx'
 import { NOC_COVERAGE_EVENT } from '../utils/nocCoverageEvent.js'
+import { emitSessionReset } from '../utils/sessionResetBus.js'
 
 const item = (id, over = {}) => ({ type: 'PING', id, name: `m${id}`, active: true, noc_notify: false, covered: false, reason: 'MONITOR_OFF', ...over })
 const data = (items, summary = {}) => ({ success: true, data: { summary: { active_groups: 1, ...summary }, items } })
@@ -130,5 +131,37 @@ describe('NocCoverageBanner', () => {
     act(() => { window.dispatchEvent(new CustomEvent(NOC_COVERAGE_EVENT)) })
     await waitFor(() => expect(api.noc.coverage).toHaveBeenCalledTimes(3))
     await waitFor(() => expect(banner()).toBeNull())
+  })
+
+  it('oturum sıfırlanınca (çıkış → aynı sekmede başka kullanıcı) önceki kullanıcının özeti gösterilmez, yeni istek atılır (2026-12-25)', async () => {
+    // A kullanıcısı: Pano damgası gelmeden özet okundu (önbellek anahtarı null).
+    api.noc.coverage.mockResolvedValueOnce(data([item(1), item(2), item(3)]))
+    const a = render(<NocCoverageBanner refreshKey={null} />)
+    await waitFor(() => expect(banner()).toHaveTextContent(/3 monitors|3 izleme/))
+    a.unmount()
+    act(() => { emitSessionReset() })                               // çıkış (App.resetSessionData)
+    // B kullanıcısı: kendi özeti henüz gelmedi → A'nın sayısı ASLA görünmez.
+    let resolveB
+    api.noc.coverage.mockImplementationOnce(() => new Promise((r) => { resolveB = r }))
+    render(<NocCoverageBanner refreshKey={null} />)
+    await act(async () => {})
+    expect(api.noc.coverage).toHaveBeenCalledTimes(2)
+    expect(banner()).toBeNull()
+    await act(async () => { resolveB(data([item(9)])) })
+    await waitFor(() => expect(banner()).toHaveTextContent(/1 monitor|1 izleme/))
+  })
+
+  it('oturumluk gizleme yeni oturuma taşınmaz: oturum sıfırlanınca şerit yeniden istenir (2026-12-25)', async () => {
+    api.noc.coverage.mockResolvedValue(data([item(1), item(2)]))
+    const a = render(<NocCoverageBanner refreshKey="t1" />)
+    await waitFor(() => expect(banner()).not.toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: /Hide for this session|Bu oturumda gizle/ }))
+    a.unmount()
+    act(() => { emitSessionReset() })
+    expect(sessionStorage.getItem(DISMISS_KEY)).toBeNull()
+    api.noc.coverage.mockClear()
+    render(<NocCoverageBanner refreshKey="t1" />)
+    await waitFor(() => expect(api.noc.coverage).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(banner()).not.toBeNull())
   })
 })

@@ -7,7 +7,7 @@ import { TR } from '../i18n/tr.js'
 import { EN } from '../i18n/en.js'
 import {
   DAY_STATUSES, DAY_NOTE_MAX, EDIT_WINDOW_DAYS, ERROR_CODES, EVENT_KINDS, ITEM_NOTE_MAX, ITEM_STATES,
-  MAX_IMAGES_PER_PROBLEM, PERIOD_KINDS, PROBLEM_NOTE_MAX, PROBLEM_NOTE_MIN, RESPONSIBLE_SOURCES, SEVERITIES,
+  ASSIGNEE_SOURCE_DAY, ASSIGNEE_SOURCE_TEMPLATE, MAX_IMAGES_PER_PROBLEM, PERIOD_KINDS, PROBLEM_NOTE_MAX, PROBLEM_NOTE_MIN, RESPONSIBLE_SOURCES, SEVERITIES, SHIFT_NOTE_MAX,
   SIGNAL_KEYS, SKIP_REASON_MAX, SKIP_REASON_MIN,
 } from '../components/oncallroutine/routineModel.js'
 import {
@@ -43,6 +43,13 @@ function javaInt(src, name) {
   const m = new RegExp(`(?<![A-Za-z0-9_])${name}\\s*=\\s*(\\d+)\\s*;`).exec(src)
   if (!m) throw new Error(`${name} = <sayı>; Java kaynağında yok`)
   return Number(m[1])
+}
+
+/** `static final String NAME = "x";` → "x". */
+function javaString(src, name) {
+  const m = new RegExp(`(?<![A-Za-z0-9_])${name}\\s*=\\s*"([^"]*)"\\s*;`).exec(src)
+  if (!m) throw new Error(`${name} = "<metin>"; Java kaynağında yok`)
+  return m[1]
 }
 
 /** Bir Java yönteminin gövdesi (imzadan ilk `return` satırının sonuna kadar). */
@@ -132,6 +139,11 @@ describe('nöbet rutinleri — sunucu kodları iki yönde eşit', () => {
   it('not / atlama / sorun metni sınırları = sunucu (controller sabitleri + doğrulama yöntemleri)', () => {
     expect(ITEM_NOTE_MAX).toBe(javaInt(CONTROLLER_SRC, 'ITEM_NOTE_MAX'))
     expect(DAY_NOTE_MAX).toBe(javaInt(CONTROLLER_SRC, 'DAY_NOTE_MAX'))
+    // N-C: vardiya devir notu sınırı = OnCallRoutineCodes.SHIFT_NOTE_MAX
+    expect(SHIFT_NOTE_MAX).toBe(javaInt(CODES_SRC, 'SHIFT_NOTE_MAX'))
+    // N-C: atama kaynağı küçük harf — büyük harf karşılaştırma "şablona dön" düğmesini hiç göstermiyordu
+    expect(ASSIGNEE_SOURCE_DAY).toBe(javaString(CODES_SRC, 'ASSIGNEE_DAY'))
+    expect(ASSIGNEE_SOURCE_TEMPLATE).toBe(javaString(CODES_SRC, 'ASSIGNEE_TEMPLATE'))
     expect([SKIP_REASON_MIN, SKIP_REASON_MAX]).toEqual(lengthBounds(javaMethod(SERVICE_SRC, 'public static String skipReason(')))
     expect([PROBLEM_NOTE_MIN, PROBLEM_NOTE_MAX]).toEqual(lengthBounds(javaMethod(SERVICE_SRC, 'public static String problemNote(')))
   })
@@ -152,6 +164,8 @@ describe('nöbet rutinleri — şablon sınırları = OnCallRoutineTemplate', ()
     signals_per_task: 'MAX_SIGNALS_PER_TASK',
     url: 'MAX_URL',
     label: 'MAX_LABEL',
+    shifts: 'MAX_SHIFTS',
+    shift_name: 'MAX_SHIFT_NAME',
   }
 
   it('her DEFAULT_LIMITS anahtarının Java eşi var ve değeri aynı', () => {

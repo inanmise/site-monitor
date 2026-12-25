@@ -744,7 +744,7 @@ public class OnCallRoutineStore {
             + "section_title, description, links_json, signals, required, frequency, window_from, window_to, state, state_by_id, "
             + "state_by_name, state_at, skip_reason, note, note_version, note_by_name, note_at, template_version, version, "
             + "quality_json, measure_value, measure_alert, verified_signal, verified_value, approved_by_id, approved_by_name, "
-            + "approved_at, steps_json";
+            + "approved_at, steps_json, assignee_id, assignee_name";
 
     private static final RowMapper<OnCallRoutinePlan.Row> ITEM = (rs, n) -> new OnCallRoutinePlan.Row(lng(rs, "id"),
             rs.getString("task_id"), rs.getString("section_id"), rs.getString("period_kind"), rs.getString("period_key"),
@@ -766,12 +766,14 @@ public class OnCallRoutineStore {
         String an = rs.getString("approved_by_name");
         String aa = rs.getString("approved_at");
         String st = rs.getString("steps_json");
+        Long asg = lng(rs, "assignee_id");
+        String asgName = rs.getString("assignee_name");
         if (q == null && mv == null && ma == null && vs == null && vv == null && ab == null && an == null && aa == null
-                && st == null) {
+                && st == null && asg == null && asgName == null) {
             return null;
         }
         Boolean alert = ma == null ? null : (ma instanceof Boolean b ? b : Boolean.valueOf(String.valueOf(ma)));
-        return new OnCallRoutinePlan.RowExtra(q, mv, alert, vs, vv, ab, an, aa, st);
+        return new OnCallRoutinePlan.RowExtra(q, mv, alert, vs, vv, ab, an, aa, st, asg, asgName);
     }
 
     /** Takımın verilen dönemlerdeki satırları. */
@@ -881,6 +883,15 @@ public class OnCallRoutineStore {
     public int setSteps(Long id, int expectedVersion, String stepsJson, String at) {
         return jdbc.update("UPDATE oncall_routine_items SET steps_json = ?, version = version + 1, updated_at = ? "
                 + "WHERE id = ? AND version = ?", stepsJson, at, id, expectedVersion);
+    }
+
+    /**
+     * Görevin o dönemki atananı (2026-12-24, N-C): {@code null} = şablon varsayılanına dön, {@link OnCallRoutineCodes#ASSIGNEE_NOBODY}
+     * = kimse, &gt; 0 = kullanıcı. Tik sürümü ARTMAZ (atama eşzamanlı bir tiki {@code ITEM_CHANGED} ile bozmasın).
+     */
+    public int setItemAssignee(Long id, Long assigneeId, String assigneeName, String at) {
+        return jdbc.update("UPDATE oncall_routine_items SET assignee_id = ?, assignee_name = ?, updated_at = ? WHERE id = ?",
+                assigneeId, fit(assigneeName, 200), at, id);
     }
 
     public int setItemNote(Long id, int expectedNoteVersion, String note, String byName, String at) {
@@ -1412,6 +1423,46 @@ public class OnCallRoutineStore {
     }
 
     // ═══════════════════════════════════════════════════════════════════════════════════════════
+    // Vardiya devir notu (2026-12-24, N-C)
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
+
+    public record ShiftNoteRow(Long id, Long teamId, String day, String shiftId, String note, int noteVersion, String noteByName,
+                               String noteAt) { }
+
+    private static final RowMapper<ShiftNoteRow> SHIFT_NOTE = (rs, n) -> new ShiftNoteRow(lng(rs, "id"), lng(rs, "team_id"),
+            rs.getString("routine_day"), rs.getString("shift_id"), rs.getString("note"), num(rs, "note_version"),
+            rs.getString("note_by_name"), rs.getString("note_at"));
+
+    private static final String SHIFT_NOTE_COLS = "id, team_id, routine_day, shift_id, note, note_version, note_by_name, note_at";
+
+    /** Takımın verilen günlerdeki vardiya notları (tek sorgu). */
+    public List<ShiftNoteRow> shiftNotes(Long teamId, Collection<String> days) {
+        if (days == null || days.isEmpty()) return List.of();
+        List<Object> args = new ArrayList<>();
+        args.add(teamId);
+        args.addAll(days);
+        return jdbc.query("SELECT " + SHIFT_NOTE_COLS + " FROM oncall_routine_shift_notes WHERE team_id = ? AND routine_day IN ("
+                + marks(days.size()) + ") ORDER BY routine_day, shift_id", SHIFT_NOTE, args.toArray());
+    }
+
+    public void ensureShiftNote(Long teamId, String day, String shiftId, Instant now) {
+        jdbc.update("INSERT INTO oncall_routine_shift_notes (team_id, routine_day, shift_id, note_version, created_at) "
+                + "VALUES (?, ?, ?, 0, ?) ON CONFLICT DO NOTHING", teamId, day, shiftId, ts(now));
+    }
+
+    public ShiftNoteRow lockShiftNote(Long teamId, String day, String shiftId) {
+        List<ShiftNoteRow> l = lockStep(() -> jdbc.query("SELECT " + SHIFT_NOTE_COLS + " FROM oncall_routine_shift_notes "
+                + "WHERE team_id = ? AND routine_day = ? AND shift_id = ? FOR UPDATE", SHIFT_NOTE, teamId, day, shiftId));
+        return l.isEmpty() ? null : l.get(0);
+    }
+
+    public int saveShiftNote(Long id, int expectedNoteVersion, String note, Long byId, String byName, String at) {
+        return jdbc.update("UPDATE oncall_routine_shift_notes SET note = ?, note_version = note_version + 1, note_by_id = ?, "
+                + "note_by_name = ?, note_at = ? WHERE id = ? AND note_version = ?", note, byId, fit(byName, 200), at, id,
+                expectedNoteVersion);
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
     // Devir
     // ═══════════════════════════════════════════════════════════════════════════════════════════
 
@@ -1727,7 +1778,7 @@ public class OnCallRoutineStore {
             "oncall_routine_share_recipients", "oncall_routine_shares", "oncall_routine_problem_comments",
             "oncall_routine_problem_images", "oncall_routine_problems", "oncall_routine_item_images", "oncall_routine_items",
             "oncall_routine_events", "oncall_routine_notices", "oncall_routine_handovers", "oncall_routine_assignments",
-            "oncall_routine_days", "oncall_routine_template_versions", "oncall_routine_teams");
+            "oncall_routine_shift_notes", "oncall_routine_days", "oncall_routine_template_versions", "oncall_routine_teams");
 
     /**
      * Kalıcı silmede (2026-12-12) ek olarak silinenler: aylık uyum raporu ayarı ve gönderim kayıtları — rutinin kendi

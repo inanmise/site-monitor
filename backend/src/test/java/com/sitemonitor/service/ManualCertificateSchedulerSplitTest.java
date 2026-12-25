@@ -161,7 +161,7 @@ class ManualCertificateSchedulerSplitTest {
     void stale_freshManualSkipped() {
         LatestCheck fresh = new LatestCheck();
         fresh.setDomain("api-takip");
-        when(latestRepo.findByCheckedAtGreaterThanEqual(anyString())).thenReturn(Set.of(fresh));
+        when(latestRepo.findDomainsCheckedSince(anyString())).thenReturn(Set.of(fresh.getDomain()));
         scheduler.checkStaleInventory();
         verify(manualEval, never()).evaluateScheduled(anyList(), anyString());
         verify(checker).checkAsync(eq("net.example.test"), anyInt(), anyBoolean(), any(), any());

@@ -4778,3 +4778,65 @@ for (const vp of VIEWPORTS) {
     }
 })
 }
+
+// Performans ölçümü (2026-12-25, teknik hata turu): gerçek tarayıcı, 1280 px, CPU 4× yavaşlatılmış (CDP). Uzun görevler
+// (> 50 ms) `PerformanceObserver('longtask')` ile sayılır; yazma anından ÖNCEKİLER düşülür.
+test.describe('Kanal teknik hata raporları — performans (4× CPU)', () => {
+  test.use({ viewport: { width: 1280, height: 900 } })
+
+  async function longTaskProbe(page) {
+    await page.addInitScript(() => {
+      window.__longTasks = []
+      try {
+        new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) window.__longTasks.push({ start: e.startTime, dur: e.duration })
+        }).observe({ type: 'longtask', buffered: true })
+      } catch { /* longtask desteklenmiyor */ }
+    })
+  }
+  const since = (t0) => page_tasks => page_tasks.filter((x) => x.start >= t0)
+
+  test('60 kanallı listede aramaya 8 harf yazmak; düzenleyicide alana 10 rakam yazmak', async ({ page }) => {
+    test.setTimeout(180_000)
+    await longTaskProbe(page)
+    const many = []
+    for (let i = 1; i <= 60; i++) {
+      many.push({ ...channel(i, i % 7 === 0 ? `${LONG_CHANNEL} ${i}` : `Kanal ${String(i).padStart(2, '0')} Mobil Bankacılık`), period_report: i <= 30 ? { id: 1000 + i, status: 'draft' } : null, sort_order: i })
+    }
+    await mock(page)
+    overviewOverride = many
+    await page.goto('/?tab=channelreports')
+    await expect(page.locator('[data-slot="te-channel-row"]')).toHaveCount(50, { timeout: 20_000 })
+    await page.waitForTimeout(800)
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+    const search = page.locator('[data-slot="te-search"]')
+    await search.click()
+    const t0 = await page.evaluate(() => performance.now())
+    await search.pressSequentially('kanal 01', { delay: 60 })
+    await page.waitForTimeout(1200)
+    const listTasks = since(t0)(await page.evaluate(() => window.__longTasks))
+    await expect(page.locator('[data-slot="te-channel-row"]')).toHaveCount(1)
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
+
+    await page.goto('/?tab=channelreports&te_view=report&te_ch=10&te_rep=100')
+    const total = page.locator('[data-slot="te-report"] [data-section="summary"]').getByLabel('Toplam işlem adedi', { exact: true })
+    await expect(total).toBeVisible({ timeout: 20_000 })
+    await page.waitForTimeout(1500)
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+    await total.click()
+    const t1 = await page.evaluate(() => performance.now())
+    await total.pressSequentially('1234567890', { delay: 60 })
+    await page.waitForTimeout(1500)
+    const edTasks = since(t1)(await page.evaluate(() => window.__longTasks))
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
+    const sum = (a) => Math.round(a.reduce((s, x) => s + x.dur, 0))
+    const max = (a) => Math.round(a.reduce((m, x) => Math.max(m, x.dur), 0))
+    console.log(`PERF list: ${listTasks.length} long tasks, total ${sum(listTasks)} ms, max ${max(listTasks)} ms`)
+    console.log(`PERF editor: ${edTasks.length} long tasks, total ${sum(edTasks)} ms, max ${max(edTasks)} ms`)
+    // Bekçi (inceleme 2026-12-25, yerel 4× CPU, geliştirme sunucusu): düzeltmeden önce toplam 15 671 ms / en uzun 3272 ms,
+    // sonra 3167 ms / 397 ms. Sınırlar düzeltilmiş hâlin ~4 / ~7 katı (2 vCPU CI'a pay) ama düzeltmesizin altında kalır.
+    expect(sum(listTasks), 'liste araması: toplam uzun görev (ms)').toBeLessThan(12000)
+    expect(max(listTasks), 'liste araması: en uzun görev (ms)').toBeLessThan(3000)
+  })
+})

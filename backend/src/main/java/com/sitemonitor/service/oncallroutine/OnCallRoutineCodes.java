@@ -36,6 +36,10 @@ public final class OnCallRoutineCodes {
             TRIGGER_PROBLEM_REPLY, TRIGGER_PROBLEM_ASSIGNED);
     /** Sorun çözüm süresi aşımı (2026-12-11, paket B) — sorumluya push, iki katında yöneticiye e-posta + push. */
     public static final String TRIGGER_SLA = "ONCALL_ROUTINE_SLA";
+    /** Gün özeti Teams / Slack kanalına (2026-12-24, N-C) — takımın bildirim grubu kanalı. */
+    public static final String TRIGGER_SUMMARY = "ONCALL_ROUTINE_SUMMARY";
+    /** Gün eksik / kaçırılmış kapandı — takım yöneticisine e-posta (2026-12-24, N-C). */
+    public static final String TRIGGER_MANAGER = "ONCALL_ROUTINE_MANAGER";
 
     public static final String SHARE = "SHARE";
     public static final String SHARE_ASSIGN = "ASSIGN";
@@ -111,7 +115,7 @@ public final class OnCallRoutineCodes {
             "ROUTINE_NOT_DELETED", "SHARE_SOURCE_NOT_FOUND", "SHARE_NO_RECIPIENT", "COMMENT_NOT_FOUND",
             "MESSAGE_TEMPLATES_MANAGER_ONLY", "EVIDENCE_REQUIRED", "VERIFY_NOT_MET", "VERIFY_UNAVAILABLE",
             "APPROVAL_SAME_PERSON", "APPROVAL_NOT_ALLOWED", "APPROVAL_NOT_NEEDED", "STEP_NOT_FOUND",
-            "ITEM_IMAGE_LIMIT");
+            "ITEM_IMAGE_LIMIT", "SHIFT_NOT_FOUND", "SHIFT_NOTE_NOT_ALLOWED");
 
     // ── Olay türleri (§2.9) ──────────────────────────────────────────────────────────────────────
     public static final String EV_ITEM_DONE = "ITEM_DONE";
@@ -149,13 +153,17 @@ public final class OnCallRoutineCodes {
     public static final String EV_ITEM_IMAGE = "ITEM_IMAGE";
     /** Sorunu izlemeye / alarma bağlama ya da bağı kaldırma (2026-12-11, paket B). */
     public static final String EV_PROBLEM_LINK = "PROBLEM_LINK";
+    /** Vardiya devir notu ve görevi üyeye atama (2026-12-24, N-C). */
+    public static final String EV_SHIFT_NOTE = "SHIFT_NOTE";
+    public static final String EV_TASK_ASSIGN = "TASK_ASSIGN";
 
     public static final List<String> EVENT_KINDS = List.of(
             "ITEM_DONE", "ITEM_PENDING", "ITEM_SKIPPED", "ITEM_NOTE", "SECTION_DONE", "PROBLEM_OPEN", "PROBLEM_UPDATE",
             "PROBLEM_RESOLVE", "PROBLEM_REOPEN", "PROBLEM_DELETE", "PROBLEM_IMAGE", "INCIDENT_LINK", "DAY_COMPLETE",
             "DAY_REOPEN", "DAY_NOTE", "DAY_CLOSE", "HANDOVER_NOTE", "HANDOVER_ACK", "TAKEOVER", "TAKEOVER_CLEAR",
             "ROUTINE_DELETE", "ROUTINE_RESTORE", "ROUTINE_START_FRESH", "SHARE", "PROBLEM_ASSIGN", "PROBLEM_COMMENT",
-            "PROBLEM_COMMENT_DELETE", "ITEM_APPROVED", "ITEM_UNAPPROVED", "ITEM_IMAGE", "PROBLEM_LINK");
+            "PROBLEM_COMMENT_DELETE", "ITEM_APPROVED", "ITEM_UNAPPROVED", "ITEM_IMAGE", "PROBLEM_LINK", "SHIFT_NOTE",
+            "TASK_ASSIGN");
 
     // ── Gün durumları (§1.6) ─────────────────────────────────────────────────────────────────────
     public static final String DAY_OPEN = "OPEN";
@@ -250,7 +258,30 @@ public final class OnCallRoutineCodes {
     public static final String RESP_TAKEOVER_DAY = "TAKEOVER_DAY";
     public static final String RESP_TAKEOVER_WEEK = "TAKEOVER_WEEK";
     public static final String RESP_NONE = "NONE";
-    public static final List<String> RESPONSIBLE_SOURCES = List.of("SCHEDULE", "OVERRIDE", "TAKEOVER_DAY", "TAKEOVER_WEEK", "NONE");
+    /** Vardiya devralması (2026-12-24, N-C) — öncelik: gün devralması &gt; vardiya &gt; hafta &gt; çizelge. */
+    public static final String RESP_TAKEOVER_SHIFT = "TAKEOVER_SHIFT";
+    public static final List<String> RESPONSIBLE_SOURCES = List.of("SCHEDULE", "OVERRIDE", "TAKEOVER_DAY", "TAKEOVER_WEEK", "NONE",
+            "TAKEOVER_SHIFT");
+
+    // ── Devralma kapsamları ──────────────────────────────────────────────────────────────────────
+    public static final String SCOPE_DAY = "DAY";
+    public static final String SCOPE_WEEK = "WEEK";
+    /** Vardiya devralması; anahtar {@code <yyyy-MM-dd>~<vardiya>} ({@link #shiftKey}). */
+    public static final String SCOPE_SHIFT = "SHIFT";
+    public static final List<String> ASSIGN_SCOPES = List.of("DAY", "WEEK", "SHIFT");
+
+    /** Vardiya anahtarı (devralma ve bildirim): {@code <gün>~<vardiya kimliği>} — URL'de kodlama gerektirmez. */
+    public static String shiftKey(java.time.LocalDate d, String shiftId) {
+        return d + "~" + shiftId;
+    }
+
+    /** Vardiya devir notu en çok bu kadar karakter. */
+    public static final int SHIFT_NOTE_MAX = 500;
+    /** Görev atamasında "kimse" (o gün varsayılan atanan yok) satırda bu değerle yazılır. */
+    public static final long ASSIGNEE_NOBODY = 0L;
+    /** Atanan kaynağı (telde {@code assignee.source}). */
+    public static final String ASSIGNEE_TEMPLATE = "template";
+    public static final String ASSIGNEE_DAY = "day";
 
     // ── Kilit nedenleri (gün sayfası) ────────────────────────────────────────────────────────────
     public static final List<String> LOCKED_REASONS = List.of(
@@ -271,7 +302,14 @@ public final class OnCallRoutineCodes {
     public static final String NOTICE_SLA = "SLA";
     /** Sürenin İKİ katı — takım yöneticisine e-posta + push. */
     public static final String NOTICE_SLA_MANAGER = "SLA_MGR";
-    public static final List<String> NOTICE_KINDS = List.of("COMPLETE", "REMINDER", "SECTION", "DUE", "HANDOVER", "SLA", "SLA_MGR");
+    /** Vardiya sonu hatırlatması (2026-12-24, N-C) — anahtar {@code <gün>~<vardiya>}; vardiya sorumlusuna push. */
+    public static final String NOTICE_SHIFT_REMINDER = "SHIFT_REM";
+    /** Gün özeti kanal gönderisi (N-C) — anahtar gün. */
+    public static final String NOTICE_DAY_SUMMARY = "DAY_SUMMARY";
+    /** Gün eksik / kaçırılmış kapandı, yöneticiye e-posta (N-C) — anahtar gün. */
+    public static final String NOTICE_MANAGER = "MANAGER";
+    public static final List<String> NOTICE_KINDS = List.of("COMPLETE", "REMINDER", "SECTION", "DUE", "HANDOVER", "SLA", "SLA_MGR",
+            "SHIFT_REM", "DAY_SUMMARY", "MANAGER");
 
     public static final String N_SENDING = "SENDING";
     public static final String N_SENT = "SENT";
@@ -284,7 +322,7 @@ public final class OnCallRoutineCodes {
     public static final List<String> NOTICE_REASONS = List.of(
             "DISABLED", "MAINTENANCE", "NO_RESPONSIBLE", "RESPONSIBLE_INACTIVE", "NOTHING_PENDING", "NO_TEAM",
             "TEAM_INACTIVE", "CHANNELS_OFF", "NO_RECIPIENT", "MISSED", "INTERRUPTED", "ERROR", "MODULE_HIDDEN",
-            "ROUTINE_DELETED", "NO_MANAGER", "RECIPIENT_INACTIVE");
+            "ROUTINE_DELETED", "NO_MANAGER", "RECIPIENT_INACTIVE", "NO_CHANNEL", "MAIL_OFF");
 
     // ── Sorun yönetimi (2026-12-11, paket B) ─────────────────────────────────────────────────────
     /** Çözüm süresi (saat) sınırları ve varsayılanları — önem başına. */
@@ -328,4 +366,18 @@ public final class OnCallRoutineCodes {
     public static final String AUDIT_START_FRESH = "ONCALL_ROUTINE_START_FRESH";
     /** Rutin kalıcı silindi (2026-12-12; ayrıntı = tablo başına silinen satır sayısı). */
     public static final String AUDIT_PURGE = "ONCALL_ROUTINE_PURGE";
+
+    /** Gün özeti / yönetici bildirimi yalnız bu kadar gün geriye bakar (ayar sonradan açılınca eski günler gitmez). */
+    public static final int DAY_NOTICE_LOOKBACK_DAYS = 3;
+    /** Gün kararı (tamamlama / kapanış) bundan eskiyse özet / yönetici bildirimi gönderilmez (ayar yeni açıldı, iş durmuştu). */
+    public static final java.time.Duration DAY_NOTICE_WINDOW = java.time.Duration.ofHours(24);
+    /** Vardiya hatırlatması vardiya bitiminden bu kadar önce (vardiya daha kısaysa başlangıcında). */
+    public static final java.time.Duration SHIFT_REMINDER_LEAD = java.time.Duration.ofMinutes(30);
+    /**
+     * Vardiyalı günün kapanması son vardiyanın bitişinden bu kadar sonra (2026-12-25 inceleme): gün max(ertesi gün 00:30, son
+     * vardiya bitişi + bu süre) anında kapanır — gece yarısını geçen vardiya sürerken görevleri kaçırıldı yazılmaz.
+     */
+    public static final java.time.Duration SHIFT_CLOSE_GRACE = java.time.Duration.ofMinutes(30);
+    /** Yönetici e-postasında en çok kaçırılan görev satırı. */
+    public static final int MANAGER_MAX_ROWS = 50;
 }

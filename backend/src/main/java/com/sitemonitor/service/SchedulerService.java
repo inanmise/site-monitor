@@ -2254,6 +2254,14 @@ public class SchedulerService {
         // Nöbet rutini aylık raporu: geçici hatada sınırlı yeniden deneme sayacı (2026-12-11 inceleme #3)
         patch("ALTER TABLE oncall_routine_monthly_reports ADD COLUMN attempts INTEGER");
         patch("ALTER TABLE oncall_routine_monthly_reports ADD COLUMN mail_subject VARCHAR(255)");
+        // Nöbet rutini vardiyaları ve görev ataması (2026-12-24, N-C): vardiya devralma anahtarı <gün>~<vardiya> 10 karakteri
+        // aşar (büyütmek tabloyu yeniden yazmaz); görev satırının o günkü atananı (NULL = şablon varsayılanı, 0 = kimse).
+        patch("ALTER TABLE oncall_routine_assignments ALTER COLUMN scope_key TYPE VARCHAR(60)");
+        patch("ALTER TABLE oncall_routine_items ADD COLUMN assignee_id BIGINT");
+        patch("ALTER TABLE oncall_routine_items ADD COLUMN assignee_name VARCHAR(200)");
+        // Nabız anahtarı yeniden görülebilir (2026-12-25): güncel anahtarın SecretCipher kopyası. NULL = eski anahtar
+        // (bir kez yenilenince görülebilir olur); yalnız anahtar CAS'ları yazar.
+        patch("ALTER TABLE heartbeat_monitors ADD COLUMN key_enc TEXT");
 
         // ── Filtrelenen alanlara eksik indeksler (2026-10-08 denetimi) — ERTELENMİŞ kurulum ──
         // Büyük, sürekli büyüyen tablolarda (uptime_checks, audit_log, activity_log, alert_events, push / bildirim
@@ -2697,9 +2705,8 @@ public class SchedulerService {
     private void checkStaleInventoryRound() {
         int staleMin = appSettings.getInt("site.monitor.scheduler.stale-minutes", staleMinutes);
         String cutoff = ISO.format(Instant.now().minus(staleMin, ChronoUnit.MINUTES));
-        Set<String> freshDomains = latestCheckRepo.findByCheckedAtGreaterThanEqual(cutoff).stream()
-                .map(lc -> lc.getDomain())
-                .collect(Collectors.toSet());
+        // Dar okuma (2026-12-25 inceleme): yalnız alan adları — tam LatestCheck satırları değil.
+        Set<String> freshDomains = new HashSet<>(latestCheckRepo.findDomainsCheckedSince(cutoff));
 
         // 2026-09-12: alan başına sıklık — 65 dk'dır kontrol edilmeyen GÜNLÜK alan bayat DEĞİLDİR; aynı
         // süzgeç (dueForScheduledSweep) uygulanmazsa saatlik süpürmenin atladığı alanı 5 dk sonra stale

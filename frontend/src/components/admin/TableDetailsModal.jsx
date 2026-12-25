@@ -94,8 +94,8 @@ export default function TableDetailsModal({ table, details, loading, onClose, on
   const kpi = (key, Icon, val, label) => (
     <div data-kpi={key} className="flex min-w-0 flex-col gap-0.5 rounded-xl border bg-muted/40 px-3 py-2">
       <Icon size={14} aria-hidden="true" className={MUTED} />
-      <span className="truncate text-[1.02em] font-bold tabular-nums">{val}</span>
-      <span className={cn('truncate text-[0.74em]', MUTED)}>{label}</span>
+      <span className="text-[1.02em] font-bold tabular-nums [overflow-wrap:anywhere]">{val}</span>
+      <span className={cn('text-[0.74em] [overflow-wrap:anywhere]', MUTED)}>{label}</span>
     </div>
   )
   const badge = (c) => (
@@ -150,7 +150,7 @@ export default function TableDetailsModal({ table, details, loading, onClose, on
           </div>
 
           <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-3">
-            <TabsList aria-label={t('sql.td.sections')} className="h-10 w-full justify-start overflow-x-auto sm:w-fit">
+            <TabsList aria-label={t('sql.td.sections')} className="h-10! w-full justify-start overflow-x-auto sm:w-fit pointer-coarse:h-12!">
               <TabsTrigger value="overview" className={TAB_TRIGGER}>{t('sql.td.tabOverview')}</TabsTrigger>
               <TabsTrigger value="columns" className={TAB_TRIGGER}>{t('sql.td.columns')} ({columns.length})</TabsTrigger>
               <TabsTrigger value="integrity" className={TAB_TRIGGER}>{t('sql.td.tabIntegrity')} ({constraints.length + indexes.length + triggers.length})</TabsTrigger>

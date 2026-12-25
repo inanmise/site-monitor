@@ -12,8 +12,9 @@ import { cn } from '@/lib/utils'
  * bulgusu Badge. `.today-days`/`.today-muted` düz metin görünümleri (kontrol değil) App.css'te kalır —
  * todayPanelLayout.css.test.js o kuralları pinliyor.
  */
-// Eski .today-link: satır içi, kırpılan, birincil renkli ad bağlantısı.
-const LINK = 'h-auto min-w-0 max-w-full justify-start truncate p-0 text-left font-semibold'
+// Eski .today-link: satır içi, birincil renkli ad bağlantısı. Ad SARAR, kesilmez; dokunmatikte ≥ 40 px hedef
+// (2026-12-25 — "Sizin için — bugün" paneli artık konu varken açık başlıyor).
+const LINK = 'h-auto min-w-0 max-w-full justify-start p-0 text-left font-semibold whitespace-normal [overflow-wrap:anywhere] pointer-coarse:min-h-10 pointer-coarse:min-w-10'
 // Eski .today-type(--kanal): küçük, kalın tür/kanal etiketi; kanal/bakım tonları koyu karşılıklarıyla.
 const TYPE = 'rounded-md px-1.5 py-px text-[.68em] font-bold tracking-[.02em]'
 const TYPE_TONE = {

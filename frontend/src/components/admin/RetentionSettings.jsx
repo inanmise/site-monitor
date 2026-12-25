@@ -59,6 +59,8 @@ export default function RetentionSettings({ readOnly = false }) {
   const [lastRun, setLastRun] = useState(null)
   const [runsNonce, setRunsNonce] = useState(0)   // 'Şimdi çalıştır' sonrası koşum listesi tazelensin
   const [changes, setChanges] = useState(null)
+  const [changesError, setChangesError] = useState(null)   // okunamadı → hata + yeniden dene (sonsuz yükleniyor değil)
+  const [changesNonce, setChangesNonce] = useState(0)
 
   const load = useCallback(async (estimate = true) => {
     // AG HATASI DA GORUNUR OLMALI: api/client.js request() ag hatasinda {success:false}
@@ -112,9 +114,21 @@ export default function RetentionSettings({ readOnly = false }) {
 
   // Paneller yalnız açılınca yüklenir (SystemHealth deseni). Koşum listesi kendi panelinde
   // (RetentionRunsPanel) sunucu-taraflı sayfalanır ve kendini yükler.
+  // Okuma başarısızsa panel "yükleniyor"da kalmaz: hata + "Yeniden dene" (2026-12-25). Geç yanıt (panel kapandı / yeniden
+  // denendi) yazılmaz; başarılı ama boş veri [] olur — null kalsa etki her çizimde yeniden isterdi.
   useEffect(() => {
-    if (openPanel === 'changes' && !changes) api.admin.getRetentionChanges(25).then(r => r?.success && setChanges(r.data)).catch(() => {})
-  }, [openPanel, changes])
+    if (openPanel !== 'changes' || changes) return undefined
+    let alive = true
+    setChangesError(null)
+    api.admin.getRetentionChanges(25)
+      .then((r) => {
+        if (!alive) return
+        if (r?.success) setChanges(Array.isArray(r.data) ? r.data : [])
+        else setChangesError(r?.error || t('ret.changesLoadFailed'))
+      })
+      .catch((e) => { if (alive) setChangesError(e?.message || t('ret.changesLoadFailed')) })
+    return () => { alive = false }
+  }, [openPanel, changes, changesNonce, t])
 
   const policies = data?.policies ?? []
   const holdOn = !!data?.hold_active
@@ -387,7 +401,7 @@ export default function RetentionSettings({ readOnly = false }) {
         {section({
           id: 'changes', open: openPanel === 'changes', onToggle: () => setOpenPanel(v => v === 'changes' ? null : 'changes'),
           Icon: GitCompareArrows, label: t('ret.changesTitle'), hint: t('ret.changesHint'),
-          children: <RetentionChangeLog rows={changes} />,
+          children: <RetentionChangeLog rows={changes} error={changesError} onRetry={() => setChangesNonce((n) => n + 1)} />,
         })}
       </div>
 

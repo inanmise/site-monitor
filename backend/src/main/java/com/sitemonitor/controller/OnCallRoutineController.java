@@ -463,6 +463,7 @@ public class OnCallRoutineController {
         Long me = userId(session);
         LocalTime nowLocal = LocalDateTime.ofInstant(svc.now(), OnCallRoutineCodes.TZ).toLocalTime();
         int count = 0;
+        int assignedTotal = 0;
         boolean critical = false;
         List<Map<String, Object>> rows = new ArrayList<>();
         for (TeamCtx c : ctxs) {
@@ -485,6 +486,10 @@ public class OnCallRoutineController {
             m.put("problems_open", s.problemsOpen());
             m.put("responsible_me", mine);
             m.put("responsible_name", s.responsible().name());
+            // N-C: bana atanmış bekleyen görevler (sorumlu olmasam da)
+            int assigned = s.assignedTo(me);
+            m.put("assigned_to_me", assigned);
+            assignedTotal += assigned;
             m.put("next_reminder", svc.nextReminder(c, s));
             m.put("handover_pending_ack", s.handoverPendingAck());
             rows.add(m);
@@ -503,6 +508,7 @@ public class OnCallRoutineController {
         data.put("generated_at", svc.now().toString());
         data.put("badge", badge);
         data.put("teams", rows);
+        data.put("assigned_total", assignedTotal);
         // "Kişiye bildir" (2026-12-02): bana iletilen, görülmemiş bildirimler (okunamazsa null — bilinmiyor, 0 değil)
         Map<String, Object> inbox = new LinkedHashMap<>();
         Integer unseen = null;
@@ -1570,6 +1576,7 @@ public class OnCallRoutineController {
                 AuditDetail.of("team_id", c.teamId(), "scope", scope, "key", key, "assignee_name", name));
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("responsible", svc.responsibleWire(c, r, p.me()));
+        putShiftResponsible(data, c, p, scope, key, first);
         return ok(data);
     }
 
@@ -1582,7 +1589,8 @@ public class OnCallRoutineController {
         Perms p = perms(session, c);
         requireWork(c, p);
         requireConfigured(c);
-        LocalDate first = svc.assignmentFirstDay(c, scope, key);
+        // Vardiyası şablondan kaldırılmış devralma da silinebilir (2026-12-25 inceleme)
+        LocalDate first = svc.assignmentFirstDay(c, scope, key, false);
         var existing = svc.assignment(c.teamId(), scope, key);
         boolean deleted = false;
         if (existing != null) {
@@ -1600,6 +1608,68 @@ public class OnCallRoutineController {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("deleted", deleted);
         data.put("responsible", svc.responsibleWire(c, svc.responsible(c, first), p.me()));
+        putShiftResponsible(data, c, p, scope, key, first);
+        return ok(data);
+    }
+
+    /** Vardiya devralmasında (N-C) o vardiyanın güncel sorumlusu da yanıta eklenir. */
+    private void putShiftResponsible(Map<String, Object> data, TeamCtx c, Perms p, String scope, String key, LocalDate first) {
+        if (!OnCallRoutineCodes.SCOPE_SHIFT.equals(scope) || key == null || key.length() < 12) return;
+        String sid = key.substring(11);
+        Responsible sr = svc.shiftResponsibles(c, first).getOrDefault(sid, Responsible.none());
+        data.put("shift_id", sid);
+        data.put("shift_responsible", svc.responsibleWire(c, sr, p.me()));
+    }
+
+    /** Vardiya devir notu (N-C): yalnız o vardiyanın sorumlusu ya da takım yöneticisi. */
+    @PutMapping("/teams/{teamId}/days/{date}/shifts/{shiftId}/note")
+    public ResponseEntity<Map<String, Object>> saveShiftNote(@PathVariable Long teamId, @PathVariable String date,
+                                                             @PathVariable String shiftId,
+                                                             @RequestBody Map<String, Object> body, HttpSession session) {
+        TeamCtx c = readable(teamId, session);
+        Perms p = perms(session, c);
+        requireWork(c, p);
+        requireConfigured(c);
+        LocalDate d = OnCallRoutineService.parseDate(date, "date");
+        if (shiftId == null || !OnCallRoutineTemplate.ID.matcher(shiftId).matches()) throw OnCallRoutineErrors.shiftNotFound();
+        String note = OnCallRoutineService.freeNote(body.get("note"), OnCallRoutineCodes.SHIFT_NOTE_MAX, "note");
+        int nv = intField(body.get("note_version"), "note_version", true);
+        OnCallRoutineService.NoteResult res = svc.saveShiftNote(c, p, d, shiftId, note, nv, actor(session));
+        Map<String, Object> data = new LinkedHashMap<>(res.current());
+        data.put("changed", res.changed());
+        return ok(data);
+    }
+
+    /**
+     * Görevi bu dönem için bir üyeye ata (N-C). Gövde: görev başvurusu + {@code user_id} (opak; boş / null = kimseye) ya da
+     * {@code reset: true} (şablonun varsayılanına dön). Atanan takımın ETKİN üyesi olmalı. Atama işareti engellemez.
+     */
+    @PutMapping("/teams/{teamId}/items/assignee")
+    public ResponseEntity<Map<String, Object>> assignTask(@PathVariable Long teamId, @RequestBody Map<String, Object> body,
+                                                          HttpSession session) {
+        TeamCtx c = readable(teamId, session);
+        Perms p = perms(session, c);
+        requireWork(c, p);
+        requireConfigured(c);
+        LocalDate d = OnCallRoutineService.parseDate(body.get("date"), "date");
+        ItemRef ref = itemRef(body);
+        boolean reset = Boolean.TRUE.equals(body.get("reset"));
+        Long assignee = null;
+        String name = null;
+        if (!reset) {
+            Object raw = body.get("user_id");
+            if (raw == null || (raw instanceof String str && str.isBlank())) {
+                assignee = OnCallRoutineCodes.ASSIGNEE_NOBODY;
+            } else {
+                assignee = UserPublicIds.resolve(userPublicIds, raw, session);
+                if (assignee == null || !svc.activeMember(c.teamId(), assignee)) throw OnCallRoutineErrors.assigneeNotMember();
+                name = svc.personName(assignee);
+            }
+        }
+        boolean changed = svc.assignTask(c, d, ref.taskId(), ref.kind(), ref.key(), assignee, name, actor(session));
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("changed", changed);
+        data.put("item", svc.itemOnSheet(c, p, d, ref.kind(), ref.key(), ref.taskId()));
         return ok(data);
     }
 
@@ -1689,20 +1759,30 @@ public class OnCallRoutineController {
             for (Map.Entry<?, ?> e : sm.entrySet()) sec.put(String.valueOf(e.getKey()), e.getValue());
             List<Object> ts = new ArrayList<>(tasks.size());
             for (Object t : tasks) {
-                if (!(t instanceof Map<?, ?> task) || !(task.get("contact_user_ids") instanceof List<?> raw)) {
+                boolean hasContacts = t instanceof Map<?, ?> tm0 && tm0.get("contact_user_ids") instanceof List<?>;
+                boolean hasAssignee = t instanceof Map<?, ?> tm1 && tm1.get("assignee_user_id") != null;
+                if (!(t instanceof Map<?, ?> task) || (!hasContacts && !hasAssignee)) {
                     ts.add(t);
                     continue;
                 }
                 Map<String, Object> copy = new LinkedHashMap<>();
                 for (Map.Entry<?, ?> e : task.entrySet()) copy.put(String.valueOf(e.getKey()), e.getValue());
-                List<Long> ids = new ArrayList<>();
-                int n = 0;
-                for (Object r : raw) {
-                    if (n++ >= MAX_CONTACT_RESOLVE) break;
-                    Long id = r == null ? null : resolver.apply(r);
-                    if (id != null && id > 0 && !ids.contains(id)) ids.add(id);
+                if (hasContacts) {
+                    List<Long> ids = new ArrayList<>();
+                    int n = 0;
+                    for (Object r : (List<?>) task.get("contact_user_ids")) {
+                        if (n++ >= MAX_CONTACT_RESOLVE) break;
+                        Long id = r == null ? null : resolver.apply(r);
+                        if (id != null && id > 0 && !ids.contains(id)) ids.add(id);
+                    }
+                    copy.put("contact_user_ids", ids);
                 }
-                copy.put("contact_user_ids", ids);
+                if (hasAssignee) {
+                    // N-C: varsayılan atanan telde opak kimlik; çözülemeyen (silinmiş / geçersiz) atanan SESSİZCE düşer
+                    Long id = resolver.apply(task.get("assignee_user_id"));
+                    if (id != null && id > 0) copy.put("assignee_user_id", id);
+                    else copy.remove("assignee_user_id");
+                }
                 ts.add(copy);
             }
             sec.put("tasks", ts);

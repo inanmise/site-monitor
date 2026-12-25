@@ -37,7 +37,7 @@ export const TH_AGE_MAX = 10_080
 const ID_RE = /^[a-z0-9-]{1,40}$/
 
 /** Adda izin verilmeyen kod noktası: kontrol (Cc), satır / paragraf ayırıcı, tek başına vekil, görünmez yön işaretleri, BOM. */
-function forbiddenCp(cp) {
+export function forbiddenCp(cp) {
   if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f)) return true
   if (cp === 0x2028 || cp === 0x2029) return true
   if (cp >= 0xd800 && cp <= 0xdfff) return true

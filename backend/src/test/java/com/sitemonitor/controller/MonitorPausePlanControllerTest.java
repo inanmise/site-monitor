@@ -141,6 +141,31 @@ class MonitorPausePlanControllerTest {
     }
 
     @Test
+    @DisplayName("kapsam (2026-12-25): yalnız GÖRME paylaşımı olan okur planlayamaz / iptal edemez → 403; görmeyen iptal → 404; "
+            + "EDIT paylaşımı planlar")
+    void scopeVisibleButNotOperable() {
+        when(svc.read("ping", 5L)).thenReturn(Optional.of(new Target("ping", 5L, "x", 3L, true)));
+        MockHttpSession viewer = member(9L);
+        viewer.setAttribute(SessionScope.ATTR_GRANT_VIEW, List.of(3L));       // takım 3'ü yalnız görür
+        assertThat(ctl.schedule("ping", 5L, Map.of("minutes", 60), viewer, new MockHttpServletRequest())
+                .getStatusCode().value()).isEqualTo(403);
+        assertThat(ctl.cancel("ping", 5L, viewer, new MockHttpServletRequest()).getStatusCode().value()).isEqualTo(403);
+        assertThat(ctl.cancel("ping", 5L, member(9L), new MockHttpServletRequest()).getStatusCode().value()).isEqualTo(404);
+        verify(mc, never()).updatePing(anyLong(), any(), any());
+        verify(svc, never()).upsert(anyString(), anyLong(), any(), any(), any(), any());
+        verify(svc, never()).cancel(anyString(), anyLong());
+        verify(audit, never()).recordAction(anyString(), any(jakarta.servlet.http.HttpSession.class),
+                any(jakarta.servlet.http.HttpServletRequest.class), anyString(), anyString(), anyString());
+
+        MockHttpSession editor = member(9L);
+        editor.setAttribute(SessionScope.ATTR_GRANT_VIEW, List.of(3L));
+        editor.setAttribute(SessionScope.ATTR_GRANT_EXECUTE, List.of(3L));
+        editor.setAttribute(SessionScope.ATTR_GRANT_EDIT, List.of(3L));
+        assertThat(ctl.schedule("ping", 5L, Map.of("minutes", 60), editor, new MockHttpServletRequest())
+                .getStatusCode().value()).isEqualTo(200);
+    }
+
+    @Test
     @DisplayName("sentetik izleme monitoring.scripted/edit ister; izin yoksa hiçbir şey yazılmaz")
     void scriptedPermission() {
         doThrow(new SecurityException("yok")).when(perms).require(any(jakarta.servlet.http.HttpSession.class), eq("monitoring.scripted"), eq("edit"));

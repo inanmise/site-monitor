@@ -56,6 +56,8 @@ import RoutineNotesSheet, { NotesButton } from './RoutineNotesSheet.jsx'
 import { notesBadgeCount } from './routineNotesModel.js'
 import ResponsibleCard from './ResponsibleCard.jsx'
 import HandoverPanel from './HandoverPanel.jsx'
+import ShiftsPanel, { shiftNameText, shiftTimeText } from './ShiftsPanel.jsx'
+import { serverFieldErrors } from '../../utils/formErrors.js'
 import HandoverNote, { DayNote } from './HandoverNote.jsx'
 import CompleteDayDialog from './CompleteDayDialog.jsx'
 import TodayTaskDialog from './TodayTaskDialog.jsx'
@@ -309,6 +311,62 @@ export default function DayView({
     const item = data?.item
     if (item) setSheet((s) => replaceItem(s, item))
   })
+  // ── N-C: görevi kişiye atama ve vardiya etiketleri ─────────────────────────────
+  // Takımın etkin üyeleri yalnız ilk atama panelinde bir kez okunur (gün sayfasındaki tüm satırlar paylaşır)
+  const peopleRef = useRef({ teamId: null, list: null })
+  const loadPeople = useCallback(async () => {
+    const cur = peopleRef.current
+    if (cur.teamId === teamId && cur.list) return cur.list
+    const res = await api.oncallRoutines.people(teamId)
+    const list = res?.success ? (Array.isArray(res.data) ? res.data : Array.isArray(res.data?.items) ? res.data.items : null) : null
+    if (!list) throw Object.assign(new Error('people'), { res })
+    peopleRef.current = { teamId, list }
+    return list
+  }, [teamId])
+  const onAssign = useLatestCallback(async (item, body) => {
+    let res
+    try {
+      res = await api.oncallRoutines.assignTask(teamId, {
+        date: contextDate, task_id: item.task_id, period_kind: item.period_kind, period_key: item.period_key, ...body,
+      })
+    } catch (e) { res = thrownResult(e) }
+    if (res?.success) {
+      if (res.data?.item) setSheet((s) => replaceItem(s, res.data.item))
+      if (res.data?.changed) toast.success(t('or.assignTask.saved'))
+      refreshRoutineBadge()
+      return { ok: true }
+    }
+    if (isUnsureResult(res)) {
+      // Yanıt gelmedi: sonuç bilinmiyor — sayfa sessizce yeniden okunur, körlemesine yeniden gönderilmez
+      toast.error(t('or.assignTask.unsure'))
+      load({ silent: true })
+      return { ok: false }
+    }
+    const fields = serverFieldErrors(res)
+    if (fields?.user_id) return { fieldError: fields.user_id }
+    toast.error(serverText(res, t, 'or.assignTask.failed'), { details: res })
+    return { ok: false }
+  })
+  const shiftLabels = useMemo(() => {
+    const m = new Map()
+    for (const sh of Array.isArray(sheet?.shifts) ? sheet.shifts : []) {
+      if (sh?.id) m.set(sh.id, `${shiftNameText(sh, t)} · ${shiftTimeText(sh, t)}`)
+    }
+    return m
+  }, [sheet?.shifts, t])
+  const onShiftNoteSaved = useLatestCallback((shiftId, d) => {
+    if (!d) return
+    setSheet((s) => {
+      if (!s || !Array.isArray(s.shifts)) return s
+      return {
+        ...s,
+        shifts: s.shifts.map((sh) => (sh.id !== shiftId ? sh : {
+          ...sh,
+          note: { note: d.note ?? '', note_version: d.note_version ?? 0, note_by_name: d.note_by_name ?? null, note_at: d.note_at ?? null },
+        })),
+      }
+    })
+  })
   const onClearNote = useLatestCallback(async (item) => {
     let res
     try {
@@ -551,10 +609,13 @@ export default function DayView({
         panel={panel?.key === key ? panel.panel : null}
         onToggle={onToggle} onSkip={onSkip} onPanel={onPanel} onNoteSaved={onNoteSaved} onClearNote={onClearNote}
         onProblemCreated={onProblemCreated} onImagesDone={onImagesDone} onHistory={onHistory} onEditTemplate={onEditTemplateRow}
-        onQuality={onQuality} />
+        onQuality={onQuality}
+        shiftLabel={item.shift_id ? shiftLabels.get(item.shift_id) || null : null}
+        onAssign={onAssign} loadPeople={loadPeople} />
     )
   }, [sheet?.today, sheet?.can_edit_template, sheet?.can_work, nowMs, contextDate, teamId, editable, signals, signalsLoading, panel, liveSignals,
-    onToggle, onSkip, onPanel, onNoteSaved, onClearNote, onProblemCreated, onImagesDone, onHistory, onEditTemplateRow, onQuality])
+    onToggle, onSkip, onPanel, onNoteSaved, onClearNote, onProblemCreated, onImagesDone, onHistory, onEditTemplateRow, onQuality,
+    shiftLabels, onAssign, loadPeople])
 
   // ── Durumlar ──────────────────────────────────────────────────────────────────
   if (state === 'loading' && !sheet) return <DaySkeleton />
@@ -602,6 +663,8 @@ export default function DayView({
         <DayProgress sheet={sheet} progress={progress} canComplete={canDoComplete} canReopen={!!sheet.can_reopen}
           onComplete={() => setCompleteOpen(true)} onReopen={reopen} />
       </div>
+      <ShiftsPanel teamId={teamId} sheet={sheet} member={member} canManage={canManage}
+        onChanged={() => { load({ silent: true }); refreshRoutineBadge() }} onNoteSaved={onShiftNoteSaved} loadPeople={loadPeople} />
       {sheet.handover?.show && (
         <HandoverPanel teamId={teamId} handover={sheet.handover} isResponsibleMe={!!sheet.responsible?.is_me}
           onAcked={(h) => setSheet((s) => (s ? { ...s, handover: h } : s))}
