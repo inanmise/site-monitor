@@ -58,6 +58,9 @@ farkı CSS ile.
   öğeleri 40 px vuruş alanı (SHADCN.md §3.2). Görünür boyu büyütmek düzeni bozacaksa (rozet, satır içi bağlantı) görünmez
   `::after` vuruş alanı: `relative pointer-coarse:after:absolute pointer-coarse:after:-inset-y-* pointer-coarse:after:content-['']`.
   Komşusuyla çakışan yoğun hücreler (yoğunluk şeridi) `pointer-events-none` + tek dokunmatik katman.
+  Taşan `::after` komşuya BİNMEZ: sarılan satırlarda satır adımı (öğe boyu + satır aralığı) ≥ 40 px, komşu hedef taşma
+  payından uzakta. Grup / etiket çipleri: `ui/chipTouch.js` (`CHIP_TOUCH_HIT` = dokunmatikte ≥ 28 px çip + ortalanmış
+  40 px `::after`, `CHIP_ROW_TOUCH_GAP` = 12 px satır aralığı); kapı `e2e/mweb-touch-review.spec.js` "çip vuruş alanı".
 - **Tek sarmalayıcıda çok düğme** (`PageHeader actions`): sarmalayıcı satırdan geniş olamaz (`PageHeader` `[&>*]:max-w-full`),
   kendi içinde `flex-wrap` ile sarar.
 - **Yalnız-hover bilgi YOK:** Tooltip dokunmatikte açılmaz; zorunlu bilgi görünür metin ya da `Popover` olur.

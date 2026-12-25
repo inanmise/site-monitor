@@ -36,6 +36,7 @@ import { Input } from '@/components/shadcn/input'
 import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-select'
 import { Separator } from '@/components/shadcn/separator'
 import { cn } from '@/lib/utils'
+import { CHIP_TOUCH_HIT, CHIP_ROW_TOUCH_GAP } from './ui/chipTouch.js'
 import {
   MonitorCard, MonitorCardHeader, MonitorCardTop, MonitorCardTitle, MonitorCardContent, MonitorCardMetrics,
   MonitorMetric, MonitorCardFooter, MonitorStatusBadge, MonitorCardTag, CARD_LAYER, CARD_COPY,
@@ -313,7 +314,9 @@ export default function UptimePage() {
   }
   const statusKey = (status) => (status === 'up' ? 'up' : status === 'down' ? 'down' : 'unknown')
   // Kart meta satırındaki grup/etiket düğmesi (eski .inv-tag): tıklayınca o değere süzer.
-  const META_CHIP = 'relative h-auto gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2.5'
+  // Dokunmatik vuruş alanı ortalanmış 40 px (ui/chipTouch): satır dokunmatikte -mt-2'siz ve 12 px satır aralıklı —
+  // vuruş alanı kart başlığına ve sarılan ikinci çip satırına binmez.
+  const META_CHIP = cn('h-auto gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium', CHIP_TOUCH_HIT)
 
   return (
     <div className="upt-page">
@@ -392,9 +395,9 @@ export default function UptimePage() {
                 </MonitorCardHeader>
                 <MonitorCardContent>
                   {(item.group_name || item.tags) && (
-                    <div className={cn(CARD_LAYER, '-mt-2 mb-1 flex flex-wrap gap-1')}>
+                    <div className={cn(CARD_LAYER, '-mt-2 mb-1 flex flex-wrap gap-1 pointer-coarse:mt-0', CHIP_ROW_TOUCH_GAP)}>
                       {item.group_name && (
-                        <Button type="button" variant="outline" size="xs" className={META_CHIP} title={t('card.group')}
+                        <Button type="button" variant="outline" size="xs" data-slot="card-group" className={META_CHIP} title={t('card.group')}
                           onClick={() => setGroupFilter(item.group_name)}><FolderOpen size={10} aria-hidden="true" /> {item.group_name}</Button>
                       )}
                       {tagsOf(item).map((tag) => (

@@ -12,6 +12,7 @@ import { ActiveBadge, CertCell, ContactsCell, ExpiryCell, GroupChip, StatusDot, 
 import ManualCertBadge from '../manualcert/ManualCertBadge.jsx'
 import { isManualCert } from '../manualcert/manualCertModel.js'
 import { Button } from '@/components/shadcn/button'
+import { CHIP_ROW_TOUCH_GAP } from '../ui/chipTouch.js'
 import { Badge } from '@/components/shadcn/badge'
 import { Card } from '@/components/shadcn/card'
 import { Checkbox } from '@/components/shadcn/checkbox'
@@ -101,7 +102,7 @@ export default function InventoryCardList({
                 {(r.group_name || r.tags) && (
                   <>
                     <dt className={DT}>{t('inv.colGroup')}</dt>
-                    <dd className={cn(DD, 'flex flex-wrap items-center gap-1')}>
+                    <dd className={cn(DD, 'flex flex-wrap items-center gap-1 pointer-coarse:py-1.5', CHIP_ROW_TOUCH_GAP)}>
                       {r.group_name && <GroupChip name={r.group_name} onClick={() => onGroupClick?.(r.group_name)} />}
                       {tagList(r).map((tag) => <TagChip key={tag} tag={tag} onClick={() => onTagClick?.(tag)} />)}
                     </dd>
