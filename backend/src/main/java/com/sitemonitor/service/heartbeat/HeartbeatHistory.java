@@ -20,8 +20,12 @@ import java.util.Set;
  * da {@code pending}. START ve OVERRUN satırı yuva DEĞİLDİR (bir çalışmanın ara hâli). En çok {@link #MAX_ITEMS} yuva
  * (en yeniler kalır → {@code truncated}).
  *
- * <p>Ham satır biçimi ({@code HeartbeatEventRepository.timelineRaw}): {@code [receivedMs, signal, ok, late, expectedAt,
- * durationMs, runId]}, ESKİDEN yeniye.
+ * <p>Ham satır biçimi ({@code HeartbeatEventRepository.timelineRaw} — sorgu yeniden eskiye okur, çağıran çevirir):
+ * {@code [receivedMs, signal, ok, late, expectedAt, durationMs, runId]}, ESKİDEN yeniye.
+ *
+ * <p>{@code ok} null bir SUCCESS / FAIL satırı (duraklatılmış izlemeye gelen sinyal — yalnız geçmiş) beklenen bir anı
+ * cevaplamaz: yuva DEĞİLDİR (sayılan sonuç kuralı {@code HeartbeatEvent.COUNTED_JPQL} ile aynı; inceleme 2026-12-25 —
+ * önceden "zamanında" ya da "başarısız" yuvası olarak çiziliyordu).
  */
 public final class HeartbeatHistory {
 
@@ -41,7 +45,9 @@ public final class HeartbeatHistory {
         Set<String> answered = new HashSet<>();
         for (Object[] r : list) {
             String sig = str(r, 1);
-            if (("SUCCESS".equals(sig) || "FAIL".equals(sig)) && str(r, 4) != null) answered.add(str(r, 4));
+            if (("SUCCESS".equals(sig) || "FAIL".equals(sig)) && bool(r, 2) != null && str(r, 4) != null) {
+                answered.add(str(r, 4));
+            }
         }
         List<Map<String, Object>> items = new ArrayList<>();
         Set<String> missedSeen = new HashSet<>();
@@ -49,6 +55,7 @@ public final class HeartbeatHistory {
             String sig = str(r, 1);
             String expected = str(r, 4);
             String outcome;
+            if (("SUCCESS".equals(sig) || "FAIL".equals(sig)) && bool(r, 2) == null) continue;   // duraklatılmışken: yuva değil
             switch (sig == null ? "" : sig) {
                 case "SUCCESS" -> outcome = Boolean.TRUE.equals(bool(r, 3)) ? "late" : "on_time";
                 case "FAIL" -> outcome = "failed";

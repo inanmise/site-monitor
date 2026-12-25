@@ -18,7 +18,10 @@ import java.util.Set;
  * <p>Kaynak önceliği (ay başına): gönderilmiş ayın kaydı ({@code summary_json}, SENT / PARTIAL) — o ay neyse odur; kayıt
  * yoksa erişilebilirlik ve alarm sayıları (MTTA / MTTR dahil) canlı hesaplanır (aynı bölüm kodu: R1 bakım kuralı ve
  * {@code AvailabilityRows} sayım kuralı); yenileme, TLS ve veri kalitesi o ayın anlık görüntüsü olduğundan YALNIZ kayıttan
- * okunur. Değer yoksa {@code null} — "veri yok", asla 0. Bellek: kapsam × bitiş ayı başına {@value #MEMO_TTL_MS} ms.
+ * okunur. Değer yoksa {@code null} — "veri yok", asla 0. Bellek: kapsam × bitiş ayı başına {@value #MEMO_TTL_MS} ms; bir
+ * ayın canlı hesabı atıldıysa ya da bir bölümü hesaplanamadıysa (ERROR) sonuç yalnız {@value #PARTIAL_TTL_MS} ms tutulur —
+ * geçici bir veritabanı hatası ayları yarım saat "veri yok" göstermez, aynı aya o sürede gönderilen aylık özetin eğilim
+ * bölümüne de taşınmaz (inceleme 2026-12-25).
  *
  * <p>Maliyet sabittir: ay başına bir kayıt okuması (12) + kaydı olmayan her ay için iki bölümün hesabı (paylaşılan
  * envanter / takım adları tek okuma).
@@ -29,6 +32,10 @@ public class ExecutiveTrendService {
 
     public static final int MONTHS = 12;
     static final long MEMO_TTL_MS = 30 * 60_000L;
+    /** Bir ayı okunamamış (kısmi) eğilimin bellek ömrü. */
+    static final long PARTIAL_TTL_MS = 60_000L;
+    /** İç anahtar: bu hesapta en az bir ay okunamadı (yanıttan çıkarılır). */
+    private static final String PARTIAL_KEY = "partial_internal";
 
     /** Eğilim metrikleri (ad kalıcı — ekran, PDF ve yanıt aynı adlarla okur). */
     public static final List<String> METRICS = List.of("availability", "alarms", "mtta", "mttr", "on_time_pct",
@@ -38,10 +45,15 @@ public class ExecutiveTrendService {
     static final Set<String> LIVE_METRICS = Set.of("availability", "alarms", "mtta", "mttr");
 
     private final ObjectProvider<ExecutiveSummaryService> summaryService;
-    private final TtlMemo<Map<String, Object>> memo = new TtlMemo<>(256);
+    private TtlMemo<Map<String, Object>> memo = new TtlMemo<>(256);
 
     public ExecutiveTrendService(ObjectProvider<ExecutiveSummaryService> summaryService) {
         this.summaryService = summaryService;
+    }
+
+    /** Test kancası: bellek saati. */
+    void useClock(java.util.function.LongSupplier clock) {
+        this.memo = new TtlMemo<>(256, clock);
     }
 
     /**
@@ -63,6 +75,7 @@ public class ExecutiveTrendService {
         YearMonth e = end == null || end.isAfter(last) ? last : end;
         Map<String, Object> out = new LinkedHashMap<>(cached(svc, teamId, e));
         out.remove("rows_internal");
+        out.remove(PARTIAL_KEY);
         return out;
     }
 
@@ -72,7 +85,8 @@ public class ExecutiveTrendService {
 
     private Map<String, Object> cached(ExecutiveSummaryService svc, Long teamId, YearMonth e, Map<String, Object> shared) {
         String key = (teamId == null ? "org" : "team:" + teamId) + "|" + e;
-        return memo.get(key, MEMO_TTL_MS, false, () -> build(svc, teamId, e, shared));
+        return memo.get(key, MEMO_TTL_MS, false, () -> build(svc, teamId, e, shared),
+                v -> Boolean.TRUE.equals(v.get(PARTIAL_KEY)) ? PARTIAL_TTL_MS : Long.MAX_VALUE);
     }
 
     /** Yalnız ay satırları (eğilim bölümü): {@code end} dahil geriye {@value #MONTHS} ay, verilen ay olduğu gibi. */
@@ -99,9 +113,10 @@ public class ExecutiveTrendService {
     Map<String, Object> build(ExecutiveSummaryService svc, Long teamId, YearMonth end, Map<String, Object> runShared) {
         List<Row> rows = new ArrayList<>();
         Map<String, Object> shared = runShared == null ? svc.newRunShared() : runShared;
+        boolean[] partial = {false};
         for (int i = MONTHS - 1; i >= 0; i--) {
             YearMonth m = end.minusMonths(i);
-            rows.add(row(svc, teamId, m, shared));
+            rows.add(row(svc, teamId, m, shared, partial));
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("scope", teamId == null ? "org" : "team");
@@ -122,16 +137,18 @@ public class ExecutiveTrendService {
         out.put("months", wire);
         out.put("quarters", quarters(rows));
         out.put("rows_internal", List.copyOf(rows));
+        if (partial[0]) out.put(PARTIAL_KEY, true);
         return out;
     }
 
-    private Row row(ExecutiveSummaryService svc, Long teamId, YearMonth m, Map<String, Object> shared) {
+    private Row row(ExecutiveSummaryService svc, Long teamId, YearMonth m, Map<String, Object> shared, boolean[] partial) {
         Map<String, Number> v = new LinkedHashMap<>();
         for (String k : METRICS) v.put(k, null);
         ExecutiveSummary snap = null;
         try {
             snap = svc.snapshot(m, teamId);
         } catch (RuntimeException e) {
+            partial[0] = true;
             log.warn("Yönetici özeti eğilimi: {} kaydı okunamadı: {}", m, e.toString());
         }
         if (snap != null) {
@@ -146,7 +163,11 @@ public class ExecutiveTrendService {
                     Set.of(AvailabilitySection.KEY, AlarmNoiseSection.KEY), shared);
             fill(v, live.get(AvailabilitySection.KEY), live.get(AlarmNoiseSection.KEY), null, null, null);
             purged = AlarmNoiseSection.isPurged(live.get(AlarmNoiseSection.KEY));
+            for (SectionResult r : live.values()) {
+                if (r != null && SectionResult.ERROR.equals(r.status())) partial[0] = true;
+            }
         } catch (RuntimeException e) {
+            partial[0] = true;
             log.warn("Yönetici özeti eğilimi: {} canlı hesaplanamadı: {}", m, e.toString());
         }
         boolean any = false;

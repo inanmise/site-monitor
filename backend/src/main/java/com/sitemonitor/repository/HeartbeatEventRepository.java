@@ -144,12 +144,14 @@ public interface HeartbeatEventRepository extends JpaRepository<HeartbeatEvent, 
                              @Param("limit") int limit);
 
     /**
-     * Zaman çizelgesi: aralıktaki olaylar (START dahil), ESKİDEN yeniye — {@code [receivedMs, signal, ok, late, expectedAt,
-     * durationMs, runId]}; satır verisi yok. {@code limit} çağıranın tavanı.
+     * Zaman çizelgesi: aralıktaki olaylar (START dahil), YENİDEN eskiye — {@code [receivedMs, signal, ok, late, expectedAt,
+     * durationMs, runId]}; satır verisi yok. {@code limit} çağıranın tavanı: tavan dolarsa EN YENİ satırlar kalır (çizelge
+     * de en yeni yuvaları gösterir; çağıran listeyi eskiden yeniye çevirir). İnceleme 2026-12-25: sorgu artan sıra + LIMIT
+     * idi — 60 sn aralıklı bir izlemenin 7 günlük çizelgesinde yalnız ilk ~3,5 gün okunuyor, son günler hiç görünmüyordu.
      */
     @Query("SELECT e.receivedMs, e.signal, e.ok, e.late, e.expectedAt, e.durationMs, e.runId FROM HeartbeatEvent e "
          + "WHERE e.monitorId IN (:id, :id) AND e.receivedAt >= :from AND " + UNTIL_E + " "
-         + "ORDER BY e.monitorId ASC, e.receivedAt ASC, e.id ASC LIMIT :limit")
+         + "ORDER BY e.monitorId DESC, e.receivedAt DESC, e.id DESC LIMIT :limit")
     List<Object[]> timelineRaw(@Param("id") Long id, @Param("from") String from, @Param("to") String to,
                                @Param("limit") int limit);
 
