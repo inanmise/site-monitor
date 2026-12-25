@@ -26,6 +26,13 @@ public interface AlertEventRepository extends JpaRepository<AlertEvent, Long> {
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
     }
 
+    /**
+     * Nöbet rutini otomatik tamamlama (N-B, 2026-12-25): bir izlemenin anahtarında (küçük harf) verilen türlerden AÇIK alarm
+     * sayısı. Okuma hatası çağıranda "sağlıklı değil" sayılır (otomatik tik atılmaz).
+     */
+    @Query("SELECT COUNT(e) FROM AlertEvent e WHERE e.resolved = false AND LOWER(e.domain) = :key AND e.alertType IN :types")
+    long countOpenForKey(@Param("key") String key, @Param("types") Collection<String> types);
+
     /** Batch lookup — sweep'te N domain için N query yerine tek sorgu. */
     @Query("SELECT e FROM AlertEvent e WHERE e.resolved = false AND e.domain IN :domains")
     List<AlertEvent> findOpenByDomainIn(@Param("domains") Collection<String> domains);

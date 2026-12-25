@@ -81,6 +81,16 @@ public class OnCallRoutineProblemLinks {
          */
         default boolean canReadKind(String kind, NocType type) { return true; }
 
+        /**
+         * Görevden "Şimdi kontrol et" (2026-12-25, N-B): izlemenin MEVCUT elle tetik ucunun kapısı — izin ({@code
+         * monitoring.trigger/execute}, k6 {@code monitoring.scripted/execute}) + etkin takımda çalıştırma kapsamı; SSL için
+         * envanter görüş kapsamı (ya da EXECUTE paylaşımı). Varsayılan = hayır.
+         */
+        default boolean canTrigger(NocType type, Long teamId, Long ugTeamId) { return false; }
+
+        /** İzin denetimi (görev işaretlenirken sinyal anlık görüntüsü — okuyanın göremediği sayaç gizli kalır). */
+        default boolean allows(String resource, String action) { return false; }
+
         /** Hiçbir şeyi göremeyen (testler / eski çağıranlar). */
         Viewer NONE = new Viewer() {
             @Override public boolean monitor(Long teamId, Long ugTeamId) { return false; }
@@ -204,6 +214,19 @@ public class OnCallRoutineProblemLinks {
         return out;
     }
 
+    /**
+     * Görev izleme bağlarının satırları (N-B, 2026-12-25) — gün sayfası başına TEK okuma (zaman aşımlı şablon). Okunamayan
+     * tür {@code failedTypes}'a eklenir ("bilinmiyor", "silinmiş" değil).
+     */
+    public List<NocMonitorDirectory.Row> monitorRows(Map<NocType, ? extends Collection<Long>> wanted, Set<NocType> failedTypes) {
+        return directory.byIds(wanted, failedTypes);
+    }
+
+    /** Tek görev izleme bağı satırı (yoksa null) — şablon kaydı ve "Şimdi kontrol et" doğrulaması. */
+    public NocMonitorDirectory.Row monitorRow(NocType type, long id) {
+        return type == null ? null : directory.find(type, id);
+    }
+
     /** Yazma doğrulaması: bağlanacak kayıt var mı ve okuyan görebiliyor mu. Görünmeyen / yok → null. */
     public Map<String, Object> resolveVisible(String kind, NocType type, long id, Viewer viewer) {
         Viewer v = viewer == null ? Viewer.NONE : viewer;
@@ -237,6 +260,14 @@ public class OnCallRoutineProblemLinks {
      * eşleşme Java'da {@link KeywordFold} ile (inceleme B12; PostgreSQL C yerel ayarında {@code LOWER('İ')} değişmez).
      */
     public SearchResult search(String kind, String rawQuery, Viewer viewer, Instant now) {
+        return search(kind, rawQuery, viewer, now, null);
+    }
+
+    /**
+     * {@code ownerTeam} verildiyse (N-B şablon görev izleme seçicisi) yalnız o takımın (SY ya da UG) izlemeleri döner —
+     * alarm aramasını etkilemez. Süzgeç aday okumasından SONRA uygulanır; aday sınırı dolduysa {@code truncated}.
+     */
+    public SearchResult search(String kind, String rawQuery, Viewer viewer, Instant now, Long ownerTeam) {
         Viewer v = viewer == null ? Viewer.NONE : viewer;
         String q = rawQuery == null ? "" : rawQuery.trim();
         if (q.length() > SEARCH_MAX_CHARS) q = q.substring(0, SEARCH_MAX_CHARS);
@@ -256,6 +287,7 @@ public class OnCallRoutineProblemLinks {
                 for (NocMonitorDirectory.Row r : found.rows()) {
                     if (!matches(folded, r.name()) && !matches(folded, r.target())) continue;
                     if (!v.monitor(t, r.teamId(), r.ugTeamId())) continue;
+                    if (ownerTeam != null && !ownerTeam.equals(r.teamId()) && !ownerTeam.equals(r.ugTeamId())) continue;
                     if (visible.size() > max) { truncated = true; break; }
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("kind", OnCallRoutineCodes.LINK_MONITOR);

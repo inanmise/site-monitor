@@ -2225,6 +2225,11 @@ export const api = {
       // Paket A (2026-12-11): alt adım, dört göz onayı, kanıt görseli. Eski sunucu → 404 / 405.
       setItemStep: (teamId, body) => write(`${team(teamId)}/items/step`, 'POST', body),
       approveItem: (teamId, body) => write(`${team(teamId)}/items/approve`, 'POST', body),
+      // N-B (2026-12-25): görevin bağlı izlemesinde "Şimdi kontrol et" + sonucu kanıt olarak ekler. İzlemenin kendi elle
+      // kontrolü kadar sürebilir (k6 / sayfa) → canlı kontrol süresi. Eski sunucu → 404 / 405.
+      checkItemMonitor: (teamId, body) => request(`${team(teamId)}/items/check`, {
+        method: 'POST', withStatus: true, timeoutMs: LIVE_CHECK_TIMEOUT_MS, body: JSON.stringify(body),
+      }),
       uploadItemImage: (teamId, file, ref = {}) => {
         const form = new FormData()
         form.append('file', file)
@@ -2257,7 +2262,7 @@ export const api = {
       /** Sorunu bir izlemeye / alarma bağlar (`{version, link: {kind, type, id} | null}`; paket B, 2026-12-11). */
       linkProblem: (id, body) => write(`${base}/problems/${encodeURIComponent(id)}/link`, 'PUT', body),
       /** Bağ seçicisi araması (`kind=monitor|alert`, `q`); yalnız okuyanın görebildiği kayıtlar. 20 sn sınırlı. */
-      linkSearch: (teamId, { kind, q } = {}, opts = {}) => request(`${team(teamId)}/link-search${qs({ kind, q })}`, {
+      linkSearch: (teamId, { kind, q, scope } = {}, opts = {}) => request(`${team(teamId)}/link-search${qs({ kind, q, scope })}`, {
         withStatus: true, timeoutMs: 20_000, ...(opts.signal ? { signal: opts.signal } : {}),
       }),
       problems: (teamId, { status = 'open', page = 0, size = 25, signal } = {}) =>

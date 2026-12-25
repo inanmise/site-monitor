@@ -14,6 +14,7 @@ import { errorInfoOf } from '../../utils/errorMessages.js'
 import { diffTemplates } from './routineTemplateDiff.js'
 import { SAVE_SOURCES, frequencyLabel, istanbulStamp, windowLabel } from './templateEditorModel.js'
 import { thrownResult } from './routineModel.js'
+import { monitorTypeText } from './monitorEvidenceModel.js'
 
 /** Bilinen kayıt kaynağı mı? Bilinmeyen kod ham anahtar olarak gösterilmesin. */
 const knownSource = (s) => SAVE_SOURCES.includes(s)
@@ -79,6 +80,13 @@ export function assigneeText(t, set, name) {
   return name || t('or.tpl.ver.assigneeUnknown')
 }
 
+/** Bağlı izleme metni: "HTTP #12 · otomatik"; null = bağ yok. */
+export function monitorRefText(t, m) {
+  if (!m) return t('or.tpl.ver.monitorNone')
+  const base = `${monitorTypeText(t, m.type)} #${m.id}`
+  return m.auto_complete ? `${base} · ${t('or.mon.autoShort')}` : base
+}
+
 /** Farkı okunur satırlara çevirir. */
 export function DiffView({ diff }) {
   const t = useT()
@@ -142,6 +150,11 @@ export function DiffView({ diff }) {
     ...(tk.assignee || []).map((x) => (
       <DiffLine key={`tas-${x.id}`} kind="changed">
         {t('or.tpl.ver.taskAssignee', x.title, assigneeText(t, x.from_set, x.from_name), assigneeText(t, x.to_set, x.to_name))}
+      </DiffLine>
+    )),
+    ...(tk.monitor || []).map((x) => (
+      <DiffLine key={`tmo-${x.id}`} kind="changed">
+        {t('or.tpl.ver.taskMonitor', x.title, monitorRefText(t, x.from), monitorRefText(t, x.to))}
       </DiffLine>
     )),
   ]

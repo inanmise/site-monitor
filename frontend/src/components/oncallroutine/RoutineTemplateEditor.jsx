@@ -46,6 +46,7 @@ import TemplateVersionsDialog from './TemplateVersionsDialog.jsx'
 import TaskContactsPicker from './share/TaskContactsPicker.jsx'
 import TaskQualityEditor from './quality/TaskQualityEditor.jsx'
 import { TaskAssigneeField, TaskShiftSelect, TemplateShiftsEditor } from './TemplateShiftsEditor.jsx'
+import TaskMonitorPicker from './TaskMonitorPicker.jsx'
 
 /**
  * NÖBET RUTİNİ ŞABLON DÜZENLEYİCİSİ (2026-11-26, `or_view=template`; sayfa bunu tembel yükler). Takımın kontrol listesi:
@@ -327,7 +328,7 @@ function SignalsPicker({ task, tp, errors, locked, limits, signalDefs, onChange 
  */
 const TaskRow = memo(function TaskRow({
   task, sectionId, index, count, errors, locked, detailsOpen, dropPos, sectionOptions, signalDefs, limits, actions,
-  teamId = null, contactPeople = null, today = null, shiftOptions = NO_SHIFTS,
+  teamId = null, contactPeople = null, today = null, shiftOptions = NO_SHIFTS, monitorTeamId = null, monitorRefs = null,
 }) {
   const t = useT()
   const uid = useId()
@@ -421,6 +422,11 @@ const TaskRow = memo(function TaskRow({
           {summary.contacts > 0 && <Badge variant="outline" className={WRAP_BADGE} data-slot="or-tpl-contacts-badge">{t(summary.contacts === 1 ? 'or.tpl.sumContacts.one' : 'or.tpl.sumContacts', summary.contacts)}</Badge>}
           {summary.quality && <Badge variant="outline" className={WRAP_BADGE} data-slot="or-tpl-quality-badge">{t('or.q.tpl.badge')}</Badge>}
           {assignee != null && <Badge variant="outline" className={WRAP_BADGE} data-slot="or-tpl-assignee-badge">{t('or.assignTask.badge')}</Badge>}
+          {summary.monitor && (
+            <Badge variant="outline" className={WRAP_BADGE} data-slot="or-tpl-monitor-badge" data-auto={summary.monitor === 'auto' ? 'true' : 'false'}>
+              {t(summary.monitor === 'auto' ? 'or.mon.tpl.badgeAuto' : 'or.mon.tpl.badge')}
+            </Badge>
+          )}
         </div>
         <CollapsibleContent forceMount hidden={!detailsOpen} data-slot="or-tpl-task-body"
           className="mt-2 grid grid-cols-1 gap-3 border-t border-border pt-3 @lg:grid-cols-2">
@@ -446,6 +452,9 @@ const TaskRow = memo(function TaskRow({
             <TaskAssigneeField teamId={teamId} name={`${tp}.assignee_user_id`} value={assignee} known={contactPeople} locked={locked}
               error={errors[`${tp}.assignee_user_id`]} onChange={(v) => onChange({ assignee_user_id: v }, ['assignee_user_id'])} />
           )}
+          {monitorTeamId != null && (
+            <TaskMonitorPicker teamId={monitorTeamId} task={task} tp={tp} errors={errors} locked={locked} refs={monitorRefs} onChange={onChange} />
+          )}
           <TaskQualityEditor task={task} tp={tp} errors={errors} locked={locked} signalDefs={signalDefs} onChange={onChange} />
         </CollapsibleContent>
       </Collapsible>
@@ -454,7 +463,8 @@ const TaskRow = memo(function TaskRow({
 }, (a, b) => a.task === b.task && a.sectionId === b.sectionId && a.index === b.index && a.count === b.count
   && a.errSig === b.errSig && a.locked === b.locked && a.detailsOpen === b.detailsOpen && a.dropPos === b.dropPos
   && a.sectionOptions === b.sectionOptions && a.signalDefs === b.signalDefs && a.limits === b.limits && a.actions === b.actions
-  && a.teamId === b.teamId && a.contactPeople === b.contactPeople && a.today === b.today && a.shiftOptions === b.shiftOptions)
+  && a.teamId === b.teamId && a.contactPeople === b.contactPeople && a.today === b.today && a.shiftOptions === b.shiftOptions
+  && a.monitorTeamId === b.monitorTeamId && a.monitorRefs === b.monitorRefs)
 
 /**
  * Günü geçmiş tek seferlik görevler (N-A): etkin listede yer almaz, bölümün altında katlanır grupta durur; kaldırılabilir.
@@ -508,7 +518,8 @@ const NO_SIGS = new Map()
 const NO_SHIFTS = []
 const SectionCard = memo(function SectionCard({
   section, index, count, open, errors, errCount, locked, sectionOptions, signalDefs, limits, actions, details, drop,
-  teamId = null, contactPeople = null, taskSigs = NO_SIGS, today = null, shiftOptions = NO_SHIFTS,
+  teamId = null, contactPeople = null, taskSigs = NO_SIGS, today = null, shiftOptions = NO_SHIFTS, monitorTeamId = null,
+  monitorRefs = null,
 }) {
   const t = useT()
   const sp = `template.${section.id}`
@@ -584,7 +595,7 @@ const SectionCard = memo(function SectionCard({
                   errSig={taskSigs.get(task.id) || ''} locked={locked} detailsOpen={details.has(task.id)}
                   dropPos={drop?.taskId === task.id ? drop.pos : null} sectionOptions={sectionOptions}
                   signalDefs={signalDefs} limits={limits} actions={actions} teamId={teamId} contactPeople={contactPeople} today={today}
-                  shiftOptions={shiftOptions} />
+                  shiftOptions={shiftOptions} monitorTeamId={monitorTeamId} monitorRefs={monitorRefs} />
               ))}
             </ol>
           ) : (
@@ -611,12 +622,12 @@ const SectionCard = memo(function SectionCard({
   && a.errCount === b.errCount && a.errSig === b.errSig && a.locked === b.locked && a.sectionOptions === b.sectionOptions
   && a.signalDefs === b.signalDefs && a.limits === b.limits && a.actions === b.actions && a.details === b.details
   && a.drop === b.drop && a.teamId === b.teamId && a.contactPeople === b.contactPeople && a.today === b.today
-  && a.shiftOptions === b.shiftOptions)
+  && a.shiftOptions === b.shiftOptions && a.monitorTeamId === b.monitorTeamId && a.monitorRefs === b.monitorRefs)
 
 // ── Düzenleyici ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const DETAIL_PROPS = ['description', 'window_from', 'window_to', 'links', 'signals', 'contact_user_ids', 'measure', 'evidence',
-  'instructions', 'steps', 'verify', 'four_eyes']
+  'instructions', 'steps', 'verify', 'four_eyes', 'monitor']
 
 /**
  * @param {{teamId: number|string, teamName?: string, canEdit: boolean, focusTaskId?: string|null,
@@ -702,6 +713,9 @@ export default function RoutineTemplateEditor({
   }, [contactPeople])
   // Eski sunucu (contact_people yok) seçiciyi göstermez — kayıtta alan düşer ve kişi listesi okunamaz
   const contactsTeamId = meta && Array.isArray(meta.contactPeople) ? teamId : null
+  // N-B: eski sunucu (monitor_refs anahtarı yok) izleme bağını bilmez — seçici çizilmez, alan kayıtta düşerdi
+  const monitorTeamId = meta && meta.monitorRefs ? teamId : null
+  const monitorRefs = meta?.monitorRefs || null
 
   const loadTemplate = useCallback(async () => {
     const my = ++seq.current
@@ -737,6 +751,8 @@ export default function RoutineTemplateEditor({
       signalDefs: Array.isArray(d.signal_defs) ? d.signal_defs : null,
       // Kişiye bildir Z2: görevlerin ilgili kişileri (ad / etkin / silinmiş) — kimlik → kişi
       contactPeople: Array.isArray(d.contact_people) ? d.contact_people : null,
+      // N-B: bağlı izlemelerin adı / durumu ("tür:kimlik" → satır); anahtar yoksa eski sunucu — seçici çizilmez
+      monitorRefs: d.monitor_refs && typeof d.monitor_refs === 'object' && !Array.isArray(d.monitor_refs) ? d.monitor_refs : null,
     }
     setMeta(m)
     setBase(baseTpl)
@@ -1131,6 +1147,7 @@ export default function RoutineTemplateEditor({
         // Kaydeden = ben: sunucunun döndürdüğü ad / an; yoksa oturumdaki ad ve yanıtın sunucu anı (önceki düzenleyenin adı
         // benim saatimle yazılmaz)
         setMeta((m) => ({ ...(m || {}), configured: true, version, updatedBy: d.template_updated_by_name ?? meName ?? null,
+          ...(d.monitor_refs && typeof d.monitor_refs === 'object' && !Array.isArray(d.monitor_refs) ? { monitorRefs: d.monitor_refs } : {}),
           updatedAt: d.template_updated_at ?? res.timestamp ?? new Date().toISOString(), unreadable: false }))
         toast.success(t('or.tpl.saved', version))
         for (const k of saveWarningKeys(d)) toast.info(t(k), 10000)
@@ -1446,7 +1463,8 @@ export default function RoutineTemplateEditor({
               <SectionCard key={s.id} section={s} index={i} count={sections.length} open={!collapsed.has(s.id)} errors={errors}
                 errCount={errCounts.get(s.id) || 0} locked={locked} sectionOptions={sectionOptions} signalDefs={signalDefs}
                 limits={limits} actions={actions} details={details} drop={drop} teamId={contactsTeamId} contactPeople={contactPeople}
-                errSig={sectionSigs.get(s.id) || ''} taskSigs={taskSigs} today={today} shiftOptions={shiftOptions} />
+                errSig={sectionSigs.get(s.id) || ''} taskSigs={taskSigs} today={today} shiftOptions={shiftOptions}
+                monitorTeamId={monitorTeamId} monitorRefs={monitorRefs} />
             ))}
           </div>
           {editable && (

@@ -15,6 +15,7 @@ import { fold } from '../../utils/keywordFold.js'
 import { serverFieldErrors } from '../../utils/formErrors.js'
 import { diffTemplates } from './routineTemplateDiff.js'
 import { hasQuality, qualityDraftOf, qualityWire, validateQuality } from './quality/taskQualityModel.js'
+import { taskMonitorOf } from './monitorEvidenceModel.js'
 
 /** Sözleşme §2.11 sınırları (sunucu `limits` gelmezse). */
 export const DEFAULT_LIMITS = Object.freeze({
@@ -167,9 +168,40 @@ export function normalizeTask(t) {
     // N-C (2026-12-24): vardiya ve varsayılan sorumlu yalnız tanımlıysa taşınır (vardiyasız şablon birebir aynı)
     ...(shiftIdOf(t) ? { shift_id: shiftIdOf(t) } : {}),
     ...(assigneeOf(t) != null ? { assignee_user_id: assigneeOf(t) } : {}),
+    // N-B (2026-12-25): bağlı izleme yalnız tanımlıysa taşınır (bağsız görev birebir aynı)
+    ...(taskMonitorOf(t) ? { monitor: taskMonitorOf(t) } : {}),
     // Paket A kalite alanları (yalnız tanımlı olanlar — eski görevler birebir aynı kalır)
     ...qualityDraftOf(t),
   }
+}
+
+/**
+ * Görevin kalite tanımı insan tiki istiyor mu (sunucu `OnCallRoutineMonitorRef.blocksAuto` aynası): kanıt, zorunlu ölçüm,
+ * dört göz ya da sistem doğrulaması. Öyleyse otomatik tamamlama kullanılamaz.
+ */
+export function autoBlockedByQuality(t) {
+  const q = qualityWire(t)
+  return !!(q.evidence || q.measure?.required === true || q.four_eyes === true || q.verify)
+}
+
+/**
+ * Görevin bağlı izlemesini ayarlar: `ref` = `{type, id}` (otomatik tamamlama seçimi korunur, uygun değilse düşer) ya da
+ * null (bağ kaldırılır). `auto` verilirse otomatik tamamlama seçimi değişir. Aynı nesne geri döner değişmediyse.
+ */
+export function withTaskMonitor(task, ref, auto) {
+  const cur = taskMonitorOf(task)
+  if (ref === null) {
+    if (!cur && !('monitor' in (task || {}))) return task
+    const { monitor: _drop, ...rest } = task
+    return rest
+  }
+  const base = ref || cur
+  if (!base) return task
+  const wantAuto = auto === undefined ? cur?.auto_complete === true && cur.type === base.type : auto === true
+  const next = taskMonitorOf({ monitor: { type: base.type, id: base.id, auto_complete: wantAuto } })
+  if (!next) return task
+  if (cur && cur.type === next.type && String(cur.id) === String(next.id) && !!cur.auto_complete === !!next.auto_complete) return task
+  return { ...task, monitor: next }
 }
 
 /** Görevin vardiya kimliği (boş / metin değil → null). */
@@ -272,6 +304,8 @@ export function toWire(tpl) {
         // N-C: vardiya yalnız günlük / tek seferlik görevde; varsayılan sorumlu yalnız seçildiyse
         ...(shiftAllowed(f) && shiftIdOf(t) ? { shift_id: shiftIdOf(t) } : {}),
         ...(assigneeOf(t) != null ? { assignee_user_id: assigneeOf(t) } : {}),
+        // N-B: bağlı izleme yalnız varsa (sunucu kanonik JSON'u da yalnız bağ varsa yazar)
+        ...(taskMonitorOf(t) ? { monitor: taskMonitorOf(t) } : {}),
         ...qualityWire(t),
       }
     }),
@@ -734,6 +768,8 @@ export function validateTemplate(tpl, limits = DEFAULT_LIMITS, { signalKeys = nu
       }
       if (contactIdsOf(t).length > TASK_CONTACTS_MAX) errors[`${tp}.contact_user_ids`] = err('or.tpl.v.contactsMax', [TASK_CONTACTS_MAX])
       validateQuality(errors, tp, t, signalKeys)
+      const mon = taskMonitorOf(t)
+      if (mon?.auto_complete && autoBlockedByQuality(t)) errors[`${tp}.monitor.auto_complete`] = err('or.mon.v.autoBlocked')
     }
   }
   if (badIds && !errors.template) errors.template = err('or.tpl.v.ids')
@@ -1041,6 +1077,7 @@ export function taskSummary(task) {
     window: !!(hmOrNull(task.window_from) || hmOrNull(task.window_to)),
     ...(contactIdsOf(task).length ? { contacts: contactIdsOf(task).length } : {}),
     ...(hasQuality(task) ? { quality: true } : {}),
+    ...(taskMonitorOf(task) ? { monitor: taskMonitorOf(task).auto_complete ? 'auto' : 'linked' } : {}),
   }
 }
 
@@ -1093,6 +1130,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   },
   channel_summary: false,
   manager_notice: false,
+  // N-B (2026-12-25): bağlı izlemesi sağlıklı görevi otomatik tamamla — varsayılan kapalı
+  auto_complete: false,
 })
 
 /**
@@ -1187,6 +1226,7 @@ export function normalizeSettings(raw) {
     problems: normalizeProblems(r.problems),
     channel_summary: boolOr(r.channel_summary, d.channel_summary),
     manager_notice: boolOr(r.manager_notice, d.manager_notice),
+    auto_complete: boolOr(r.auto_complete, d.auto_complete),
     ...(templates.length ? { message_templates: templates } : {}),
   }
 }
@@ -1212,7 +1252,7 @@ export function settingsPatch(base, form) {
   const b = canonSettings(normalizeSettings(base))
   const f = canonSettings(form || {})
   const out = {}
-  for (const k of ['enabled', 'workdays', 'skip_holidays', 'day_start', 'channel_summary', 'manager_notice']) {
+  for (const k of ['enabled', 'workdays', 'skip_holidays', 'day_start', 'channel_summary', 'manager_notice', 'auto_complete']) {
     if (JSON.stringify(f[k]) !== JSON.stringify(b[k])) out[k] = f[k]
   }
   for (const k of ['reminders', ...NOTICE_KEYS]) {
