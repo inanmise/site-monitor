@@ -5288,6 +5288,42 @@ class AdminControllerTest {
     }
 
     @Test
+    @DisplayName("2026-12-25: ADMIN / AUDIT hesabının rol / takım / org rol kilidini kapsamlı müdür ve TEAM_ADMIN kaldıramaz → 403; "
+            + "global admin kaldırır; aynı takımdaki USER hesabında müdür kaldırır")
+    void adLockUnlock_elevatedTarget_globalAdminOnly() throws Exception {
+        AppUser admin = new AppUser();
+        admin.setId(5L); admin.setUsername("pinnedadmin"); admin.setSystemRole("ADMIN"); admin.setTeamId(2L); admin.setActive(true);
+        AppUser audit = new AppUser();
+        audit.setId(6L); audit.setUsername("pinnedaudit"); audit.setSystemRole("AUDIT"); audit.setTeamId(2L); audit.setActive(true);
+        AppUser plain = new AppUser();
+        plain.setId(8L); plain.setUsername("plainuser"); plain.setSystemRole("USER"); plain.setTeamId(2L); plain.setActive(true);
+        when(userRepo.findById(5L)).thenReturn(Optional.of(admin));
+        when(userRepo.findById(6L)).thenReturn(Optional.of(audit));
+        when(userRepo.findById(8L)).thenReturn(Optional.of(plain));
+
+        for (String kind : List.of("role-unlock", "team-unlock", "org-role-unlock")) {
+            for (long id : new long[] {5L, 6L}) {
+                mvc.perform(post("/api/admin/users/" + id + "/" + kind).session(scopedAdminSession()))
+                        .andExpect(status().isForbidden());
+                mvc.perform(post("/api/admin/users/" + id + "/" + kind).session(teamAdminSession()))
+                        .andExpect(status().isForbidden());
+            }
+        }
+        verify(userService, never()).unlockRole(any());
+        verify(userService, never()).unlockTeams(any());
+        verify(userService, never()).unlockOrgRole(any());
+
+        mvc.perform(post("/api/admin/users/5/role-unlock").session(authSession())).andExpect(status().isOk());
+        verify(userService).unlockRole(5L);
+        mvc.perform(post("/api/admin/users/8/role-unlock").session(scopedAdminSession())).andExpect(status().isOk());
+        mvc.perform(post("/api/admin/users/8/team-unlock").session(scopedAdminSession())).andExpect(status().isOk());
+        mvc.perform(post("/api/admin/users/8/org-role-unlock").session(scopedAdminSession())).andExpect(status().isOk());
+        verify(userService).unlockRole(8L);
+        verify(userService).unlockTeams(8L);
+        verify(userService).unlockOrgRole(8L);
+    }
+
+    @Test
     @DisplayName("PUT /api/admin/inventory/{id} domain'i oluşturma yoluyla aynı normalize eder (küçük harf)")
     void updateInventory_normalizesDomainCase() throws Exception {
         CertificateInventory existing = inventory("old.com");

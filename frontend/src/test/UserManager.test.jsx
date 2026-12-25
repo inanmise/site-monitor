@@ -314,6 +314,24 @@ describe('UserManager — kapsamlı müdür (UIA-13 / A7 / A8)', () => {
     expect(labels.join('|')).toMatch(/Düzenle|Edit/)
   })
 
+  it('ADMIN satırının rol / org rol / takım kilidi kapsamlı müdüre SUNULMAZ (sunucu 403, 2026-12-25); global yönetici kaldırır', async () => {
+    const lockedAdmin = { ...USERS[1], role_locked: true, org_role_locked: true, team_locked: true }
+    api.admin.searchUsers.mockResolvedValue({ success: true, data: [USERS[0], lockedAdmin], total: 2, page: 0, active_admin_count: 2 })
+    api.admin.unlockUserRole.mockResolvedValue({ success: true })
+    const { unmount } = renderUm({ globalAdmin: false })
+    const adminRow = (await screen.findByText('admin2')).closest('tr')
+    // menüde kalan tek öğe kilit kaldırma olurdu — hiçbiri sunulmaz, eylem düğmesi de çizilmez
+    expect(within(adminRow).queryByRole('button', { name: /işlem|actions/i })).toBeNull()
+    unmount()
+
+    renderUm()
+    const labels = await menuLabels('admin2')
+    expect(labels.join('|')).toMatch(/Rolü AD'ye geri ver|Return role to AD/)
+    expect(labels.join('|')).toMatch(/Takımları AD'ye geri ver|Return teams to AD/)
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Rolü AD'ye geri ver|Return role to AD/ }))
+    await waitFor(() => expect(api.admin.unlockUserRole).toHaveBeenCalledWith(2))
+  })
+
   it('LDAP hesapta "Geçici şifre gönder" YOK (parolayı AD yönetir, sunucu reddeder); yerel hesapta VAR', async () => {
     renderUm()
     const ldap = await menuLabels('adkisi')

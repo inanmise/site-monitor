@@ -100,6 +100,18 @@ class LoginAnomalyControllerTest {
     }
 
     @Test
+    @DisplayName("PUT settings sonlu olmayan görece çarpan (NaN) → 400 — saklanırsa görece kural hiç tetiklenmez")
+    void put_nanMultiplier_400() throws Exception {
+        for (String bad : new String[]{"\"NaN\"", "\"Infinity\"", "\"-Infinity\""}) {
+            mvc.perform(put("/api/admin/login-anomaly/settings").session(userSession("admin"))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"relative_multiplier\":" + bad + "}"))
+                    .andExpect(status().isBadRequest());
+        }
+        org.mockito.Mockito.verify(settingsService, org.mockito.Mockito.never()).save(any(), any());
+    }
+
+    @Test
     @DisplayName("PUT settings admin olmayan → 403")
     void put_nonAdmin_403() throws Exception {
         mvc.perform(put("/api/admin/login-anomaly/settings").session(userSession("sre1"))

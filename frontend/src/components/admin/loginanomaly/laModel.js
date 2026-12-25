@@ -211,9 +211,14 @@ export function fmtMinutes(total, t) {
   const h = Math.floor(m / 60)
   const rest = m % 60
   if (h >= 24) {
+    // 2026-12-25 (test boşluğu incelemesi): dakika artığı düşüyordu — 1 gün 2 sa 45 dk "1 gün 2 sa" görünüyordu
+    // (süre eksik söylenmez; olay süresi ve bekleme süresi bu yardımcıdan geçer).
     const d = Math.floor(h / 24)
     const hh = h % 24
-    return hh ? `${t('loginAnomaly.dur.day', d)} ${t('loginAnomaly.dur.hour', hh)}` : t('loginAnomaly.dur.day', d)
+    const parts = [t('loginAnomaly.dur.day', d)]
+    if (hh) parts.push(t('loginAnomaly.dur.hour', hh))
+    if (rest) parts.push(t('loginAnomaly.dur.min', rest))
+    return parts.join(' ')
   }
   return rest ? `${t('loginAnomaly.dur.hour', h)} ${t('loginAnomaly.dur.min', rest)}` : t('loginAnomaly.dur.hour', h)
 }

@@ -535,9 +535,9 @@ export default function UserManager({ systemRole, ownTeamId, currentUsername, te
     // Geçici parola LDAP hesabında YOK (20.165.1, UIA-A8): parolayı AD yönetir, sunucu `requireLocalForPassword` reddeder
     { label: t('usr.autoResetBtn'), icon: <KeyRound size={14} />, onClick: () => setAutoResetModal(u), hidden: elevatedTarget(u) || u?.auth_source === 'LDAP' },
     { label: t('usr.unlock'), icon: <LockOpen size={14} />, onClick: () => unlock(u.id), hidden: !u.permanent_lock },
-    { label: t('usr.roleUnlock'), icon: <LockOpen size={14} />, onClick: () => roleUnlock(u.id), hidden: !u.role_locked },
-    { label: t('usr.orgRoleUnlock'), icon: <LockOpen size={14} />, onClick: () => orgRoleUnlock(u.id), hidden: !u.org_role_locked },
-    { label: t('usr.teamUnlock'), icon: <LockOpen size={14} />, onClick: () => teamUnlock(u.id), hidden: !u.team_locked },
+    { label: t('usr.roleUnlock'), icon: <LockOpen size={14} />, onClick: () => roleUnlock(u.id), hidden: !u.role_locked || elevatedTarget(u) },
+    { label: t('usr.orgRoleUnlock'), icon: <LockOpen size={14} />, onClick: () => orgRoleUnlock(u.id), hidden: !u.org_role_locked || elevatedTarget(u) },
+    { label: t('usr.teamUnlock'), icon: <LockOpen size={14} />, onClick: () => teamUnlock(u.id), hidden: !u.team_locked || elevatedTarget(u) },
     { label: t('usr.delete'), icon: <Trash2 size={14} />, danger: true, onClick: () => del(u.id), hidden: isSelf(u) || isLastActiveAdmin(u) || elevatedTarget(u) },
   ] : [])
 
@@ -884,7 +884,8 @@ export default function UserManager({ systemRole, ownTeamId, currentUsername, te
       {viewUser && (
         <UserDetailPanel user={users.find((u) => u.id === viewUser.id) || viewUser} teams={teams} isAdmin={isAdmin} globalAdmin={globalAdmin}
           initialTab={viewTab} onClose={() => { setViewUser(null); setViewTab('overview') }} onChanged={refresh}
-          onUnlock={canManage ? { perm: unlock, role: roleUnlock, org: orgRoleUnlock, team: teamUnlock } : undefined}
+          // ADMIN / AUDIT hesabının AD kilitlerini (rol / org rol / takım) yalnız global yönetici kaldırır (sunucu 403, 2026-12-25)
+          onUnlock={canManage ? (elevatedTarget(viewUser) ? { perm: unlock } : { perm: unlock, role: roleUnlock, org: orgRoleUnlock, team: teamUnlock }) : undefined}
           onEdit={canManage && !elevatedTarget(viewUser) ? () => { const u = viewUser; setViewUser(null); setViewTab('overview'); openEdit(u) } : undefined} />
       )}
     </section>
