@@ -10,7 +10,7 @@ import InboxBell from './InboxBell.jsx'
 import {
   LayoutDashboard, LayoutGrid, ShieldCheck, FileBadge, Atom, Boxes, FileKey2, MonitorCheck, CalendarRange, RefreshCw, BookOpenText,
   Activity, Globe, Radio, EthernetPort, Waypoints, CalendarClock, TextSearch, FileCheck, Gauge, Workflow, DatabaseSearch,
-  BellRing, TriangleAlert, Siren, Wrench, History, Headset,
+  BellRing, TriangleAlert, Siren, Wrench, History, Bug, Headset,
   ChartColumn, ChartPie, ShieldAlert, FileChartColumn, FileClock,
   ScrollText, Logs, UserCheck, Fingerprint, FilePenLine,
   Settings2, Building2, HeartPulse, KeyRound, Database, MessageSquareWarning,
@@ -159,6 +159,7 @@ function Nav({ activeTab, onTabChange, username, teamName, myTeams = [], systemR
         { id: 'incidents',    Icon: Siren,         labelKey: 'nav.incidents',    show: true },
         { id: 'maintenance',  Icon: Wrench,        labelKey: 'nav.maintenance',  show: true },
         { id: 'alerthistory', Icon: History,       labelKey: 'nav.alertHistory', show: true },
+        { id: 'cve',          Icon: Bug,           labelKey: 'nav.cve',          show: true },
         // Alarm Fırtınası (2026-09-30): takım bazlı eşik yakınlığı, açık fırtınalar, geçmiş ve analiz — görüş kapsamlı
         { id: 'storms',       Icon: CloudLightning, labelKey: 'nav.storms',       show: true },
         // 7/24 Kapsamı (2026-09-27): hangi izlemeler gece kesintisinde 7/24 izleme ekibine gitmiyor — herkese açık, görüş kapsamlı

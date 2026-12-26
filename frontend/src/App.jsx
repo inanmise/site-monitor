@@ -172,6 +172,7 @@ const LoginIssueReports = lazy(() => import('./components/admin/LoginIssueReport
 const PermissionMatrix = lazy(() => import('./components/admin/PermissionMatrix'))
 const AlertHistory = lazy(() => import('./components/admin/AlertHistory'))
 const IncidentsPage = lazy(() => import('./components/IncidentsPage'))
+const CvePage = lazy(() => import('./components/CvePage'))
 const MaintenanceWindowsPage = lazy(() => import('./components/MaintenanceWindowsPage'))
 const InventoryManager = lazy(() => import('./components/admin/InventoryManager'))
 const AuditLogViewer = lazy(() => import('./components/admin/AuditLogViewer'))
@@ -2699,6 +2700,12 @@ export default function App() {
                 <NocPage nocOperator={noc.operator} nocCanWrite={noc.canWrite} globalViewer={globalViewer}
                   systemRole={systemRole} globalAdmin={globalAdmin} myTeamIds={myTeamIds} myTeams={myTeams}
                   userId={profile?.user_id ?? null} refreshKey={lastUpdate} />
+              </div>
+            )}
+
+            {tab === 'cve' && (
+              <div className="tab-content active">
+                <CvePage />
               </div>
             )}
 

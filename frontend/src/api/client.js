@@ -1281,6 +1281,12 @@ export const api = {
     get: (fresh = false) => request(fresh === true ? '/status-page?fresh=1' : '/status-page'),
   },
   /** Takım veri kalitesi puanı (2026-10-10) — data_quality.view; kapsam sunucuda, 60 sn paylaşılan bellek (`fresh` Yenile). */
+  // CVE sekmesi: izlenen ürünler ve eşleşen açıklar
+  cve: {
+    overview: () => request('/cve'),
+    addProduct: (body) => request('/cve/products', { method: 'POST', body: JSON.stringify(body) }),
+    deleteProduct: (id) => request(`/cve/products/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  },
   dataQuality: {
     summary: (fresh = false) => request(fresh === true ? '/data-quality?fresh=1' : '/data-quality'),
     // `opts.timeoutMs`: çağıranın süre sınırı (eksikler penceresi 20 sn; yoksa okuma varsayılanı)

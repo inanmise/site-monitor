@@ -33,6 +33,7 @@ export const LANDING_TAB_ORDER = Object.freeze([
   { id: 'incidents', labelKey: 'nav.incidents' },
   { id: 'maintenance', labelKey: 'nav.maintenance' },
   { id: 'alerthistory', labelKey: 'nav.alertHistory' },
+  { id: 'cve', labelKey: 'nav.cve' },
   { id: 'storms', labelKey: 'nav.storms' },
   { id: 'noc', labelKey: 'nav.noc' },
   { id: 'stats', labelKey: 'nav.stats' },

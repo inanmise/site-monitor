@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, FileBadge, Boxes, FileKey2, MonitorCheck, CalendarRange, RefreshCw, BookOpenText,
   Globe, Radio, EthernetPort, Waypoints, CalendarClock, TextSearch, FileCheck, Gauge, Workflow, DatabaseSearch,
-  TriangleAlert, Siren, Wrench, History, Headset,
+  TriangleAlert, Siren, Wrench, History, Bug, Headset,
   ChartPie, ShieldAlert, FileChartColumn, FileClock,
   Logs, UserCheck, Fingerprint, FilePenLine,
   Building2, HeartPulse, KeyRound, Database, MessageSquareWarning,
@@ -46,6 +46,7 @@ export const TAB_META = {
   incidents:          { Icon: Siren,         section: 'nav.groupAlerts' },
   maintenance:        { Icon: Wrench,        section: 'nav.groupAlerts' },
   alerthistory:       { Icon: History,       section: 'nav.groupAlerts' },
+  cve:                { Icon: Bug,           section: 'nav.groupAlerts' },
   storms:             { Icon: CloudLightning, section: 'nav.groupAlerts' },
   noc:                { Icon: Headset,       section: 'nav.groupAlerts' },
   stats:              { Icon: ChartPie,        section: 'nav.groupReports' },
