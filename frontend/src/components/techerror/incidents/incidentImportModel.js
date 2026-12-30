@@ -1,4 +1,6 @@
 import { LIMITS, topicOpenId } from '../techErrorModel.js'
+import { fold } from '../../../utils/keywordFold.js'
+import { autoDurationMinutes } from '../../../utils/incidentMeta.js'
 
 /**
  * OLAY KAYDINDAN ANOMALİ KONUSU — saf model (2026-11-20, kullanıcı kararı: "olay kaydı rapora alınabilsin ve CANLI bağlı
@@ -296,14 +298,166 @@ export function candidateRow(raw) {
     outageRelated: raw.outage_related === true ? true : raw.outage_related === false ? false : null,
     affectedCustomers: num(raw.affected_customers),
     imported: raw.imported === true,
+    // Kanal süzgeci + ayrıntı (2026-12-25): yalnız olan değer (boş metin → null; bilinmeyen ASLA 0)
+    service: text(raw.service),
+    affectedServices: text(raw.affected_services),
+    affectedApp: text(raw.affected_app),
+    affectedSystems: text(raw.affected_systems),
+    category: text(raw.category),
+    errorCode: text(raw.error_code),
+    functionCode: text(raw.function_code),
+    channelCode: text(raw.channel_code),
+    problemTypes: text(raw.problem_types),
+    // Kesinti ID yalnız "kesinti kaynaklı = Evet" iken anlamlı (sunucu kuralı; eski yanıt göndermiyorsa null)
+    outageId: raw.outage_related === true ? text(raw.outage_id) : null,
+    detectedAt: text(raw.detected_at),
+    durationMinutes: wholeMinutes(raw.duration_minutes),
+    descriptionExcerpt: text(raw.description_excerpt),
+    rcaExcerpt: text(raw.rca_excerpt),
   }
+}
+
+/** Boş olmayan metin (kırpılmış) ya da null. */
+function text(v) {
+  if (typeof v !== 'string') return null
+  const s = v.trim()
+  return s ? s : null
+}
+
+/** Negatif olmayan tam dakika ya da null (bozuk / negatif değer bilinmiyor sayılır — 0 YAZILMAZ). */
+function wholeMinutes(v) {
+  if (v === null || v === undefined || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null
+}
+
+/**
+ * Adayın süresi (dakika): kayıtlı süre, yoksa oluş → çözülme farkı (tam dakika, aşağı yuvarlama — sunucunun kuralı);
+ * süren olay ya da okunamayan zaman → null ("bilinmiyor", 0 değil).
+ */
+export function candidateDuration(row) {
+  if (!row) return null
+  if (row.durationMinutes != null) return row.durationMinutes
+  return autoDurationMinutes(row.occurredAt, row.resolvedAt)
+}
+
+/** Satırın "Ayrıntılar" bölümünde gösterilecek bir değeri var mı (yoksa düğme çizilmez). */
+export function hasCandidateDetails(row) {
+  if (!row) return false
+  return [row.category, row.errorCode, row.functionCode, row.channelCode, row.problemTypes, row.detectedAt, row.affectedApp,
+    row.affectedSystems, row.descriptionExcerpt, row.rcaExcerpt].some((v) => v != null)
+}
+
+// ── Kanal süzgeci (2026-12-25, kullanıcı kararı: "raporun kanalı ön seçili") ──────────────────────────────────
+
+/** Kanal seçimi kişisel depoda, RAPOR KANALI başına (`sm.te.incChan.<kanal kimliği>`; çıkışta silinir). */
+export const CHANNEL_STORAGE_PREFIX = 'sm.te.incChan.'
+/** Kanal süzgecinin sunucu sınırı (`TechErrorIncidentImportService.MAX_CHANNEL_PARAM`). */
+export const CHANNEL_MAX = 200
+
+/** Rapor kanalının depo anahtarı (kimlik yoksa null — seçim hatırlanmaz). */
+export function channelStorageKey(channelId) {
+  const id = positiveId(channelId)
+  return id == null ? null : `${CHANNEL_STORAGE_PREFIX}${id}`
+}
+
+/**
+ * Hatırlanan kanal seçimi: null = hiç seçilmedi (ön seçim kuralı uygulanır), '' = "Tüm kanallar" seçildi, metin = kanal adı.
+ * Bozuk / aşırı uzun değer hiç seçilmemiş sayılır.
+ */
+export function loadStoredChannel(key, storage) {
+  if (!key) return null
+  try {
+    const st = storage ?? (typeof localStorage === 'undefined' ? null : localStorage)
+    const raw = st?.getItem(key)
+    if (raw == null || raw.length > 1000) return null
+    const v = JSON.parse(raw)
+    if (typeof v !== 'string') return null
+    const s = v.trim()
+    return s.length > CHANNEL_MAX ? null : s
+  } catch {
+    return null
+  }
+}
+
+/** Kanal seçimini yazar ('' = tüm kanallar); hata yutulur (tercih kaybolursa ön seçim kuralı döner). */
+export function storeChannel(key, value, storage) {
+  if (!key) return
+  try {
+    const st = storage ?? (typeof localStorage === 'undefined' ? null : localStorage)
+    st?.setItem(key, JSON.stringify(String(value ?? '').trim().slice(0, CHANNEL_MAX)))
+  } catch {
+    // depo dolu / kapalı: seçim bu oturumda hatırlanmaz
+  }
+}
+
+/** Kanal adı karşılaştırma anahtarı — sunucunun kuralı (kırp + Türkçe harf katlama, büyük/küçük duyarsız). */
+export function channelKey(name) {
+  return typeof name === 'string' ? fold(name.trim()) : ''
+}
+
+/** Olay kanalları listesinde (`channels`) adı eşleşen kayıt ya da null. */
+export function matchChannel(channels, name) {
+  const k = channelKey(name)
+  if (!k || !Array.isArray(channels)) return null
+  return channels.find((c) => channelKey(c.name) === k) || null
+}
+
+/**
+ * Seçicinin seçenekleri: sunucunun kanal listesi; seçili kanal listede yoksa (önceki aydan süren anahtarı değişti, başka
+ * kişinin kaydı silindi) sayısı 0 olarak SONA eklenir — seçili değer görünmez olmasın.
+ */
+export function channelOptions(channels, selected) {
+  const list = Array.isArray(channels) ? channels : []
+  const s = typeof selected === 'string' ? selected.trim() : ''
+  if (!s || matchChannel(list, s)) return list
+  return [...list, { name: s, count: 0 }]
+}
+
+/**
+ * Açılıştaki kanal: hatırlanan seçim (`''` dahil), yoksa raporun kanal adı (ön seçim), yoksa tümü.
+ * `source`: 'stored' | 'auto' | 'none'.
+ */
+export function initialChannelChoice(stored, channelName) {
+  if (typeof stored === 'string') return { channel: stored, source: 'stored' }
+  const name = typeof channelName === 'string' ? channelName.trim().slice(0, CHANNEL_MAX) : ''
+  return name ? { channel: name, source: 'auto' } : { channel: '', source: 'none' }
+}
+
+/**
+ * İLK işlenen yanıttan sonra kanal kararı (yalnız bir kez). Seçili kanalın bu kapsamda olay kaydı var mı:
+ * <ol>
+ *   <li>kanal listesinde (`channels`, arama ve kanal süzgecinden bağımsız) varsa → seçim kalır;</li>
+ *   <li>liste kesik değilse (`channelsTruncated` false) ve yoksa → olay YOK;</li>
+ *   <li>liste kesikse: aramasız ilk yanıtın `total`ı (kanal süzgeci uygulanmış) karar verir; arama yazılmışsa
+ *   bilinemez → seçim kalır (boş liste "bu kanalda eşleşen yok" der).</li>
+ * </ol>
+ * Olay yoksa: hatırlanan seçim için raporun kanal eşleşmesine (`report_channel_match`) geçilir; o da yoksa tümüne düşülür ve
+ * `note` = "bu kanalın olayı yok" söylenir (ön seçim ya da hatırlanan seçim düştüğünde). Eski sunucu (`channels` null)
+ * süzgeci bilmez: seçim tümüne döner, not yok (süzgeç çizilmez).
+ */
+export function resolveChannel({ channel, source, channels, channelsTruncated = false, reportMatch, total, query = '' }) {
+  const cur = typeof channel === 'string' ? channel.trim() : ''
+  if (!Array.isArray(channels)) return { channel: '', note: false, changed: cur !== '' }
+  if (!cur) return { channel: cur, note: false, changed: false }
+  if (matchChannel(channels, cur)) return { channel: cur, note: false, changed: false }
+  if (channelsTruncated) {
+    const n = Number(total)
+    const searched = typeof query === 'string' && query.trim() !== ''
+    if (searched || !Number.isFinite(n) || n > 0) return { channel: cur, note: false, changed: false }
+  }
+  const match = typeof reportMatch === 'string' ? reportMatch.trim() : ''
+  if (source === 'stored' && match && channelKey(match) !== channelKey(cur)) {
+    return { channel: match, note: false, changed: true }
+  }
+  return { channel: '', note: source !== 'none', changed: true }
 }
 
 /** Sunucunun aradığı en çok olay kaydı (ayın ilk 2000'i; fazlası `truncated` ile söylenir — sunucu MAX_CANDIDATE_ROWS). */
 export const CANDIDATE_SCAN_MAX = 2000
 
 /**
- * Aday yanıtını ayrıştırır: `{ items, total, period, truncated }` ya da null (bozuk yanıt — çağıran "okunamadı" der, ASLA
+ * Aday yanıtını ayrıştırır: `{ items, total, period, truncated, channels, channelsTruncated, reportChannelMatch }` ya da null (bozuk yanıt — çağıran "okunamadı" der, ASLA
  * "olay yok"). `truncated`: sunucu ayın yalnız ilk 2000 olay kaydında aradı (sonuç eksik olabilir — ekranda not).
  */
 export function candidatesFrom(res) {
@@ -314,7 +468,17 @@ export function candidatesFrom(res) {
   const p = d.period
   const period = p && Number.isInteger(Number(p.year)) && Number(p.month) >= 1 && Number(p.month) <= 12
     ? { year: Number(p.year), month: Number(p.month) } : null
-  return { items, total, period, truncated: d.truncated === true }
+  // Kanal listesi (2026-12-25): yoksa (eski sunucu) null → süzgeç çizilmez; ad boş satır düşer, sayı bilinmiyorsa null
+  const channels = Array.isArray(d.channels)
+    ? d.channels.filter((c) => c && typeof c.name === 'string' && c.name.trim())
+      .map((c) => ({ name: c.name.trim(), count: Number.isFinite(Number(c.count)) && Number(c.count) >= 0 ? Number(c.count) : null }))
+    : null
+  return {
+    items, total, period, truncated: d.truncated === true,
+    channels,
+    channelsTruncated: d.channels_truncated === true,
+    reportChannelMatch: text(d.report_channel_match),
+  }
 }
 
 /** Bölümde kalan konu yeri (30 tavanı) ile bir istekteki üst sınırın küçüğü (≥ 0). */

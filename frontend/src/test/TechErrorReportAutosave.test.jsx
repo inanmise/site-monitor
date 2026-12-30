@@ -61,11 +61,14 @@ afterEach(() => {
 const AUTO = { auto: true, timeoutMs: AUTOSAVE_TIMEOUT_MS }
 
 describe('katlanır bölümler', () => {
-  it('kapalı başlar; açılan bölüm bu rapor için hatırlanır; tümünü aç / kapat', async () => {
+  it('kapalı başlar; açılan bölüm bu rapor için hatırlanır; tek açık bölüm; "Tümünü kapat" yalnız açık bölüm varken', async () => {
     const { unmount } = render(<TechErrorReportsPage />)
     await screen.findByRole('heading', { name: TITLE })
     expect(cards().length).toBeGreaterThan(2)
     expect(cards().every((c) => c.getAttribute('data-open') === 'false')).toBe(true)
+    // Hiçbir bölüm açık değilken "Tümünü kapat" yok; "Tümünü aç" tek açık kuralında hiç yok
+    expect(screen.queryByRole('button', { name: 'Tümünü kapat' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Tümünü aç' })).toBeNull()
     // Kapalı bölümün içeriği erişilebilir değil (DOM'da kurulu kalır)
     expect(screen.queryByRole('textbox', { name: 'Toplam işlem adedi' })).toBeNull()
     expect(document.getElementById('te-v-total-tx')).not.toBeNull()
@@ -76,25 +79,70 @@ describe('katlanır bölümler', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByRole('textbox', { name: 'Toplam işlem adedi' })).toBeInTheDocument()
     expect(JSON.parse(localStorage.getItem('sm.te.open.r.100'))).toEqual({ ids: ['summary'] })
+    expect(screen.getByRole('button', { name: 'Tümünü kapat' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tümünü aç' }))
-    expect(cards().every((c) => c.getAttribute('data-open') === 'true')).toBe(true)
-    expect(JSON.parse(localStorage.getItem('sm.te.open.r.100'))).toEqual({ all: true })
-    // Hepsi açıkken birini kapatmak diğerlerini açık bırakır
+    // Başka bölümü açmak açık olanı kapatır — aynı anda yalnız biri açık
     fireEvent.click(screen.getByRole('button', { name: 'Grafikler' }))
-    expect(screen.getByRole('button', { name: 'Grafikler' })).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByRole('button', { name: SUMMARY })).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByRole('button', { name: 'Tümünü aç' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Grafikler' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: SUMMARY })).toHaveAttribute('aria-expanded', 'false')
+    expect(cards().filter((c) => c.getAttribute('data-open') === 'true')).toHaveLength(1)
+    expect(JSON.parse(localStorage.getItem('sm.te.open.r.100'))).toEqual({ ids: ['charts'] })
 
     // Yeniden açılınca hatırlanır
     unmount()
     render(<TechErrorReportsPage />)
     await screen.findByRole('heading', { name: TITLE })
-    expect(screen.getByRole('button', { name: SUMMARY })).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByRole('button', { name: 'Grafikler' })).toHaveAttribute('aria-expanded', 'false')
-    fireEvent.click(screen.getByRole('button', { name: 'Tümünü aç' }))
+    expect(screen.getByRole('button', { name: 'Grafikler' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: SUMMARY })).toHaveAttribute('aria-expanded', 'false')
+    // "Tümünü kapat": hepsi kapanır, düğme kalkar, odak az önce açık olan bölümün başlığına gider
     fireEvent.click(screen.getByRole('button', { name: 'Tümünü kapat' }))
     expect(cards().every((c) => c.getAttribute('data-open') === 'false')).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Tümünü kapat' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Grafikler' }))
+  })
+
+  it('eski sürümün kaydettiği birden çok açık bölümden yalnız sonuncusu açık gösterilir', async () => {
+    localStorage.setItem('sm.te.open.r.100', JSON.stringify({ ids: ['summary', 'trend-note', 'charts'] }))
+    render(<TechErrorReportsPage />)
+    await screen.findByRole('heading', { name: TITLE })
+    expect(cards().filter((c) => c.getAttribute('data-open') === 'true')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Grafikler' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: SUMMARY })).toHaveAttribute('aria-expanded', 'false')
+    // İlk yazımda kayıt da tek kimliğe iner
+    fireEvent.click(screen.getByRole('button', { name: SUMMARY }))
+    expect(JSON.parse(localStorage.getItem('sm.te.open.r.100'))).toEqual({ ids: ['summary'] })
+  })
+
+  it('başka bölüm açıkken otomatik kaydın alan hatası bölümü elinden almaz; yalnız rozet görünür', async () => {
+    te().saveReport.mockResolvedValue({ success: false, code: 'VALIDATION_FAILED', field: 'values.total-tx',
+      error: 'Toplam işlem adedi kabul edilmedi; sayıyı kontrol edip yeniden kaydedin.', status: 400 })
+    render(<TechErrorReportsPage />)
+    await screen.findByRole('heading', { name: TITLE })
+    fireEvent.click(screen.getByRole('button', { name: SUMMARY }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Toplam işlem adedi' }), { target: { value: '2000' } })
+    // Kullanıcı başka bölümü okuyor: otomatik kaydın hatası onu elinden almaz
+    fireEvent.click(screen.getByRole('button', { name: 'Grafikler' }))
+    hideTab()
+    await waitFor(() => expect(te().saveReport).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(document.querySelector('[data-section="summary"] [data-slot="te-section-invalid"]'))
+      .toHaveTextContent('1 alan düzeltilmeli'))
+    expect(screen.getByRole('button', { name: 'Grafikler' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: SUMMARY })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('otomatik kaydın alan hatası hiçbir bölüm açık değilken o bölümü açar', async () => {
+    te().saveReport.mockResolvedValue({ success: false, code: 'VALIDATION_FAILED', field: 'values.total-tx',
+      error: 'Toplam işlem adedi kabul edilmedi; sayıyı kontrol edip yeniden kaydedin.', status: 400 })
+    render(<TechErrorReportsPage />)
+    await screen.findByRole('heading', { name: TITLE })
+    fireEvent.click(screen.getByRole('button', { name: SUMMARY }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Toplam işlem adedi' }), { target: { value: '2000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Tümünü kapat' }))
+    expect(cards().every((c) => c.getAttribute('data-open') === 'false')).toBe(true)
+    hideTab()
+    await waitFor(() => expect(te().saveReport).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByRole('button', { name: SUMMARY })).toHaveAttribute('aria-expanded', 'true'))
+    expect(cards().filter((c) => c.getAttribute('data-open') === 'true')).toHaveLength(1)
   })
 
   it('kapatılan bölümde hatalı alan: başlıkta sayı; Kaydet bölümü açar ve kaydetmez', async () => {

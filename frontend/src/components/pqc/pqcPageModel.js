@@ -315,11 +315,14 @@ export function privatePkiView(data) {
       teams,
       teamsMore: Math.max(0, num(g?.teams_total) - teams.length),
       teamless: Math.max(0, num(g?.teamless)),
+      // paket K-A: kuantum dirençli imzalı (ML-DSA / SLH-DSA) sertifika sayısı; alan yoksa (eski sunucu) null → çizilmez
+      pqSigned: num(g?.pq_signed),
     }
   })
   return {
     total: num(p.total),
     groups,
     groupsMore: Math.max(0, num(p.groups_total) - groups.length),
+    pqSigned: num(p.pq_signed),
   }
 }

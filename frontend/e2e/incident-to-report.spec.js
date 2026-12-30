@@ -39,10 +39,31 @@ const importedDetail = () => {
 
 let imports = []
 let usageCalls = 0
+let candidateCalls = []
+
+// "Olay kaydından al" penceresi (2026-12-25, kanal süzgeci + ayrıntı): rapor kanalının adıyla eşleşen olay kanalı + başka kanal.
+const OTHER_CHANNEL = 'POS ve Üye İşyeri Terminalleri (Ticari Bankacılık / Kurumsal Kanallar ve Ortak Ödeme Altyapısı)'
+const CANDIDATES = [
+  { id: 9, title: LONG_INCIDENT, occurred_at: '2026-09-12T11:00:00', detected_at: '2026-09-12T11:05:00', resolved_at: '2026-09-12T12:30:00',
+    status: 'RESOLVED', severity: 'CRITICAL', channel: LONG_CHANNEL,
+    service: 'Ödeme API Ağ Geçidi ve Kart Doğrulama Servisi (Ortak Altyapı / Dijital Kanallar)',
+    affected_services: 'Kart doğrulama, Para transferi, Fatura ödeme, Kredi kartı borç ödeme',
+    tech_error_count: 1250, outage_related: true, outage_id: 'INC-2026-0915', affected_customers: 320, duration_minutes: 90,
+    category: 'NETWORK', error_code: 'PAY-POOL-EXHAUSTED-0042-CARD-VERIFY-GATEWAY', function_code: 'FN-CARD-VERIFY',
+    channel_code: 'CH-MOB-01', problem_types: 'Bağlantı havuzu, Zaman aşımı', affected_app: 'Mobil Şube ve İnternet Şubesi',
+    affected_systems: 'Ödeme API, Kart doğrulama, Ortak bağlantı havuzu',
+    description_excerpt: 'Ödeme API bağlantı havuzu 11:00 itibarıyla doldu; mobil ve internet şubesinde kart doğrulama istekleri zaman aşımına uğradı.',
+    rca_excerpt: 'Yeni sürümle gelen uzun süren sorgular bağlantıları bırakmadı; havuz sınırı aşıldı.' },
+  { id: 11, title: 'POS terminallerinde gün sonu mutabakat gecikmesi ve uzun süren yığın işleri', occurred_at: '2026-09-20T22:10:00',
+    resolved_at: null, status: 'MONITORING', severity: 'MEDIUM', channel: OTHER_CHANNEL, outage_related: false,
+    tech_error_count: null, affected_customers: null },
+]
+const csvTokens = (v) => String(v || '').split(',').map((x) => x.trim().toLocaleLowerCase('tr')).filter(Boolean)
 
 async function mock(page) {
   imports = []
   usageCalls = 0
+  candidateCalls = []
   await page.addInitScript(() => {
     try {
       localStorage.setItem('sm.tour', JSON.stringify({ status: 'dismissed', version: 99 }))
@@ -78,6 +99,16 @@ async function mock(page) {
     } else if (p === '/api/tech-error-reports/reports/100/incident-imports' && req.method() === 'POST') {
       imports.push(JSON.parse(req.postData() || '{}'))
       body = { success: true, data: { ...importedDetail(), imported: [{ incident_id: 9, issue_id: 'i-9', notes: [] }] } }
+    } else if (p === '/api/tech-error-reports/reports/100/incident-candidates') {
+      // Sunucu gibi: `channel` = olay kanalının TAM CSV öğesi (Türkçe büyük/küçük harf duyarsız); kanal yüzü süzgeçten bağımsız
+      const sp = new URL(req.url()).searchParams
+      candidateCalls.push(sp)
+      const ch = (sp.get('channel') || '').trim()
+      const items = ch ? CANDIDATES.filter((c) => csvTokens(c.channel).includes(ch.toLocaleLowerCase('tr'))) : CANDIDATES
+      body = { success: true, data: { items, total: items.length, page: 0, size: Number(sp.get('size') || 10),
+        period: { year: 2026, month: 9 }, truncated: false,
+        channels: [{ name: LONG_CHANNEL, count: 1 }, { name: OTHER_CHANNEL, count: 1 }], channels_truncated: false,
+        report_channel_match: LONG_CHANNEL, channel: ch || null } }
     } else if (p === '/api/tech-error-reports/incident-usage') {
       usageCalls++
       body = { success: true, data: { items: [
@@ -178,6 +209,82 @@ for (const vp of VIEWPORTS) {
       await expect(page).toHaveURL(/te_rep=100/)
       await expect(page.locator('[data-slot="te-issue-incident"][data-incident="9"]')).toBeVisible({ timeout: 20_000 })
       await page.screenshot({ path: `test-results/incident-to-report-${vp.name}.png` })
+    })
+
+    test('"Olay kaydından al" (2026-12-25): rapor kanalı ön seçili, ayrıntılar açılır, "Tüm kanalları göster" hatırlanır; sığar', async ({ page }) => {
+      test.setTimeout(120_000)
+      await page.clock.setFixedTime(NOW)
+      await mock(page)
+      await page.goto('/?tab=channelreports&te_view=report&te_ch=10&te_rep=100')
+      const importBtn = page.locator('[data-slot="te-report"] [data-slot="te-inc-import"]')
+      await expect(importBtn).toBeVisible({ timeout: 20_000 })
+      await importBtn.click()
+      const dlg = page.getByRole('dialog', { name: 'Olay kaydından konu al' })
+      await expect(dlg).toBeVisible()
+
+      // Ön seçim: rapor kanalının adı (ilk istek `channel` ile gider); yalnız o kanalın olayı listelenir
+      const filter = dlg.locator('[data-slot="te-inc-channel-filter"]')
+      await expect(filter).toHaveAttribute('data-channel', LONG_CHANNEL)
+      await expect(dlg.locator('[data-slot="te-inc-row"]')).toHaveCount(1)
+      expect(candidateCalls[0].get('channel')).toBe(LONG_CHANNEL)
+      await expect(dlg.getByRole('combobox', { name: 'Olay kanalı' })).toContainText(`${LONG_CHANNEL} (1 olay)`)
+      await expect(dlg.locator('[data-slot="te-inc-channel-note"]')).toHaveCount(0)
+
+      // Özet: kanal, servis, süre, Kesinti ID, müşteri — yalnız olan değerler
+      const row9 = dlg.locator('[data-slot="te-inc-row"][data-incident="9"]')
+      await expect(row9.locator('[data-place="channel"]')).toHaveText(`Kanal: ${LONG_CHANNEL}`)
+      await expect(row9.locator('[data-place="service"]')).toContainText('Ödeme API Ağ Geçidi')
+      await expect(row9).toContainText('Süre: 1 sa 30 dk')
+      await expect(row9).toContainText('Kesinti kaynaklı (Kesinti ID: INC-2026-0915)')
+      await expect(row9).toContainText('320 müşteri etkilendi')
+
+      // Ayrıntılar: açılır (aria-expanded), kod / sınıf / tespit zamanı / açıklama ve kök neden başı
+      const toggle = dlg.locator('[data-slot="te-inc-details-toggle"]')
+      await expect(toggle).toHaveCount(1)
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await toggle.click()
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      const details = dlg.locator('[data-slot="te-inc-details"]')
+      await expect(details).toBeVisible()
+      await expect(details.locator('[data-detail="ecode"]')).toContainText('PAY-POOL-EXHAUSTED-0042-CARD-VERIFY-GATEWAY')
+      await expect(details.locator('[data-detail="category"]')).toBeVisible()
+      await expect(details.locator('[data-detail="detected"]')).toBeVisible()
+      await expect(details.locator('[data-detail="description"]')).toContainText('bağlantı havuzu 11:00 itibarıyla doldu')
+      await expect(details.locator('[data-detail="rca"]')).toContainText('havuz sınırı aşıldı')
+      // Ayrıntı düğmesi satırı seçmez
+      await expect(dlg.locator('[data-slot="te-inc-selected"]')).toHaveText('Henüz olay seçilmedi')
+      await page.waitForTimeout(200)
+      expect(await page.evaluate(overflowX), 'yatay taşma (olay penceresi)').toBeLessThanOrEqual(1)
+      expect(await dlg.evaluate(clipped), 'kırpılan metin (olay penceresi)').toEqual([])
+      if (vp.touch) expect(await dlg.evaluate(smallTargets), 'küçük hedef (olay penceresi)').toEqual([])
+      const box = await dlg.boundingBox()
+      expect(box.x, 'pencere ekranın içinde').toBeGreaterThanOrEqual(-1)
+      expect(box.x + box.width, 'pencere ekranın içinde').toBeLessThanOrEqual(vp.width + 1)
+      await page.screenshot({ path: `test-results/incident-import-channel-${vp.name}.png`, fullPage: false })
+
+      // "Tüm kanalları göster": süzgeç kalkar, iki olay görünür, istek `channel` taşımaz, seçim kişisel depoya yazılır
+      await dlg.locator('[data-slot="te-inc-channel-all"]').click()
+      await expect(dlg.locator('[data-slot="te-inc-row"]')).toHaveCount(2)
+      await expect(filter).not.toHaveAttribute('data-channel', /.+/)
+      expect(candidateCalls[candidateCalls.length - 1].has('channel')).toBe(false)
+      expect(await page.evaluate(() => localStorage.getItem('sm.te.incChan.10:demo'))).toBe('""')
+      // Değeri olmayan alanlar yazılmaz (bilinmeyen 0 değil); ayrıntısı olmayan satırda düğme yok
+      const row11 = dlg.locator('[data-slot="te-inc-row"][data-incident="11"]')
+      await expect(row11).not.toContainText('müşteri etkilendi')
+      await expect(row11.locator('[data-slot="te-inc-details-toggle"]')).toHaveCount(0)
+      await page.waitForTimeout(200)
+      expect(await page.evaluate(overflowX), 'yatay taşma (tüm kanallar)').toBeLessThanOrEqual(1)
+      expect(await dlg.evaluate(clipped), 'kırpılan metin (tüm kanallar)').toEqual([])
+      if (vp.touch) expect(await dlg.evaluate(smallTargets), 'küçük hedef (tüm kanallar)').toEqual([])
+
+      // Yeniden açılışta hatırlanan seçim (tüm kanallar): ilk istek `channel` taşımaz
+      await page.keyboard.press('Escape')
+      await expect(dlg).toBeHidden()
+      const before = candidateCalls.length
+      await importBtn.click()
+      await expect(dlg).toBeVisible()
+      await expect(dlg.locator('[data-slot="te-inc-row"]')).toHaveCount(2)
+      expect(candidateCalls[before].has('channel')).toBe(false)
     })
   })
 }

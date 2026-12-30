@@ -9,6 +9,7 @@ import { Card } from '@/components/shadcn/card'
 import { cn } from '@/lib/utils'
 import { colonHex } from './sslModel.js'
 import { buildHierarchy, downloadNodePem, initialIndex, nameRows, validityTone } from './certHierarchyModel.js'
+import PqSignatureBadge from '../pqc/PqSignatureBadge.jsx'
 
 /**
  * Tarayıcı gibi sertifika HİYERARŞİSİ (2026-10-07, kullanıcı isteği) — elle yüklenen sertifikanın zinciri Chrome /
@@ -172,6 +173,7 @@ function DetailsPane({ node, t }) {
             <RoleBadge role={node.role} t={t} />
             {node.selfSigned && <Badge variant="warning">{t('sslv.selfSigned')}</Badge>}
             <ValidityBadge node={node} t={t} />
+            <PqSignatureBadge sig={node.pqSig} t={t} />
           </div>
         </div>
       </div>
@@ -204,6 +206,13 @@ function DetailsPane({ node, t }) {
             : '—'}
         </Row>
         <Row label={t('chier.f.sigAlg')} mono>{node.sigAlg || '—'}</Row>
+        {node.pqSig && (
+          <Row label={t('chier.f.pqSig')}>
+            <span data-slot="cert-hierarchy-pqsig" className="[overflow-wrap:anywhere]">
+              {t(node.pqSig.verifiable === false ? 'pqsig.detailUnverified' : 'pqsig.detail', node.pqSig.label)}
+            </span>
+          </Row>
+        )}
         <Row label={t('chier.f.publicKey')} mono>{key || '—'}</Row>
       </Section>
 
@@ -370,6 +379,7 @@ export default function CertHierarchyView({ nodes: rawNodes, initialSelected = '
                           </Badge>
                         )}
                         <ValidityBadge node={n} t={t} />
+                        <PqSignatureBadge sig={n.pqSig} t={t} />
                       </span>
                       {n.notAfter && (
                         <span data-slot="cert-hierarchy-expiry" className="text-[11px] text-muted-foreground tabular-nums">

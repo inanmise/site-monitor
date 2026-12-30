@@ -1358,8 +1358,14 @@ public class CertificateService {
                 for (CertificateDto d : out) {
                     d.applyPqcDetail(d.getChromeP256CaLink(), d.getTls13Supported(), d.getPqKexGroup(), true);
                 }
-            } else if (lc != null && "error".equals(out.get(0).getStatus())) {
-                out.get(0).applyLastKnown(lc);
+            } else if (lc != null) {
+                CertificateDto first = out.get(0);
+                if ("error".equals(first.getStatus())) first.applyLastKnown(lc);
+                // Paket K-A (2026-12-25): derin kuantum ölçümü uç noktanın GÜNCEL hâlidir → yalnız ilk (en yeni) satır.
+                if (lc.getPqGroups() != null || lc.getPqNodes() != null) {
+                    first.applyPqDeep(lc.getPqGroups(), lc.getPqNodes(), lc.getPqDeepAt())
+                            .applyPqcDetail(first.getChromeP256CaLink(), first.getTls13Supported(), first.getPqKexGroup(), false);
+                }
             }
         }
         return out;

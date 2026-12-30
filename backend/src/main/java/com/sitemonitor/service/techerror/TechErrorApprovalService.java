@@ -159,6 +159,17 @@ public class TechErrorApprovalService {
     @Autowired(required = false)
     TechErrorPushService pushes;
 
+    /**
+     * PO bölüm notları (2026-12-25, UX paket B): ret kazanınca taslaklar gönderilir ve karar postasında bölüm bölüm listelenir;
+     * onay kazanınca taslaklar silinir, açık notlar kapanır. Yoksa (dilim testleri) karar bugünkü gibi.
+     */
+    @Autowired(required = false)
+    TechErrorReviewNoteService reviewNotes;
+
+    void setReviewNotes(TechErrorReviewNoteService reviewNotes) {
+        this.reviewNotes = reviewNotes;
+    }
+
     /** Test dikişi. */
     void setPushes(TechErrorPushService p) {
         this.pushes = p;
@@ -316,8 +327,20 @@ public class TechErrorApprovalService {
         Instant now = service.now();
         // Aynı içerik için bekleyen istek varken kazanan UPDATE = yeniden gönderim (10 dk'dan eski istek — hatırlatma); push metni
         // ve tekilleştirme anahtarı ayrı (2026-10-18)
-        boolean resend = "PENDING".equals(fresh.getApprovalState()) && fresh.getApprovalRev() != null && fresh.getApprovalRev() == rev;
-        if (reports.requestApproval(fresh.getId(), rev, now, by, now.minus(RESEND_AFTER)) == 0) {
+        boolean resend;
+        boolean won;
+        TechErrorReviewNoteService rn = reviewNotes;
+        if (rn != null) {
+            // Sahiplenme + eski isteğin taslak notlarını silme TEK işlemde, rapor satır kilidi altında (inceleme 2026-12-25):
+            // taslak ekleme de önce aynı kilidi aldığından yeni turun taslağı silinmez, kaybeden sahiplenme taslağa dokunmaz.
+            TechErrorReviewNoteService.RequestClaim claim = rn.claimRequest(fresh.getId(), rev, now, by, now.minus(RESEND_AFTER));
+            won = claim.won();
+            resend = claim.resend();
+        } else {
+            resend = "PENDING".equals(fresh.getApprovalState()) && fresh.getApprovalRev() != null && fresh.getApprovalRev() == rev;
+            won = reports.requestApproval(fresh.getId(), rev, now, by, now.minus(RESEND_AFTER)) != 0;
+        }
+        if (!won) {
             TechErrorReport again = service.report(fresh.getId());
             long againRev = again.getContentRev() == null ? 0L : again.getContentRev();
             if ("PENDING".equals(again.getApprovalState()) && again.getApprovalRev() != null && again.getApprovalRev() == againRev) {
@@ -476,7 +499,12 @@ public class TechErrorApprovalService {
      * Karar sonucu: {@code state} APPROVED | REJECTED; onayda yöneticilere gönderimin sonucu ({@code sendState} SENT /
      * QUEUED / SKIPPED / FAILED, başarısızsa {@code sendError} kodu — onay yine kalır).
      */
-    public record Decision(String state, TechErrorReportSender.Result send, String sendError, Instant at) { }
+    public record Decision(String state, TechErrorReportSender.Result send, String sendError, Instant at, int reviewNotes) {
+        /** Bölüm notsuz (2026-12-25 öncesi imza). */
+        public Decision(String state, TechErrorReportSender.Result send, String sendError, Instant at) {
+            this(state, send, sendError, at, 0);
+        }
+    }
 
     public Decision decide(TechErrorReport report, TechErrorChannel channel, Team team, Long by, boolean approve, String rawNote,
                            String via) {
@@ -514,6 +542,18 @@ public class TechErrorApprovalService {
             log.warn("Teknik hata raporu #{} onay bağlantıları kapatılamadı: {}", fresh.getId(), e.toString());
         }
         String state = approve ? "APPROVED" : "REJECTED";
+        // Bölüm notları (UX paket B): karar kazandıktan SONRA — ret taslakları gönderir, onay taslakları siler + açıkları kapatır.
+        // Başarısızlık kararı değiştirmez (notlar ekranda taslak kalır; onaylayıcı yeniden gönderebilir).
+        List<TechErrorReviewNoteService.MailLine> reviewLines = List.of();
+        TechErrorReviewNoteService rn = reviewNotes;
+        if (rn != null) {
+            try {
+                if (approve) rn.onApproved(fresh.getId(), by, service.displayName(by), now);
+                else reviewLines = rn.submitDrafts(fresh, channel.getName(), now);
+            } catch (RuntimeException e) {
+                log.warn("Teknik hata raporu #{} bölüm notları işlenemedi: {}", fresh.getId(), e.toString());
+            }
+        }
         TechErrorHistoryService h = service.history();
         if (h != null) {
             try {
@@ -521,6 +561,15 @@ public class TechErrorApprovalService {
                 detail.put("state", state);
                 detail.put("via", via);
                 if (note != null) detail.put("note", note.length() > 300 ? note.substring(0, 300) : note);
+                if (!reviewLines.isEmpty()) {
+                    detail.put("review_notes", reviewLines.size());
+                    List<String> secs = new ArrayList<>();
+                    for (TechErrorReviewNoteService.MailLine l : reviewLines) {
+                        if (secs.size() >= 20) break;
+                        if (!secs.contains(l.section())) secs.add(l.section());
+                    }
+                    detail.put("review_sections", secs);
+                }
                 h.record(fresh, KIND_DECISION, by, null, detail, now);
             } catch (RuntimeException e) {
                 log.warn("Teknik hata raporu #{} onay olayı yazılamadı: {}", fresh.getId(), e.toString());
@@ -547,7 +596,7 @@ public class TechErrorApprovalService {
                 sendError = "MAIL_FAILED";
             }
         }
-        notifyRequester(fresh, channel, team, by, approve, note, send, sendError, now);
+        notifyRequester(fresh, channel, team, by, approve, note, send, sendError, now, reviewLines);
         // Karar push'u isteyene (kendi kararıysa atlanır); onayda yöneticilere gönderimin sonucuyla. Hata kararı değiştirmez
         if (p != null) {
             p.decided(TechErrorPushService.Ctx.of(fresh, channel), requesterId, by, service.displayName(by), approve, note,
@@ -557,7 +606,7 @@ public class TechErrorApprovalService {
         // (inceleme 2026-10-18): N onaylayıcıya SMTP gönderimi isteği bekletmesin; karar yazıldıktan (commit) SONRA
         TechErrorReport decided = fresh;
         afterDecision(fresh.getId(), () -> informOtherApprovers(decided, channel, team, by, approve, note, now));
-        return new Decision(state, send, sendError, now);
+        return new Decision(state, send, sendError, now, reviewLines.size());
     }
 
     /**
@@ -642,7 +691,8 @@ public class TechErrorApprovalService {
     }
 
     private void notifyRequester(TechErrorReport r, TechErrorChannel ch, Team team, Long deciderId, boolean approved, String note,
-                                 TechErrorReportSender.Result send, String sendError, Instant now) {
+                                 TechErrorReportSender.Result send, String sendError, Instant now,
+                                 List<TechErrorReviewNoteService.MailLine> reviewLines) {
         Long requesterId = r.getApprovalRequestedById();
         if (requesterId == null) return;
         AppUser u = users.findById(requesterId).orElse(null);
@@ -652,7 +702,9 @@ public class TechErrorApprovalService {
             String title = TechErrorTemplate.resolve(t.title(), ch.getName(), r.getReportYear(), r.getReportMonth(), t.lang());
             String sendState = send == null ? (approved ? (sendError == null ? "FAILED" : sendError) : null) : send.state();
             MailDoc.Mail mail = TechErrorApprovalMail.decision(title, t.en(), approved, note, service.displayName(deciderId),
-                    sendState, send == null ? List.of() : send.to(), baseUrl(), r.getId(), ch.getId());
+                    sendState, send == null ? List.of() : send.to(), baseUrl(), r.getId(), ch.getId(),
+                    reviewLines == null ? List.of() : reviewLines.stream()
+                            .map(l -> new TechErrorApprovalMail.ReviewLine(l.section(), l.field(), l.note())).toList());
             String subject = TechErrorApprovalMail.decisionSubject(title, t.en(), approved);
             String status;
             try {

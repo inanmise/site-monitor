@@ -523,6 +523,9 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.pqc.recovery-notice",            "pqc", Type.BOOL),
         // Kuantum geçişi paket F2 (2026-12-12): takım hazırlık puanı hedefi (0–100, kayıtta katı; hedef tarih kural günü).
         new Setting("site.monitor.pqc.team-target",                "pqc", Type.INT),
+        // Kuantum geçişi paket K-A (2026-12-24): derin PQ ölçümü (grup matrisi günde bir; IP başına düğüm sondası isteğe bağlı).
+        new Setting("site.monitor.pqc.deep.enabled",               "pqc", Type.BOOL),
+        new Setting("site.monitor.pqc.deep.nodes",                 "pqc", Type.BOOL),
         // Kendi kendini izleme (2026-10-11) — Ayarlar → Genel → Kendi kendini izleme. Aralıklar WatchdogSettings.validate;
         // alıcı / push / webhook anahtarları GLOBAL_ONLY (aşağıda).
         new Setting("site.monitor.watchdog.enabled",             "watchdog", Type.BOOL),
@@ -823,6 +826,9 @@ public final class AppSettingsCatalog {
         "site.monitor.pqc.recovery-notice",
         // Takım hazırlık puanı hedefi (paket F2): bütün takımların karşılaştırıldığı kurum hedefi
         "site.monitor.pqc.team-target",
+        // Derin PQ ölçümü (paket K-A): bütün uçlara giden ek TLS denemeleri — kurum geneli karar
+        "site.monitor.pqc.deep.enabled",
+        "site.monitor.pqc.deep.nodes",
         // Alarm gürültüsü ve ulaşma (İ2): her takımın alarm bildirimini değiştirir — kurum geneli karar
         "site.monitor.alerts.flap.enabled",
         "site.monitor.alerts.flap.min-openings",

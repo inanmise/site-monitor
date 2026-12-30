@@ -252,6 +252,15 @@ public interface IncidentRecordRepository extends JpaRepository<IncidentRecord, 
         Integer getAffectedCustomers();
         Long getTeamId();
         Long getCreatedByTeamId();
+        // Kanal süzgeci / arama / özet satırı (2026-12-25) — kısa sütunlar, TEXT yok
+        String getService();
+        String getAffectedServices();
+        String getErrorCode();
+        String getFunctionCode();
+        String getChannelCode();
+        String getOutageId();
+        String getDetectedAt();
+        Integer getDurationMinutes();
     }
 
     /**
@@ -263,15 +272,45 @@ public interface IncidentRecordRepository extends JpaRepository<IncidentRecord, 
             SELECT i.id AS id, i.title AS title, i.occurredAt AS occurredAt, i.resolvedAt AS resolvedAt, i.status AS status,
                    i.severity AS severity, i.channel AS channel, i.techErrorCount AS techErrorCount,
                    i.outageRelated AS outageRelated, i.affectedCustomers AS affectedCustomers, i.teamId AS teamId,
-                   i.createdByTeamId AS createdByTeamId
+                   i.createdByTeamId AS createdByTeamId, i.service AS service, i.affectedServices AS affectedServices,
+                   i.errorCode AS errorCode, i.functionCode AS functionCode, i.channelCode AS channelCode,
+                   i.outageId AS outageId, i.detectedAt AS detectedAt, i.durationMinutes AS durationMinutes
               FROM IncidentRecord i
              WHERE i.teamId = :teamId
                AND ((i.occurredAt >= :from AND i.occurredAt < :to)
                     OR (:overlap = TRUE AND i.occurredAt < :from AND (i.resolvedAt IS NULL OR i.resolvedAt >= :from)))
              ORDER BY i.occurredAt DESC, i.id DESC
             """)
+    @org.springframework.data.jpa.repository.QueryHints(
+            @jakarta.persistence.QueryHint(name = "jakarta.persistence.query.timeout", value = "10000"))
     List<ImportCandidate> findImportCandidates(@Param("teamId") Long teamId, @Param("from") String from, @Param("to") String to,
                                                @Param("overlap") boolean overlap, Pageable page);
+
+    /** İçe alma adayının ayrıntısı (yalnız gösterilen sayfanın satırları; açıklama ve kök neden ön ekle sınırlı). */
+    interface ImportCandidateDetail {
+        Long getId();
+        String getCategory();
+        String getAffectedApp();
+        String getAffectedSystems();
+        String getProblemTypes();
+        String getDescriptionHead();
+        String getRcaHead();
+    }
+
+    /**
+     * Aday listesinin GÖSTERİLEN sayfası için ayrıntı (≤ sayfa boyutu kimlik; 2026-12-25): kısa sütunlar + açıklama ve kök
+     * nedenin yalnız ilk 4000 karakteri (özet buradan üretilir — tam metin okunmaz).
+     */
+    @Query("""
+            SELECT i.id AS id, i.category AS category, i.affectedApp AS affectedApp, i.affectedSystems AS affectedSystems,
+                   i.problemTypes AS problemTypes, SUBSTRING(i.description, 1, 4000) AS descriptionHead,
+                   SUBSTRING(i.rcaSummary, 1, 4000) AS rcaHead
+              FROM IncidentRecord i
+             WHERE i.id IN :ids
+            """)
+    @org.springframework.data.jpa.repository.QueryHints(
+            @jakarta.persistence.QueryHint(name = "jakarta.persistence.query.timeout", value = "10000"))
+    List<ImportCandidateDetail> findImportCandidateDetails(@Param("ids") Collection<Long> ids);
 
     /** Bağlı olayın durumu (rapor ekranının bağ rozeti) — TEXT sütunu yok. */
     interface LinkState {

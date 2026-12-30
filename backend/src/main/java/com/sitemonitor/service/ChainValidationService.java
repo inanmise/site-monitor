@@ -248,6 +248,8 @@ public class ChainValidationService {
             certInfo.put("not_before",          ISO.format(x509.getNotBefore().toInstant()));
             certInfo.put("serial_number",       x509.getSerialNumber().toString(16).toUpperCase());
             certInfo.put("signature_algorithm", x509.getSigAlgName());
+            // Paket K-A: ML-DSA / SLH-DSA imzası (yalnız bilgi; zincir hükmü değişmez)
+            com.sitemonitor.service.crypto.PqSignatureAlgs.put(certInfo, x509.getSigAlgName());
 
             if (daysRemaining < 0) {
                 certInfo.put("expired", true);

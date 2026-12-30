@@ -34,6 +34,9 @@ const EXEMPT = new Set([
   // Kuantum geçişi grafikleri (2026-12-24): neden etkisi çubukları (etkilenen / iyileşen sayısının en büyük nedene oranı)
   // ve ısı haritasının takım başına yığın çubuğu (seviye payları) — veri grafiği, tek değerli doluluk değil
   path.join('components', 'pqc', 'charts', 'PqcCharts.jsx'),
+  // Kuantum geçişi grup matrisi (2026-12-25, paket K-A): grup başına kabul / ret / bilinmiyor PAYLARININ yığın çubuğu
+  // (veri grafiği; tek değerli doluluk değil)
+  path.join('components', 'pqc', 'PqGroupsCard.jsx'),
 ])
 
 function walk(dir, acc = []) {

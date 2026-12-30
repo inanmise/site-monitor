@@ -19,6 +19,7 @@ import { NumberInput, PendingInputContext, issueErrorKey } from './ReportSection
 import { RichText, RichTextarea } from './RichText.jsx'
 import { CopyTextButton } from './TechErrorParts.jsx'
 import { CollapsibleCard, TopicOpenContext, supportsUntilFound, useUntilFound } from './SectionCollapse.jsx'
+import FieldAuthorLine from './review/FieldAuthorLine.jsx'
 import { ImageSlotTile } from './ReportImages.jsx'
 import { CaptureSessionChip, CaptureStopNotice, useCaptureScope } from './capture/CaptureParts.jsx'
 import { postImagesChanged } from './capture/imageSync.js'
@@ -661,6 +662,8 @@ const IssueCard = memo(function IssueCard({ section, template, opts, legacy, iss
   const body = (
     <>
       <div className="flex flex-col gap-4 border-t px-3 pb-3 pt-4 sm:px-4 sm:pb-4">
+        {/* Gözden geçirme (B): konuyu son değiştiren — bağlamdan okur, bilinmiyorsa çizilmez */}
+        <FieldAuthorLine k={`i:${sid}:${iid}`} />
         {linked && (
           <IncidentSourceBar incidentId={linkIncidentId} state={linkState} title={linkTitle} status={linkStatus} pinned={pinnedList}
             notes={notesList} busy={linkBusy} syncing={linkSyncing} readOnly={readOnly} canOpenIncident={canOpenIncident}

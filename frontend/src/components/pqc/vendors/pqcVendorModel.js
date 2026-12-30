@@ -209,6 +209,9 @@ export const LETTER_REASONS = {
     CHAIN_UNKNOWN: 'Sertifika zinciri doğrulanamadı.',
     PRIVATE_PKI: 'Zincir özel (kurumsal) bir kök sertifikaya bağlı.',
     LARGE_HELLO_DROPPED: 'Büyük (hibrit) ClientHello mesajı yanıtsız kalıyor; yoldaki bir ara cihaz onu düşürüyor olabilir.',
+    PQ_DRAFT_GROUP: 'Sunucu standart hibrit grup yerine yalnız eski taslak grubu (X25519Kyber768Draft00) kabul ediyor; güncel tarayıcılar bu grubu artık sunmuyor.',
+    PQ_NODE_NOT_READY: 'Adın arkasındaki sunuculardan (yük dengeleyici düğümleri) en az biri hazır değil.',
+    PQ_NODE_UNMEASURED: 'Adın arkasındaki sunuculardan (yük dengeleyici düğümleri) en az biri ölçülemedi.',
   },
   en: {
     CHROME_P256_CA: 'The certificate chain contains a CA certificate with an ECDSA P-256 key that is anchored in the Chrome Root Store.',
@@ -219,6 +222,9 @@ export const LETTER_REASONS = {
     CHAIN_UNKNOWN: 'The certificate chain could not be verified.',
     PRIVATE_PKI: 'The chain is anchored in a private (corporate) root.',
     LARGE_HELLO_DROPPED: 'A large (hybrid) ClientHello gets no answer; a middlebox on the path may be dropping it.',
+    PQ_DRAFT_GROUP: 'Instead of the standard hybrid group the server only accepts the old draft group (X25519Kyber768Draft00); current browsers no longer offer it.',
+    PQ_NODE_NOT_READY: 'At least one of the servers behind the name (load balancer nodes) is not ready.',
+    PQ_NODE_UNMEASURED: 'At least one of the servers behind the name (load balancer nodes) could not be measured.',
   },
 }
 
