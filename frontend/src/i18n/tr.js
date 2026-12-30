@@ -17136,6 +17136,7 @@ export const TR = {
   'mydash.mail.card.desc': "Kişisel panonuzun sayıları ve kayıtlı görünümlerinizle günlük bir e-posta. Siz açana dek kapalıdır.",
   'mydash.mail.card.open': "Ayarla",
   'mydash.preset.title': '7/24 komuta düzeni',
+  'mydash.snap.pngTooLarge': "Tarayıcı bu boyutta bir PNG üretemedi; pano çok uzun olabilir — PDF olarak indirmeyi deneyin.",
   'mydash.preset.desc': 'Durum lambası, aranmayı bekleyenler, açık alarmlar, bakımlar, izleme sağlığı, fırtınalar, açık olaylar, nöbetçiler ve hizmet durumu tek ekranda.',
   'mydash.preset.apply': 'Bu düzeni uygula',
   'mydash.preset.confirmTitle': '7/24 komuta düzeni uygulansın mı?',

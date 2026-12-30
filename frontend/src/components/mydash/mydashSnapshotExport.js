@@ -27,7 +27,15 @@ export const TONE_COLORS = Object.freeze({
 export const PNG_WIDTH = 1200
 export const PNG_MAX_HEIGHT = 9000
 export const PNG_SCALE = 2
+/** Tuval piksel tavanı: iOS Safari ~16,7 MP üstünde boş PNG verir (toBlob null). */
+export const PNG_MAX_PIXELS = 16_000_000
 export const PNG_BLOB_TIMEOUT_MS = 20_000
+
+/** Uzun panoda ölçek küçülür; tuval hiçbir zaman PNG_MAX_PIXELS'i aşmaz (en çok PNG_SCALE). */
+export function pngScaleFor(height) {
+  const h = Math.max(1, Number(height) || 1)
+  return Math.min(PNG_SCALE, Math.sqrt(PNG_MAX_PIXELS / (PNG_WIDTH * h)))
+}
 const PNG_LINES_PER_ROW = 4
 
 /** Özet satırı: "Kutu sayısı: 8 · yüklenemedi: 1 · son veri (yenilenemedi): 2". */
@@ -206,10 +214,11 @@ export async function exportSnapshotPng(snapshot, t) {
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('CANVAS_UNAVAILABLE')
   const lay = layoutPng(ctx, snapshot, t)
-  canvas.width = PNG_WIDTH * PNG_SCALE
-  canvas.height = lay.height * PNG_SCALE
+  const scale = pngScaleFor(lay.height)
+  canvas.width = Math.floor(PNG_WIDTH * scale)
+  canvas.height = Math.floor(lay.height * scale)
   // Boyut değişince bağlam sıfırlanır: ölçek ve yazı tipi yeniden kurulur.
-  ctx.scale(PNG_SCALE, PNG_SCALE)
+  ctx.scale(scale, scale)
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, PNG_WIDTH, lay.height)
   ctx.textBaseline = 'alphabetic'

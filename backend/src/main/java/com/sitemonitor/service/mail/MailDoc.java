@@ -395,6 +395,7 @@ public final class MailDoc {
                 + " tanımlı bir izleme için gönderildi. Site Monitor otomatik bir izleme sistemidir; bildirim tercihleri için sistem yöneticinize başvurun.";
         this.whyText = "Neden bu e-postayı aldınız? Bu bildirim " + (has ? team + " ekibine" : "ilgili izleme grubuna")
                 + " tanımlı bir izleme için gönderildi. Site Monitor otomatik bir izleme sistemidir; bildirim tercihleri için sistem yöneticinize başvurun.";
+        this.whyCustom = false;
         return touch();
     }
 

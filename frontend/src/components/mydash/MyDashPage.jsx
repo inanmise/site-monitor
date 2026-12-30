@@ -463,7 +463,10 @@ export default function MyDashPage({ nocConsole = false }) {
       if (ok) setAnnounce(t('mydash.snap.done', snap.name))
       else setNotice({ tone: 'danger', text: t('mydash.snap.downloadFailed') })
     } catch (e) {
-      setNotice({ tone: 'danger', text: clientFailure(e, { fallback: t('mydash.snap.buildFailed'), chunk: t('mydash.snap.buildFailed') }).message })
+      const text = e?.message === 'PNG_EMPTY'
+        ? t('mydash.snap.pngTooLarge')
+        : clientFailure(e, { fallback: t('mydash.snap.buildFailed'), chunk: t('mydash.snap.buildFailed') }).message
+      setNotice({ tone: 'danger', text })
     } finally {
       snapBusyRef.current = false
       setSnapBusy(null)

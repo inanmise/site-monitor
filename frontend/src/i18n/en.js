@@ -17112,6 +17112,7 @@ export const EN = {
   'mydash.mail.card.desc': "A daily e-mail with your personal dashboard's numbers and your saved views. It is off until you switch it on.",
   'mydash.mail.card.open': "Set up",
   'mydash.preset.title': '24/7 command layout',
+  'mydash.snap.pngTooLarge': "The browser could not create a PNG of this size; the dashboard may be too long — try downloading it as a PDF.",
   'mydash.preset.desc': 'Status light, alarms awaiting a call, open alarms, maintenance, monitor health, storms, open incidents, on-call and service status on one screen.',
   'mydash.preset.apply': 'Apply this layout',
   'mydash.preset.confirmTitle': 'Apply the 24/7 command layout?',

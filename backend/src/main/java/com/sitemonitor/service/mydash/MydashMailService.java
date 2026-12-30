@@ -181,6 +181,7 @@ public class MydashMailService {
     /** Bir tur (kilit altında). Paket görünürlüğü testler içindir. */
     Counts tick(Instant now) {
         int unknown = sweepStale(now);
+        settleQueued();
         prune(now);
         int sent = 0, skipped = 0, failed = 0, waited = 0, attempts = 0, read = 0;
         long cur = cursor;
@@ -286,7 +287,12 @@ public class MydashMailService {
         boolean en = PushI18n.isEn(r.pushLang());
         String subject = MydashSummaryMail.subject(due.day(), en);
         if (Boolean.FALSE.equals(r.active())) {
-            return claimSkipped(uid, day, r, addr, subject, SKIPPED_INACTIVE, now);
+            // Pasif hesap: talep her gün yazılır; iz yalnız pasifliğin ilk günü (gürültü yok).
+            boolean repeat = previouslyInactive(uid, day);
+            MydashMailSend c = claim(uid, day, ST_SKIPPED, SKIPPED_INACTIVE, subject, now);
+            if (c == null) return "ELSEWHERE";
+            if (!repeat) saveLog(r.name(), addr, subject, SKIPPED_INACTIVE);
+            return ST_SKIPPED;
         }
         if (muted()) {
             if (now.plus(MAINT_LAST_CHANCE).isBefore(due.windowEnd())) return "WAIT";
@@ -295,13 +301,13 @@ public class MydashMailService {
         if (addr.isEmpty() || !addr.contains("@")) {
             return claimSkipped(uid, day, r, null, subject, SKIPPED_NO_EMAIL, now);
         }
-        MydashMailSend claim = claim(uid, day, ST_SENDING, null, now);
+        MydashMailSend claim = claim(uid, day, ST_SENDING, null, subject, now);
         if (claim == null) return "ELSEWHERE";
         try {
             Optional<AppUser> full = users.findById(uid);
             if (full.isEmpty() || Boolean.FALSE.equals(full.get().getActive())) {
                 saveLog(r.name(), addr, subject, SKIPPED_INACTIVE);
-                finish(claim, ST_SKIPPED, SKIPPED_INACTIVE, now);
+                finish(claim, ST_SKIPPED, SKIPPED_INACTIVE, null, now);
                 return ST_SKIPPED;
             }
             HttpSession session = sessions.forUser(full.get());
@@ -312,29 +318,46 @@ public class MydashMailService {
             String status = email == null ? SKIPPED_NO_MAIL_SERVICE
                     : email.sendHtml(new String[]{addr}, null, subject, m.html(), m.text(), null, false, null);
             if (status == null) status = "FAILED: e-posta sonucu alınamadı";
-            saveLog(r.name(), addr, subject, status);
-            String fin = status.startsWith("SENT") || status.startsWith("QUEUED") ? ST_SENT
-                    : status.startsWith("SKIPPED") ? ST_SKIPPED : ST_FAILED;
-            finish(claim, fin, status, now);
+            Long logId = saveLog(r.name(), addr, subject, status);
+            String fin = statusOf(status);
+            finish(claim, fin, status, logId, now);
             return fin;
         } catch (RuntimeException e) {
             String status = "FAILED: sabah özeti hazırlanamadı (" + e.getClass().getSimpleName() + ")";
             log.warn("Sabah özeti gönderilemedi (user={}): {}", uid, e.getClass().getSimpleName());
             saveLog(r.name(), addr, subject, status);
-            finish(claim, ST_FAILED, status, now);
+            finish(claim, ST_FAILED, status, null, now);
             return ST_FAILED;
         }
     }
 
+    /** Posta sonucunun talep durumu: SENT / QUEUED → SENT, SKIPPED → SKIPPED, diğerleri FAILED. */
+    static String statusOf(String mailStatus) {
+        if (mailStatus == null) return ST_FAILED;
+        if (mailStatus.startsWith("SENT") || mailStatus.startsWith("QUEUED")) return ST_SENT;
+        return mailStatus.startsWith("SKIPPED") ? ST_SKIPPED : ST_FAILED;
+    }
+
+    /** Kişinin bir önceki talebi de "pasif kullanıcı" ile mi atlandı (okunamazsa hayır — iz yazılır). */
+    private boolean previouslyInactive(Long uid, String day) {
+        try {
+            return sends.findTopByUserIdAndSendDayLessThanOrderBySendDayDesc(uid, day)
+                    .map(s -> ST_SKIPPED.equals(s.getStatus()) && SKIPPED_INACTIVE.equals(s.getMailStatus()))
+                    .orElse(false);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     private String claimSkipped(Long uid, String day, Recipient r, String addr, String subject, String status, Instant now) {
-        MydashMailSend c = claim(uid, day, ST_SKIPPED, status, now);
+        MydashMailSend c = claim(uid, day, ST_SKIPPED, status, subject, now);
         if (c == null) return "ELSEWHERE";
         saveLog(r.name(), addr, subject, status);
         return ST_SKIPPED;
     }
 
     /** Talep: (kişi, gün) satırı yoksa ekle. Başka pod aldıysa / okunamadıysa null. */
-    private MydashMailSend claim(Long uid, String day, String status, String mailStatus, Instant now) {
+    private MydashMailSend claim(Long uid, String day, String status, String mailStatus, String subject, Instant now) {
         try {
             if (sends.existsByUserIdAndSendDay(uid, day)) return null;
             MydashMailSend row = new MydashMailSend();
@@ -342,6 +365,7 @@ public class MydashMailService {
             row.setSendDay(day);
             row.setStatus(status);
             row.setMailStatus(clip(mailStatus, 255));
+            row.setMailSubject(clip(subject, 255));
             String at = ISO.format(now);
             row.setClaimedAt(at);
             row.setCreatedAt(at);
@@ -355,12 +379,47 @@ public class MydashMailService {
         }
     }
 
-    private void finish(MydashMailSend claim, String status, String mailStatus, Instant now) {
-        try {
-            sends.finish(claim.getId(), claim.getClaimedAt(), status, clip(mailStatus, 255), ISO.format(now));
-        } catch (RuntimeException e) {
-            log.warn("Sabah özeti sonucu yazılamadı (id={}): {}", claim.getId(), e.getClass().getSimpleName());
+    /** Talebin sonucu — 3 deneme (100 / 300 ms arayla); yazılamazsa SENDING kalır, eskime kuralı bitirir. */
+    private void finish(MydashMailSend claim, String status, String mailStatus, Long logId, Instant now) {
+        long[] waits = {0L, 100L, 300L};
+        for (int i = 0; i < waits.length; i++) {
+            if (waits[i] > 0) {
+                try {
+                    Thread.sleep(waits[i]);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            try {
+                sends.finishWithLog(claim.getId(), claim.getClaimedAt(), status, clip(mailStatus, 255),
+                        ISO.format(now), logId);
+                return;
+            } catch (RuntimeException e) {
+                if (i == waits.length - 1) {
+                    log.warn("Sabah özeti sonucu yazılamadı (id={}): {}", claim.getId(), e.getClass().getSimpleName());
+                }
+            }
         }
+    }
+
+    /**
+     * Kuyruğa giren (QUEUED) postaların gerçek sonucu: posta servisinin yeniden deneme
+     * sonucu günlük satırına yazılır; talep satırı oradan koşullu olarak sonuçlanır.
+     */
+    int settleQueued() {
+        int n = 0;
+        try {
+            for (MydashMailSend s : sends.findQueued(PageRequest.of(0, 100))) {
+                String logStatus = notificationLogs.findEmailStatusById(s.getMailLogId()).orElse(null);
+                if (logStatus == null || logStatus.startsWith("QUEUED")) continue;
+                String fin = statusOf(logStatus);
+                n += sends.settleQueued(s.getId(), s.getStatus(), s.getMailStatus(), fin, clip(logStatus, 255));
+            }
+        } catch (RuntimeException e) {
+            log.debug("Sabah özeti: kuyruktaki gönderimler sonuçlandırılamadı: {}", e.getClass().getSimpleName());
+        }
+        return n;
     }
 
     /** 15 dk'dan eski SENDING → UNKNOWN + tek iz (yeniden gönderilmez). */
@@ -384,13 +443,24 @@ public class MydashMailService {
                             addr = rec.email();
                         }
                     } catch (RuntimeException ignore) { /* iz adsız yazılır */ }
-                    saveLog(name, addr, null, FAILED_UNKNOWN);
+                    if (!alreadyTraced(s)) saveLog(name, addr, s.getMailSubject(), FAILED_UNKNOWN);
                 }
             }
         } catch (RuntimeException e) {
             log.debug("Sabah özeti: yarım kalan gönderimler okunamadı: {}", e.getClass().getSimpleName());
         }
         return n;
+    }
+
+    /** Ölen pod gönderimini günlüğe yazıp sonuçlandıramadan durduysa ikinci (çelişen) iz yazılmaz. */
+    private boolean alreadyTraced(MydashMailSend s) {
+        if (s.getMailSubject() == null || s.getClaimedAt() == null) return false;
+        try {
+            return notificationLogs.existsByTriggerAndSubjectAndSentAtGreaterThanEqual(
+                    TRIGGER, s.getMailSubject(), s.getClaimedAt());
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     private void prune(Instant now) {
@@ -406,7 +476,9 @@ public class MydashMailService {
 
     private boolean muted() {
         try {
-            return systemMaintenance != null && systemMaintenance.notificationsMuted();
+            // Susturma bittikten sonra telafi sürerken de bekle (notificationsHeld susturmayı da kapsar).
+            return systemMaintenance != null
+                    && (systemMaintenance.notificationsMuted() || systemMaintenance.notificationsHeld());
         } catch (RuntimeException e) {
             return false;
         }
@@ -427,7 +499,7 @@ public class MydashMailService {
         catch (RuntimeException e) { return null; }
     }
 
-    private void saveLog(String name, String addr, String subject, String status) {
+    private Long saveLog(String name, String addr, String subject, String status) {
         try {
             NotificationLog n = new NotificationLog();
             n.setAlertEventId(0L);
@@ -441,9 +513,10 @@ public class MydashMailService {
             n.setWebhookStatus("SKIPPED");
             n.setTrigger(TRIGGER);
             if (email != null) n.setEmailFrom(email.getEmailFrom());
-            notificationLogs.save(n);
+            return notificationLogs.save(n).getId();
         } catch (RuntimeException e) {
             log.warn("Sabah özeti izi yazılamadı: {}", e.getClass().getSimpleName());
+            return null;
         }
     }
 

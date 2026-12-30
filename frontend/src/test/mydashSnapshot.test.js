@@ -268,6 +268,31 @@ describe('PNG yazıcısı (verilerden çizim)', () => {
     expect(drawn).toContain(t('mydash.snap.state.unloaded'))
     expect(drawn).toContain('a.example.com ✓')
   })
+  it('tuval piksel sınırı: kısa panoda tam ölçek, uzun panoda alan ≤ PNG_MAX_PIXELS', () => {
+    expect(X.pngScaleFor(400)).toBe(X.PNG_SCALE)
+    const s = X.pngScaleFor(X.PNG_MAX_HEIGHT)
+    expect(s).toBeLessThan(X.PNG_SCALE)
+    expect(Math.floor(X.PNG_WIDTH * s) * Math.floor(X.PNG_MAX_HEIGHT * s)).toBeLessThanOrEqual(X.PNG_MAX_PIXELS)
+    expect(X.pngScaleFor(0)).toBe(X.PNG_SCALE)
+  })
+  it('uzun panoda tuval alanı sınırı aşmaz', async () => {
+    const ctx = fakeCtx()
+    const canvas = { width: 0, height: 0, getContext: () => ctx, toBlob: (cb) => cb(new Blob(['png'], { type: 'image/png' })) }
+    const orig = document.createElement.bind(document)
+    vi.spyOn(document, 'createElement').mockImplementation((tag) => (tag === 'canvas' ? canvas : orig(tag)))
+    const many = { ...snap(), widgets: Array.from({ length: 24 }, (_, i) => ({ type: 'x', title: `K${i}`, tone: 'muted', toneLabel: '', state: 'ok',
+      error: '', stat: null, scope: [], lines: Array.from({ length: 40 }, (_, j) => `satır ${j}`), linesMore: 0, foot: '' })) }
+    expect(await X.exportSnapshotPng(many, tOf(EN))).toBe(true)
+    expect(canvas.width * canvas.height).toBeLessThanOrEqual(X.PNG_MAX_PIXELS)
+    expect(canvas.height).toBeGreaterThan(0)
+  })
+  it('tarayıcı boş blob verirse PNG_EMPTY ile reddedilir, indirme yok', async () => {
+    const canvas = { width: 0, height: 0, getContext: () => fakeCtx(), toBlob: (cb) => cb(null) }
+    const orig = document.createElement.bind(document)
+    vi.spyOn(document, 'createElement').mockImplementation((tag) => (tag === 'canvas' ? canvas : orig(tag)))
+    await expect(X.exportSnapshotPng(snap(), tOf(EN))).rejects.toThrow('PNG_EMPTY')
+    expect(dl.files).toEqual([])
+  })
   it('toBlob hiç yanıt vermezse süre dolunca reddedilir; bağlam yoksa hata', async () => {
     vi.useFakeTimers()
     const canvas = { getContext: () => fakeCtx(), toBlob: () => {} }

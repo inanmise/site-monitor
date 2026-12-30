@@ -34,6 +34,30 @@ public interface MydashMailSendRepository extends JpaRepository<MydashMailSend, 
     int finish(@Param("id") Long id, @Param("claimedAt") String claimedAt, @Param("status") String status,
                @Param("mail") String mail, @Param("at") String at);
 
+    /** {@link #finish} + gönderimin günlük satırı kimliği (kuyruktaki postanın sonucu sonradan buradan okunur). */
+    @Modifying
+    @Transactional
+    @Query("UPDATE MydashMailSend s SET s.status = :status, s.mailStatus = :mail, s.finishedAt = :at, s.mailLogId = :logId "
+            + "WHERE s.id = :id AND s.status = 'SENDING' AND s.claimedAt = :claimedAt")
+    int finishWithLog(@Param("id") Long id, @Param("claimedAt") String claimedAt, @Param("status") String status,
+                      @Param("mail") String mail, @Param("at") String at, @Param("logId") Long logId);
+
+    /** Posta sunucusu kuyruğuna alınmış, günlük satırı bilinen gönderimler (sınırlı). */
+    @Query("SELECT s FROM MydashMailSend s WHERE s.status = 'SENT' AND s.mailStatus LIKE 'QUEUED%' "
+            + "AND s.mailLogId IS NOT NULL ORDER BY s.id ASC")
+    List<MydashMailSend> findQueued(Pageable page);
+
+    /** Kuyruktaki postanın gerçek sonucunu yazar — yalnız okunan durum + posta durumu hâlâ yerindeyse. */
+    @Modifying
+    @Transactional
+    @Query("UPDATE MydashMailSend s SET s.status = :status, s.mailStatus = :mail "
+            + "WHERE s.id = :id AND s.status = :seenStatus AND s.mailStatus = :seenMail")
+    int settleQueued(@Param("id") Long id, @Param("seenStatus") String seenStatus, @Param("seenMail") String seenMail,
+                     @Param("status") String status, @Param("mail") String mail);
+
+    /** Kişinin verilen günden önceki son talebi (pasif hesap izinin her gün tekrarlanmaması için). */
+    Optional<MydashMailSend> findTopByUserIdAndSendDayLessThanOrderBySendDayDesc(Long userId, String sendDay);
+
     /** Yarıda kalmış talepler (gönderen pod durdu) — sınırlı. */
     List<MydashMailSend> findByStatusAndClaimedAtLessThanOrderByIdAsc(String status, String before, Pageable page);
 

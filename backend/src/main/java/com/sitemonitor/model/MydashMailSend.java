@@ -41,4 +41,18 @@ public class MydashMailSend {
 
     @Column(name = "created_at", length = 30)
     private String createdAt;
+
+    /**
+     * Talep anında yazılan e-posta konusu — yarıda kalan talep (UNKNOWN) izini bu konuyla eşleştirir: gönderen pod postayı
+     * gönderip günlüğe yazdıysa ikinci, çelişen bir iz yazılmaz. Boş = konu bilinmiyor (atlanan talepler).
+     */
+    @Column(name = "mail_subject", length = 255)
+    private String mailSubject;
+
+    /**
+     * Gönderimin {@code notification_logs} satırı. Posta sunucusu postayı kuyruğa aldıysa (SMTP 421, {@code QUEUED_RETRY})
+     * gerçek sonuç sonradan bu satıra yazılır; tik onu okuyup talebi sonuçlandırır. Boş = uzlaştırılamaz.
+     */
+    @Column(name = "mail_log_id")
+    private Long mailLogId;
 }

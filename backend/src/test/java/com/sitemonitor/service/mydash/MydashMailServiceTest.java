@@ -317,4 +317,82 @@ class MydashMailServiceTest {
         assertThat(mails.get()).isZero();
         verifyNoInteractions(builder);
     }
+
+    @Test
+    @DisplayName("statusOf: posta hizmetinin yanıtı talep durumuna eşlenir")
+    void statusOfTable() {
+        assertThat(MydashMailService.statusOf(null)).isEqualTo(MydashMailService.ST_FAILED);
+        assertThat(MydashMailService.statusOf("SENT")).isEqualTo(MydashMailService.ST_SENT);
+        assertThat(MydashMailService.statusOf("QUEUED_RETRY: 421")).isEqualTo(MydashMailService.ST_SENT);
+        assertThat(MydashMailService.statusOf("SKIPPED: x")).isEqualTo(MydashMailService.ST_SKIPPED);
+        assertThat(MydashMailService.statusOf("FAILED: x")).isEqualTo(MydashMailService.ST_FAILED);
+    }
+
+    @Test
+    @DisplayName("421 kuyruğu: günlük satırı sonuçlanınca talep de sonuçlanır; posta yeniden gönderilmez")
+    void queuedSettledFromLogRow() {
+        mailResult = "QUEUED_RETRY: 421";
+        MydashMailService pod = pod();
+        assertThat(pod.tick(NOW).sent()).isEqualTo(1);
+        MydashMailSend row = sends.findTopByUserIdOrderByIdDesc(10L).orElseThrow();
+        assertThat(row.getStatus()).isEqualTo(MydashMailService.ST_SENT);
+        assertThat(row.getMailLogId()).isNotNull();
+        pod.tick(NOW.plusSeconds(60));
+        assertThat(sends.findTopByUserIdOrderByIdDesc(10L).orElseThrow().getMailStatus()).startsWith("QUEUED");
+        NotificationLog log = logs.findById(row.getMailLogId()).orElseThrow();
+        log.setEmailStatus("FAILED: 550");
+        logs.saveAndFlush(log);
+        pod.tick(NOW.plusSeconds(120));
+        MydashMailSend settled = sends.findTopByUserIdOrderByIdDesc(10L).orElseThrow();
+        assertThat(settled.getStatus()).isEqualTo(MydashMailService.ST_FAILED);
+        assertThat(settled.getMailStatus()).isEqualTo("FAILED: 550");
+        assertThat(mails.get()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Yarım kalan SENDING: saklanan konuyla iz zaten varsa ikinci iz yazılmaz")
+    void staleWithTraceWritesNoSecondTrace() {
+        MydashMailSend s = new MydashMailSend();
+        s.setUserId(10L);
+        s.setSendDay("2026-12-25");
+        s.setStatus(MydashMailService.ST_SENDING);
+        s.setClaimedAt("2026-12-25T05:00:00");
+        s.setCreatedAt("2026-12-25T05:00:00");
+        s.setMailSubject("[Site Monitor] Sabah özeti — 25.12.2026");
+        sends.saveAndFlush(s);
+        NotificationLog prior = new NotificationLog();
+        prior.setAlertEventId(0L);
+        prior.setTrigger(MydashMailService.TRIGGER);
+        prior.setSubject("[Site Monitor] Sabah özeti — 25.12.2026");
+        prior.setSentAt("2026-12-25T05:00:30");
+        prior.setEmailStatus("SENT");
+        prior.setWebhookStatus("SKIPPED");
+        logs.saveAndFlush(prior);
+        assertThat(pod().tick(NOW).unknown()).isEqualTo(1);
+        assertThat(traces()).hasSize(1);
+        assertThat(mails.get()).isZero();
+    }
+
+    @Test
+    @DisplayName("Bakım bitti ama telafi sürüyor: talep yazmadan bekler")
+    void maintenanceHeldWaits() {
+        when(maintenance.notificationsHeld()).thenReturn(true);
+        MydashMailService.Counts c = pod().tick(NOW);
+        assertThat(c.waited()).isEqualTo(1);
+        assertThat(sends.findAll()).isEmpty();
+        assertThat(traces()).isEmpty();
+        assertThat(mails.get()).isZero();
+    }
+
+    @Test
+    @DisplayName("Pasif kullanıcı: ilk gün tek iz; sonraki iş günlerinde iz tekrarlanmaz")
+    void passiveConsecutiveDaysOneTrace() {
+        person(10L, false, "ayse@example.com", "tr");
+        MydashMailService pod = pod();
+        assertThat(pod.tick(NOW).skipped()).isEqualTo(1);
+        assertThat(traces()).hasSize(1);
+        pod.tick(Instant.parse("2026-12-28T05:30:00Z"));
+        assertThat(traces()).hasSize(1);
+        assertThat(mails.get()).isZero();
+    }
 }
