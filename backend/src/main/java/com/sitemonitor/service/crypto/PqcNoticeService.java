@@ -553,7 +553,9 @@ public class PqcNoticeService {
     /** Dönüş: bildirimi ulaşan takım sayısı. */
     int countdown(List<CertificateDto> rows, Instant now, String appUrl) {
         if (!countdownEnabled()) return 0;
-        long daysLeft = PqcNoticeRules.daysLeft(now);
+        // Paket K-D: kurum iç hedef tarihi (gelecekteyse) geri sayımın hedefi olur; geçmişse Chrome kural günü.
+        java.time.LocalDate internal = countdownInternalTarget(now);
+        long daysLeft = internal != null ? PqcNoticeRules.daysLeft(now, internal) : PqcNoticeRules.daysLeft(now);
         if (daysLeft <= 0) return 0;   // kural yürürlükte — geri sayım bitti
         Set<Integer> thresholds = PqcNoticeRules.parseLenient(safeString(KEY_COUNTDOWN_DAYS, PqcNoticeRules.DEFAULT_DAYS_CSV));
         Integer pick = pickThreshold(daysLeft, thresholds);
@@ -591,7 +593,7 @@ public class PqcNoticeService {
             Map<Integer, Map<String, Object>> ex = existing.getOrDefault(0L, Map.of());
             PqcNoticeRules.Countdown dec = PqcNoticeRules.decideCountdown(daysLeft, thresholds, ex.keySet());
             if (dec.send() != null && insertRow(0L, dec.send(), ST_SKIPPED, SKIP_NO_TEAM, daysLeft, teamless.size(), at, instance, at)) {
-                saveLog("-", List.of(), PqcNoticeMail.countdownSubject(null, daysLeft, teamless.size(), false), SKIP_NO_TEAM,
+                saveLog("-", List.of(), PqcNoticeMail.countdownSubject(null, daysLeft, teamless.size(), false, internal), SKIP_NO_TEAM,
                         TRIGGER_COUNTDOWN);
                 for (Integer c : dec.cover()) insertRow(0L, c, ST_COVERED, DETAIL_COVERED, daysLeft, teamless.size(), at, instance, at);
             }
@@ -633,14 +635,15 @@ public class PqcNoticeService {
             int total = certs.size();
             try {
                 d = sendToTeam(team, TRIGGER_COUNTDOWN,
-                        name -> PqcNoticeMail.countdownSubject(name, daysLeft, total, false),
-                        name -> PqcNoticeMail.countdown(name, daysLeft, threshold, mailRows, total, appUrl, false),
-                        PqcNoticeMail.countdownPush(daysLeft, total, false), PqcNoticeMail.countdownPush(daysLeft, total, true),
+                        name -> PqcNoticeMail.countdownSubject(name, daysLeft, total, false, internal),
+                        name -> PqcNoticeMail.countdown(name, daysLeft, threshold, mailRows, total, appUrl, false, internal),
+                        PqcNoticeMail.countdownPush(daysLeft, total, false, internal),
+                        PqcNoticeMail.countdownPush(daysLeft, total, true, internal),
                         daysLeft <= 14 ? "HIGH" : "WARNING", null,
                         "pqc-cd:" + team + ":" + threshold + (attempt > 1 ? ":r" + attempt : ""));
             } catch (RuntimeException ex2) {
                 log.warn("Kuantum geçişi geri sayım bildirimi takım {} için gönderilemedi: {}", team, ex2.toString());
-                saveLog("Takım #" + team, List.of(), PqcNoticeMail.countdownSubject(null, daysLeft, total, false),
+                saveLog("Takım #" + team, List.of(), PqcNoticeMail.countdownSubject(null, daysLeft, total, false, internal),
                         "FAILED: bildirim hazırlanamadı (" + ex2.getClass().getSimpleName() + ")", TRIGGER_COUNTDOWN);
                 d = Delivery.FAILED;
             }
@@ -655,6 +658,16 @@ public class PqcNoticeService {
         }
         if (delivered > 0) log.info("Kuantum geçişi geri sayım bildirimi: {} gün kaldı, {} takıma ulaştı", daysLeft, delivered);
         return delivered;
+    }
+
+    /**
+     * Geri sayımın hedefi olacak iç hedef: ayarlı ve BUGÜNDEN SONRA ise o gün, yoksa null (Chrome kural günü).
+     * Eşik satırları takım × eşik tekildir: hedef değişirse zaten sahiplenilmiş eşikler yeniden gönderilmez.
+     */
+    java.time.LocalDate countdownInternalTarget(Instant now) {
+        java.time.LocalDate internal = PqcTarget.internal(appSettings);
+        if (internal == null) return null;
+        return PqcNoticeRules.daysLeft(now, internal) > 0 ? internal : null;
     }
 
     /** {@code d ≤ t} olan en küçük eşik. */

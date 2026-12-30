@@ -115,7 +115,8 @@ function snapshotStale(anchorX, lastX) {
  */
 export function paceModel(series, { minDays = PACE_MIN_DAYS, windowDays = PACE_WINDOW_DAYS, live = null } = {}) {
   const rows = seriesRows(series).filter((r) => n(r.p?.CRITICAL) != null)
-  const deadlineX = dayIndex(series?.deadline)
+  // Paket K-D: iç hedef tarih tanımlıysa gereken çizgi / haftalık gereken / izdüşüm o güne göre (yoksa kural günü)
+  const deadlineX = dayIndex(series?.target_date || series?.deadline)
   if (rows.length === 0 || deadlineX == null) {
     return { state: 'collecting', since: series?.collecting_since || null, have: 0 }
   }

@@ -307,21 +307,24 @@ const newKey = () => `n${Date.now().toString(36)}${(subKeySeq++).toString(36)}`
 /** Satır (ya da yeni) → form. */
 export function toForm(item, defaults = {}) {
   const it = item || {}
+  // Önceden doldurma (yeni kayıt, Kuantum paket K-D): yalnız başlık / not / bağlantı / gün; sahip ve takım `defaults`'ta
+  const pre = !item && defaults.prefill && typeof defaults.prefill === 'object' ? defaults.prefill : null
+  const src = pre ? { title: pre.title, notes: pre.notes, url: pre.url, due_date: pre.due_date } : it
   return {
     owner_type: it.owner_type || defaults.owner_type || 'USER',
     team_id: it.team_id != null ? String(it.team_id) : (defaults.team_id != null ? String(defaults.team_id) : ''),
     list_id: it.list_id != null ? String(it.list_id) : (defaults.list_id != null ? String(defaults.list_id) : ''),
     new_list_name: '',
     new_list_color: DEFAULT_COLOR,
-    title: it.title || '',
-    notes: it.notes || '',
-    url: it.url || '',
+    title: src.title || '',
+    notes: src.notes || '',
+    url: src.url || '',
     flagged: it.flagged === true || (!item && defaults.flagged === true),
     priority: PRIORITIES.includes(it.priority) ? it.priority : 'NONE',
     tags: tagList(it.tags || []).join(', '),
-    due_at: dueAtOf(it, defaults.send_time),
+    due_at: dueAtOf(src, defaults.send_time),
     // Saatsiz kayıt (yalnız gün): bildirim genel gönderim saatinde gider; tarih düzenlense de saatsiz kalır
-    all_day: !!item && !!it.due_date && !it.due_time,
+    all_day: (!!item && !!it.due_date && !it.due_time) || (!!pre && !!pre.due_date),
     repeat_unit: REPEAT_UNITS.includes(it.repeat_unit) ? it.repeat_unit : 'NONE',
     repeat_every: String(it.repeat_every || 1),
     lead_days: (Array.isArray(it.lead_days) ? it.lead_days : (item ? [] : DEFAULT_LEADS)).join(', '),

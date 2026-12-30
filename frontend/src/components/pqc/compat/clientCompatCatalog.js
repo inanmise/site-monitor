@@ -5,7 +5,7 @@
 // zorundadır (kapı: clientCompatCatalog.test.js). Katalog değiştikçe COMPILED_AT güncellenir.
 
 /** Derlenme günü (yyyy-MM-dd) — sayfada gösterilir; bilgi bu günün bilgisidir. */
-export const COMPILED_AT = '2026-12-12'
+export const COMPILED_AT = '2026-12-26'
 
 /** Destek durumları (anahtarlar kalıcı; metin i18n `pqcc.st.<code>`). */
 export const SUPPORT = ['current', 'version', 'library', 'os', 'rare', 'none']
@@ -40,11 +40,15 @@ export const CLIENT_CATALOG = [
   {
     id: 'apple', category: 'os',
     name: { tr: 'Apple platformları (Safari, iOS, macOS uygulamaları)', en: 'Apple platforms (Safari, iOS, macOS apps)' },
-    tls13: 'current', pq: 'version', hello: 'depends',
+    tls13: 'current', pq: 'os', hello: 'depends',
     note: {
-      tr: 'Uygulamalar çoğunlukla sistemin TLS bileşenini kullanır; hibrit anahtar değişimi desteği işletim sistemi sürümüne bağlıdır — üreticinin güncel belgesine bakın.',
-      en: 'Apps usually use the system TLS component; hybrid key exchange support depends on the operating system version — check the vendor’s current documentation.',
+      tr: 'Apple’a göre iOS, iPadOS, macOS ve visionOS 26 sistem TLS bileşeni (URLSession, Network.framework) hibrit X25519MLKEM768 anahtar değişimini varsayılan olarak sunar; bu sürümlerde ClientHello büyüktür. Uygulamanın kendi TLS kütüphanesini kullanıp kullanmadığı ayrıca önemlidir. Safari adı belgede ayrıca geçmez — üreticinin güncel belgesine bakın.',
+      en: 'According to Apple, the system TLS component (URLSession, Network.framework) in iOS, iPadOS, macOS and visionOS 26 offers the hybrid X25519MLKEM768 key exchange by default, so the ClientHello is large on these versions. Whether an app uses its own TLS library also matters. Safari is not named separately in the document — check the vendor’s current documentation.',
     },
+    sources: [
+      'https://support.apple.com/en-us/122756',
+      'https://support.apple.com/en-au/guide/security/secc7c82e533/web',
+    ],
   },
   {
     id: 'android', category: 'os',

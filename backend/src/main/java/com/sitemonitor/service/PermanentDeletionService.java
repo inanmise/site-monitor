@@ -386,6 +386,9 @@ public class PermanentDeletionService {
             // Kuantum tedarikçi takibi (2026-12-12, paket G2): kaydın talep satırı AYNI işlemde (yetim kuralı yalnız yedek)
             count(rows, "pqc_vendor_requests",
                     jdbc.update("DELETE FROM pqc_vendor_requests WHERE inventory_id = ?", inv.getId()));
+            // Kuantum risk istisnası (2026-12-24, paket K-D): kaydın istisnası AYNI işlemde (yetim kuralı yalnız yedek)
+            count(rows, "pqc_exceptions",
+                    jdbc.update("DELETE FROM pqc_exceptions WHERE inventory_id = ?", inv.getId()));
             inventoryRepo.delete(inv);
             // HEMEN yazılır: Hibernate silmeyi işlem sonuna (güncellemelerden SONRA) bırakır — aynı işlemde bu adı alan
             // bir yeniden adlandırma ya da kayıt, DB'deki UNIQUE(domain) kısıtına eski satır hâlâ dururken çarpardı.

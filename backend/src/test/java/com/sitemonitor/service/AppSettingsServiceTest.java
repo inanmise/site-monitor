@@ -266,6 +266,22 @@ class AppSettingsServiceTest {
     }
 
     @Test
+    @org.junit.jupiter.api.DisplayName("K-D: iç hedef tarihi — gerçek gün, en çok 1 yıl geri, Chrome gününden sonra değil; boş kaldırır")
+    void pqcInternalTargetDate_validated() {
+        String key = com.sitemonitor.service.crypto.PqcTarget.KEY;
+        for (String bad : new String[]{"2027-02-30", "31.01.2027", "abc", "2027-03-16", "2020-01-01"}) {
+            assertThatThrownBy(() -> service.save(values(key, bad), "admin"))
+                    .isInstanceOfSatisfying(com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException.class,
+                            e -> assertThat(e.getFields()).containsKey("pqc_internal_target_date"));
+        }
+        assertThat(repo.findBySettingKey(key)).isEmpty();
+        service.save(values(key, "2027-03-15"), "admin");
+        assertThat(service.getString(key, "")).isEqualTo("2027-03-15");
+        service.save(values(key, ""), "admin");
+        assertThat(com.sitemonitor.service.crypto.PqcTarget.internal(service)).isNull();
+    }
+
+    @Test
     @DisplayName("Nabız izleme (2026-11-26): tam sayı ayarları aralık dışında 400 (alan = tam anahtar), sınır değerler kaydedilir")
     void heartbeatRanges() {
         record R(String key, int min, int max) {}

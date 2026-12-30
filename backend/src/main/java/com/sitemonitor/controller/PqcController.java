@@ -94,6 +94,16 @@ public class PqcController {
     @Autowired(required = false)
     private com.sitemonitor.service.crypto.PqcLevelChangeService levelChangeService;
 
+    /**
+     * Paket K-D: seri yanıtlarına etkin hedef gün ({@code target_date}; iç hedef yoksa Chrome kural günü) ve iç hedefin
+     * kendisi ({@code internal_target_date}, null = ayar yok). Hız kartı gereken çizgiyi bu güne çizer.
+     */
+    void putTarget(Map<String, Object> data) {
+        LocalDate internal = com.sitemonitor.service.crypto.PqcTarget.internal(appSettings);
+        data.put("internal_target_date", internal == null ? null : internal.toString());
+        data.put("target_date", (internal == null ? com.sitemonitor.service.crypto.PqcOverviewService.DEADLINE : internal).toString());
+    }
+
     /** Takım hedefi (0–100): ayar okunamazsa / aralık dışıysa varsayılan. */
     int teamTarget() {
         if (appSettings == null) return com.sitemonitor.service.crypto.PqcTeamScore.DEFAULT_TARGET;
@@ -120,10 +130,79 @@ public class PqcController {
         data.put("catalog", ChromeRootStore.catalogStatus(LocalDate.now(ORG_ZONE)));
         // Takım hazırlık hedefi (paket F2): canlı ayar, bellekte saklanmaz; hedef tarih kural günü
         data.put("team_target", teamTarget());
-        data.put("team_target_date", com.sitemonitor.service.crypto.PqcOverviewService.DEADLINE.toString());
+        // Paket K-D: iç hedef tarih (ayar; boş = Chrome kural günü) — canlı okunur, bellekte saklanmaz. Takım hedefi,
+        // geri sayım, hız ve takım hızı ETKİN hedefi kullanır; sayfa iki tarihi de gösterir.
+        LocalDate today = LocalDate.now(ORG_ZONE);
+        LocalDate internal = com.sitemonitor.service.crypto.PqcTarget.internal(appSettings);
+        LocalDate target = internal == null ? com.sitemonitor.service.crypto.PqcOverviewService.DEADLINE : internal;
+        data.put("internal_target_date", internal == null ? null : internal.toString());
+        data.put("target_date", target.toString());
+        data.put("target_days_left", java.time.temporal.ChronoUnit.DAYS.between(today, target));
+        data.put("team_target_date", target.toString());
+        data.put("team_pace", teamPace(data.get("by_team"), target));
         // Paket G3: takım sıralamasında 30 gün önceye göre değişim (yalnız bu yanıtın takım satırları — sızıntı yok)
         data.put("team_baseline", teamBaseline(data.get("by_team")));
         return ResponseEntity.ok(Map.of("success", true, "data", data));
+    }
+
+    /**
+     * Etkin hedef gün (paket K-D): sertifika penceresinin "Hatırlatma oluştur" düğmesi bitiş gününü buradan hesaplar
+     * (iç hedef − 30 gün). Kapı özetle aynı; ayar okunur, sorgu yok, denetim kaydı yok.
+     */
+    @GetMapping("/target")
+    public ResponseEntity<Map<String, Object>> target(HttpSession session) {
+        permissionService.require(session, "inventory.list", "view");
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("deadline", com.sitemonitor.service.crypto.PqcOverviewService.DEADLINE.toString());
+        putTarget(data);
+        data.put("today", LocalDate.now(ORG_ZONE).toString());
+        return ResponseEntity.ok(Map.of("success", true, "data", data));
+    }
+
+    /**
+     * {@code team_pace} (paket K-D): yalnız bu yanıtın {@code by_team} takımları (sızıntı yok) — anahtar {@code "<id>"},
+     * takımsız {@code "none"}; değer {@link com.sitemonitor.service.crypto.PqcTeamPace#of}. Günlük seri okunamazsa
+     * {@code status: unavailable} (ekran "bilinmiyor" der, asla yeşil).
+     */
+    Map<String, Object> teamPace(Object byTeam, LocalDate target) {
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("min_days", com.sitemonitor.service.crypto.PqcTeamPace.MIN_DAYS);
+        out.put("window_days", com.sitemonitor.service.crypto.PqcTeamPace.WINDOW_DAYS);
+        if (dailyService == null) {
+            out.put("status", "unavailable");
+            return out;
+        }
+        PqcDailyService.TeamHistory history;
+        try {
+            history = dailyService.teamCriticalHistory();
+        } catch (RuntimeException e) {
+            log.warn("Kuantum takım hızı okunamadı: {}", e.getClass().getSimpleName());
+            out.put("status", "unavailable");
+            return out;
+        }
+        if (history == null) {
+            out.put("status", "unavailable");
+            return out;
+        }
+        Map<String, Object> teams = new java.util.LinkedHashMap<>();
+        if (byTeam instanceof List<?> rows) {
+            for (Object o : rows) {
+                if (!(o instanceof Map<?, ?> row)) continue;
+                Object id = row.get("team_id");
+                long key = id instanceof Number n ? n.longValue() : PqcDailyService.TEAMLESS_KEY;
+                Integer live = null;
+                Integer unknown = null;
+                if (row.get("levels") instanceof Map<?, ?> lv) {
+                    live = lv.get(com.sitemonitor.service.crypto.PqcReadiness.CRITICAL) instanceof Number n ? n.intValue() : null;
+                    unknown = lv.get(com.sitemonitor.service.crypto.PqcReadiness.UNKNOWN) instanceof Number n ? n.intValue() : null;
+                }
+                teams.put(id == null ? "none" : String.valueOf(id), com.sitemonitor.service.crypto.PqcTeamPace.of(
+                        history.pointsOf(key), live, unknown, history.today(), target));
+            }
+        }
+        out.put("status", "ok");
+        out.put("teams", teams);
+        return out;
     }
 
     /**
@@ -198,11 +277,13 @@ public class PqcController {
             data.put("scope", all ? "all" : "mine");
             data.put("team", key == com.sitemonitor.service.crypto.PqcDailyService.TEAMLESS_KEY ? "none" : String.valueOf(key));
             data.put("team_target", teamTarget());
+            putTarget(data);
             return ResponseEntity.ok(Map.of("success", true, "data", data));
         }
         Map<String, Object> data = new java.util.LinkedHashMap<>(dailyService.series(teams, days));
         data.put("scope", all ? "all" : "mine");
         data.put("team_target", teamTarget());
+        putTarget(data);
         return ResponseEntity.ok(Map.of("success", true, "data", data));
     }
 
@@ -261,6 +342,7 @@ public class PqcController {
         data.put("today", raw.get("today"));
         data.put("deadline", com.sitemonitor.service.crypto.PqcOverviewService.DEADLINE.toString());
         data.put("team_target", teamTarget());
+        putTarget(data);
         data.put("teams", out);
         data.put("teams_total", total);
         data.put("truncated", total > keys.size());

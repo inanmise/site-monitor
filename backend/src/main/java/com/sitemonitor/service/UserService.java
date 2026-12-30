@@ -158,6 +158,15 @@ public class UserService {
         this.pqcVendors = s;
     }
 
+    /** Kuantum risk istisnaları (2026-12-24, paket K-D): takım silinince AYNI işlemde silinir (kayıt başka takıma geçtiyse korunur). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.sitemonitor.service.crypto.PqcExceptionService pqcExceptions;
+
+    void setPqcExceptions(com.sitemonitor.service.crypto.PqcExceptionService s) {
+        this.pqcExceptions = s;
+    }
+
     /**
      * Nöbet rutinleri (2026-11-26): kullanıcı silinince devralma satırları silinir (ad anlık görüntüleri kalır). Silme bu
      * işlem ONAYLANDIKTAN sonra kendi işleminde koşar — hatası kullanıcı silmesini geri aldırmaz. Alan enjeksiyonu +
@@ -1122,6 +1131,7 @@ public class UserService {
         if (alertForwards != null) alertForwards.deleteForTeam(id);   // sahibi ya da alıcısı bu takım olan alarm iletimleri
         if (pqcWatch != null) pqcWatch.deleteForTeam(id);   // takımın tedarikçi izleme listesi
         if (pqcVendors != null) pqcVendors.deleteForTeam(id);   // takımın kuantum tedarikçi takibi talepleri
+        if (pqcExceptions != null) pqcExceptions.deleteForTeam(id);   // takımın kuantum risk istisnaları
         teamRepo.deleteById(id);
     }
 

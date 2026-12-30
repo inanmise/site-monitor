@@ -73,6 +73,12 @@ public class PqcOverviewService {
     /** {@code certificate_checks} saklama günü — geçmişin kaç günü kapsadığı (yoksa politika varsayılanı). */
     @Autowired(required = false)
     RetentionService retentionService;
+    /**
+     * Paket K-D: kabul edilmiş risk kaydı ({@code pqc_exceptions}). Yoksa (elle kurulan testler) kabul edilmiş risk
+     * blokları HİÇ yazılmaz ve yol haritasının {@code accepted} sayıları bilinmiyor ({@code null}).
+     */
+    @Autowired(required = false)
+    PqcExceptionService exceptionService;
 
     @Value("${site.monitor.pqc.overview-cache-ms:30000}")
     long cacheMs = 30_000L;
@@ -86,11 +92,17 @@ public class PqcOverviewService {
         long ttl = fresh && cacheMs > 0 ? Math.min(cacheMs, FRESH_MIN_MS) : cacheMs;
         Map<String, Object> m = memo.get(TtlMemo.scopeKey(teamIds == null, teamIds), ttl, false,
                 () -> build(certService.getAllLatestForTeams(teamIds), Instant.now(), certService.renewalPlansOrNull(), true,
-                        history()),
-                // Okunamayan bölümlü (plan / yenileme geçmişi okunamadı) yanıt belleğe alınmaz — bir okuma hatası 30 sn
-                // herkese yansımasın.
-                v -> "unavailable".equals(v.get("renewal_plans")) || historyUnavailable(v) ? 0L : Long.MAX_VALUE);
+                        history(), exceptionService == null ? null : exceptionService.snapshot()),
+                // Okunamayan bölümlü (plan / yenileme geçmişi / istisna kaydı okunamadı) yanıt belleğe alınmaz — bir okuma
+                // hatası 30 sn herkese yansımasın.
+                v -> "unavailable".equals(v.get("renewal_plans")) || historyUnavailable(v)
+                        || Boolean.TRUE.equals(v.get("exceptions_unavailable")) ? 0L : Long.MAX_VALUE);
         return m == null ? null : new LinkedHashMap<>(m);
+    }
+
+    /** Paket K-D: istisna kaydı değişti — bu pod'un özet belleği atılır (diğer pod'lar en çok {@code cacheMs} sonra). */
+    public void invalidate() {
+        memo.clear();
     }
 
     /**
@@ -212,6 +224,21 @@ public class PqcOverviewService {
      */
     public static Map<String, Object> build(List<CertificateDto> rows, Instant now, Map<String, String[]> plans,
                                             boolean includePlans, PqcRenewalInsights.History history) {
+        return build(rows, now, plans, includePlans, history, null);
+    }
+
+    /**
+     * Saf hesap, kabul edilmiş risk kaydıyla (paket K-D): {@code exceptions} null = kayıt servisi yok → kabul edilmiş risk
+     * blokları HİÇ yazılmaz; okunamadı ({@code ok == false}) → {@code exceptions_unavailable: true}, sayılar bilinmiyor.
+     *
+     * <p>Kural: {@code levels} ve dağılımlar ÖLÇÜLDÜĞÜ GİBİ kalır (Tüm Sertifikalar tablosunun {@code c_pq} sayısına eşit);
+     * bitmemiş istisnası olan ve seviyesi READY olmayan satır ({@link #acceptedLevel}) {@code accepted_risk}'te AYRI sayılır,
+     * {@code levels_open}'dan ve eylem listelerinden ({@code top}, {@code top_by_priority}, {@code top_total}) düşer; süresi
+     * dolmuş istisna normal sayıma döner ve satır {@code exception.expired} taşır.
+     */
+    public static Map<String, Object> build(List<CertificateDto> rows, Instant now, Map<String, String[]> plans,
+                                            boolean includePlans, PqcRenewalInsights.History history,
+                                            PqcExceptionService.Snapshot exceptions) {
         List<CertificateDto> list = rows == null ? List.of() : rows;
         LocalDate today = now.atZone(ORG_ZONE).toLocalDate();
 
@@ -255,12 +282,34 @@ public class PqcOverviewService {
         List<CertificateDto> helloFailed = new ArrayList<>();
         // Derin ölçüm dağılımı (paket K-A): grup matrisi, taslak grup, HelloRetryRequest ve düğümler — yalnız ağ satırları.
         DeepTally deepTally = new DeepTally();
+        // Yol haritası (paket K-D): kilometre taşı başına etkilenen sayısı — AYNI geçişte, ek sorgu yok
+        PqcTimeline.Tally tally = new PqcTimeline.Tally();
+        boolean excKnown = exceptions != null && exceptions.ok();
+        Map<String, Integer> openLevels = zeroMap(PqcReadiness.LEVELS);
+        Map<String, Integer> acceptedLevels = zeroMap(PqcReadiness.LEVELS);
+        List<Object[]> acceptedRows = new ArrayList<>();   // [dto, info]
+        int excExpired = 0, excNoLongerNeeded = 0;
+        Map<CertificateDto, PqcExceptionService.Info> expiredExc = new java.util.IdentityHashMap<>();
 
         for (CertificateDto c : list) {
             if (c == null) continue;
             String raw = c.getPqcLevel();   // List.of#contains(null) NPE atar
             String level = raw != null && PqcReadiness.LEVELS.contains(raw) ? raw : PqcReadiness.UNKNOWN;
             levels.merge(level, 1, Integer::sum);
+            PqcExceptionService.Info exc = excKnown ? exceptions.of(c.getDomain()) : null;
+            boolean accepted = exc != null && !exc.expired() && acceptedLevel(level);
+            if (exc != null && !exc.expired() && !acceptedLevel(level)) excNoLongerNeeded++;
+            if (exc != null && exc.expired()) {
+                excExpired++;
+                expiredExc.put(c, exc);
+            }
+            if (accepted) {
+                acceptedLevels.merge(level, 1, Integer::sum);
+                acceptedRows.add(new Object[] {c, exc});
+            } else {
+                openLevels.merge(level, 1, Integer::sum);
+            }
+            tally.add(c, accepted);
             if (c.getPqcReasons() != null) {
                 for (String r : c.getPqcReasons()) if (r != null && reasons.containsKey(r)) reasons.merge(r, 1, Integer::sum);
             }
@@ -310,6 +359,7 @@ public class PqcOverviewService {
             });
             if (tr.get("team_name") == null && c.getTeamName() != null) tr.put("team_name", c.getTeamName());
             bump(tr, level);
+            if (excKnown) tr.merge("accepted", accepted ? 1 : 0, (a, b) -> (Integer) a + (Integer) b);
             PqcPriority.Result pr = PqcPriority.of(level, c.getPqcReasons(), c.getDataSensitivity(), c.getTier());
             tr.putIfAbsent("hndl_at_risk", 0);
             if (pr.exposed()) hndlExposed++;
@@ -328,7 +378,8 @@ public class PqcOverviewService {
             bump(tierRow, level);
             if (PqcReadiness.CRITICAL.equals(level) || PqcReadiness.RISK.equals(level)
                     || PqcReadiness.PARTIAL.equals(level)) {
-                actionable.add(c);
+                // Kabul edilmiş risk eylem listesine girmez (paket K-D); hassasiyet dağılımı ölçüldüğü gibi kalır
+                if (!accepted) actionable.add(c);
                 prio.put(c, pr);
                 String sk = c.getDataSensitivity() != null && sensCounts.containsKey(c.getDataSensitivity())
                         ? c.getDataSensitivity() : "UNKNOWN";
@@ -355,7 +406,8 @@ public class PqcOverviewService {
         Map<CertificateDto, PqcRenewalTrap.Verdict> traps = PqcRenewalInsights.verdicts(list, history);
         Map<CertificateDto, Map<String, Object>> rowMaps = new java.util.IdentityHashMap<>();
         java.util.function.Function<CertificateDto, Map<String, Object>> rowOf = c -> rowMaps.computeIfAbsent(c,
-                k -> topRow(k, prio.get(k), includePlans ? plans : null, traps.get(k), today));
+                k -> withException(topRow(k, prio.get(k), includePlans ? plans : null, traps.get(k), today),
+                        expiredExc.get(k)));
         List<Map<String, Object>> top = new ArrayList<>();
         for (CertificateDto c : actionable) {
             if (top.size() >= TOP_LIMIT) break;
@@ -437,9 +489,20 @@ public class PqcOverviewService {
         out.put("pq_groups", deepTally.summary());
         // Paket K-C: sabitlenmiş (pinning) ve P-256 kuralından etkilenen kayıtlar — geçmiş istemez
         out.put("pinned_affected", PqcRenewalInsights.pinnedSummary(list));
+        // Ömür özeti yol haritasının ömür satırlarını da besler (geçerlilik tabanlı; geçmiş yoksa yalnız blok yazılmaz)
+        Map<String, Object> lifetimeBlock = PqcRenewalInsights.lifetimeSummary(list, history, now);
         if (history != null) {
             out.put("renewal_trap", PqcRenewalInsights.trapSummary(list, traps, history, today));
-            out.put("lifetime", PqcRenewalInsights.lifetimeSummary(list, history, now));
+            out.put("lifetime", lifetimeBlock);
+        }
+        out.put("timeline", tally.toMap(today, lifetimeBlock, excKnown));
+        if (exceptions != null) {
+            if (!excKnown) {
+                out.put("exceptions_unavailable", true);
+            } else {
+                out.put("levels_open", openLevels);
+                out.put("accepted_risk", acceptedSummary(acceptedLevels, acceptedRows, excExpired, excNoLongerNeeded, today));
+            }
         }
         // Takım hazırlık puanı (paket F2): kurum / kapsam puanı — aynı tanım (PqcTeamScore)
         PqcTeamScore.Score org = PqcTeamScore.of(levels);
@@ -517,6 +580,63 @@ public class PqcOverviewService {
         }
         if (PqcRenewalInsights.pinnedAffected(c)) m.put("ssl_pinned_affected", true);
         return m;
+    }
+
+    /** Kabul edilmiş riskin uygulandığı seviye: READY dışı her seviye (hazır olan kaydın istisnası artık gerekmez). */
+    static boolean acceptedLevel(String level) {
+        return !PqcReadiness.READY.equals(level);
+    }
+
+    /** Süresi dolmuş istisnası olan satıra {@code exception} bilgisi (kişi adı, bitiş günü) eklenir. */
+    static Map<String, Object> withException(Map<String, Object> row, PqcExceptionService.Info exc) {
+        if (exc == null || !exc.expired()) return row;
+        Map<String, Object> e = new LinkedHashMap<>();
+        e.put("expired", true);
+        e.put("end_date", exc.endDate());
+        e.put("owner_name", exc.ownerName());
+        row.put("exception", e);
+        return row;
+    }
+
+    /** Kabul edilmiş risk bloğu: seviye dağılımı (ölçülen seviyeyle), bitişi en yakından ilk {@link #LIST_LIMIT} kayıt. */
+    static Map<String, Object> acceptedSummary(Map<String, Integer> byLevel, List<Object[]> rows, int expired,
+                                               int noLongerNeeded, LocalDate today) {
+        rows.sort(Comparator
+                .comparing((Object[] r) -> ((PqcExceptionService.Info) r[1]).endDate() == null ? ""
+                        : ((PqcExceptionService.Info) r[1]).endDate())
+                .thenComparing(r -> ((CertificateDto) r[0]).getDomain() == null ? "" : ((CertificateDto) r[0]).getDomain()));
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Object[] r : rows) {
+            if (items.size() >= LIST_LIMIT) break;
+            CertificateDto c = (CertificateDto) r[0];
+            PqcExceptionService.Info e = (PqcExceptionService.Info) r[1];
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("inventory_id", e.inventoryId());
+            m.put("domain", c.getDomain());
+            m.put("port", c.getPort());
+            m.put("level", c.getPqcLevel());
+            m.put("team_id", c.getTeamId());
+            m.put("team_name", c.getTeamName());
+            m.put("end_date", e.endDate());
+            Long days = null;
+            try {
+                if (e.endDate() != null) days = ChronoUnit.DAYS.between(today, LocalDate.parse(e.endDate()));
+            } catch (java.time.format.DateTimeParseException ignored) {
+                // okunamayan gün → bilinmiyor
+            }
+            m.put("days_left", days);
+            m.put("owner_name", e.ownerName());
+            m.put("owner_active", e.ownerActive());
+            items.add(m);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("count", rows.size());
+        out.put("by_level", byLevel);
+        out.put("expired", expired);
+        out.put("no_longer_needed", noLongerNeeded);
+        out.put("items", items);
+        out.put("items_total", rows.size());
+        return out;
     }
 
     /** Yüklenen (elle) sertifika mı: ölçüm yolu {@code upload} ya da envanter kaynağı {@code MANUAL}. */

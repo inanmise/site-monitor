@@ -1378,6 +1378,18 @@ export const api = {
       request(scope === 'all' ? '/pqc/vendors?scope=all' : '/pqc/vendors', { withStatus: true, timeoutMs: 20000, ...opts }),
     vendorSave: (inventoryId, body) => request(`/pqc/vendors/${encodeURIComponent(inventoryId)}`,
       { method: 'PUT', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 20000 }),
+    // Paket K-D (2026-12-24): etkin hedef gün (iç hedef yoksa Chrome kural günü). Eski pod 404 / 405 döner.
+    target: (opts = {}) => request('/pqc/target', { withStatus: true, timeoutMs: 15000, ...opts }),
+    // Paket K-D (2026-12-24): kabul edilmiş risk / istisna kaydı. Eski pod 404 / 405 döner ("bu sürümde yok").
+    exceptions: ({ scope = 'mine' } = {}, opts = {}) =>
+      request(scope === 'all' ? '/pqc/exceptions?scope=all' : '/pqc/exceptions', { withStatus: true, timeoutMs: 20000, ...opts }),
+    exceptionCreate: (body) => request('/pqc/exceptions',
+      { method: 'POST', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 20000 }),
+    exceptionSave: (inventoryId, body) => request(`/pqc/exceptions/${encodeURIComponent(inventoryId)}`,
+      { method: 'PUT', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 20000 }),
+    exceptionDelete: (inventoryId, version) =>
+      request(`/pqc/exceptions/${encodeURIComponent(inventoryId)}?version=${encodeURIComponent(version ?? '')}`,
+        { method: 'DELETE', withStatus: true, timeoutMs: 20000 }),
   },
   cryptoInventory: {
     get: (fresh = false) => request(fresh === true ? '/crypto-inventory?fresh=1' : '/crypto-inventory'),

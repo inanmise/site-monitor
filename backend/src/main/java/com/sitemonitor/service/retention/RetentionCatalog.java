@@ -818,6 +818,11 @@ public final class RetentionCatalog {
                 DataClass.OPERATIONAL,
                 "Kuantum tedarikçi takibi (2026-12-12, paket G2): envanter kaydı silinmiş talep satırı. Kalıcı silme satırı aynı "
                 + "işlemde siler; bu kural yalnız yarıda kalan / eski sürüm silmelerinin yedeği."),
+        orphan("pqc-exceptions-orphan", "pqc_exceptions",
+                "NOT EXISTS (SELECT 1 FROM certificate_inventory i WHERE i.id = pqc_exceptions.inventory_id)",
+                DataClass.OPERATIONAL,
+                "Kuantum risk istisnaları (2026-12-24, paket K-D): envanter kaydı silinmiş istisna satırı. Kalıcı silme ve takım "
+                + "silme satırı aynı işlemde siler; bu kural yalnız yarıda kalan / eski sürüm silmelerinin yedeği."),
         info("spring-session", "spring_session", Mode.EXTERNAL, DataClass.PERSONAL,
                 "Spring Session JDBC deposu — Spring'in kendi dakikalık cleanup job'ı süresi dolan oturumları siler "
                 + "(spring.session.timeout=24h). Bu uygulama dokunmaz."),

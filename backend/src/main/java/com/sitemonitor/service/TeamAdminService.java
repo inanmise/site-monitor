@@ -175,6 +175,13 @@ public class TeamAdminService {
 
     void setPqcVendors(com.sitemonitor.service.crypto.PqcVendorService s) { this.pqcVendors = s; }
 
+    /** Kuantum risk istisnaları (2026-12-24, paket K-D): etki önizlemesinde BİLGİ; "Taşı" istisnaların takımını hedefe geçirir. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.sitemonitor.service.crypto.PqcExceptionService pqcExceptions;
+
+    void setPqcExceptions(com.sitemonitor.service.crypto.PqcExceptionService s) { this.pqcExceptions = s; }
+
     /**
      * Takım adresi yalnız pasif hesaplara mı ait (2026-11-13 hata taraması, kapsam panosu): gönderim süzgeci böyle adresi
      * düşürür — takım adresi "var" diye ulaşım yeşil görünmesin. Alan enjeksiyonu: yokken alan {@code null} (bilinmiyor).
@@ -402,6 +409,14 @@ public class TeamAdminService {
                 out.put("pqc_vendor_requests", pqcVendors.countForTeam(teamId));
             } catch (RuntimeException e) {
                 org.slf4j.LoggerFactory.getLogger(TeamAdminService.class).warn("Takımın tedarikçi talepleri sayılamadı: {}", e.toString());
+            }
+        }
+        // Kuantum risk istisnaları (2026-12-24, paket K-D): BİLGİ — envanter kaydına bağlıdır; "Taşı" taşır, silme siler.
+        if (pqcExceptions != null) {
+            try {
+                out.put("pqc_exceptions", pqcExceptions.countForTeam(teamId));
+            } catch (RuntimeException e) {
+                org.slf4j.LoggerFactory.getLogger(TeamAdminService.class).warn("Takımın risk istisnaları sayılamadı: {}", e.toString());
             }
         }
         // AÇIK alarm da bağlı kayıttır (2026-09-28, Y1): damgası bu takımda kalan açık alarmın yeniden uyarısı,
@@ -639,6 +654,7 @@ public class TeamAdminService {
             }
         }
         if (pqcVendors != null) moved.put("pqc_vendor_requests", pqcVendors.moveTeam(from, to));
+        if (pqcExceptions != null) moved.put("pqc_exceptions", pqcExceptions.moveTeam(from, to));
         if (alertForwards != null) {
             com.sitemonitor.service.forward.AlertForwardService.Moved fw = alertForwards.moveTeam(from, to);
             moved.put("alert_forwards", fw.moved());

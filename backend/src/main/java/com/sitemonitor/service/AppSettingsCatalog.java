@@ -523,6 +523,8 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.pqc.recovery-notice",            "pqc", Type.BOOL),
         // Kuantum geçişi paket F2 (2026-12-12): takım hazırlık puanı hedefi (0–100, kayıtta katı; hedef tarih kural günü).
         new Setting("site.monitor.pqc.team-target",                "pqc", Type.INT),
+        // Kuantum geçişi paket K-D (2026-12-24): kurum iç hedef tarihi (yyyy-MM-dd, boş = Chrome kural günü). PqcTarget.
+        new Setting("site.monitor.pqc.internal-target-date",       "pqc", Type.STRING),
         // Kuantum geçişi paket K-A (2026-12-24): derin PQ ölçümü (grup matrisi günde bir; IP başına düğüm sondası isteğe bağlı).
         new Setting("site.monitor.pqc.deep.enabled",               "pqc", Type.BOOL),
         new Setting("site.monitor.pqc.deep.nodes",                 "pqc", Type.BOOL),
@@ -826,6 +828,8 @@ public final class AppSettingsCatalog {
         "site.monitor.pqc.recovery-notice",
         // Takım hazırlık puanı hedefi (paket F2): bütün takımların karşılaştırıldığı kurum hedefi
         "site.monitor.pqc.team-target",
+        // Kurum iç hedef tarihi (paket K-D): bütün takımların geri sayımı ve hızı bu güne göre — kurum geneli karar
+        "site.monitor.pqc.internal-target-date",
         // Derin PQ ölçümü (paket K-A): bütün uçlara giden ek TLS denemeleri — kurum geneli karar
         "site.monitor.pqc.deep.enabled",
         "site.monitor.pqc.deep.nodes",

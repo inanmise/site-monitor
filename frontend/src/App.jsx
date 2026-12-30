@@ -2851,7 +2851,7 @@ export default function App() {
             {tab === 'executive' && (systemRole === 'ADMIN' || systemRole === 'AUDIT') && <ExecutiveSummaryPage globalAdmin={globalAdmin} />}
             {tab === 'channelreports' && <TechErrorReportsPage />}
             {tab === 'reminders' && <RemindersPage />}
-            {tab === 'quantum' && <PqcPage writeTeams={writeTeams}
+            {tab === 'quantum' && <PqcPage writeTeams={writeTeams} globalAdmin={globalAdmin}
             canPlanRow={(row) => canPlanCert({ team_id: row?.team_id, domain: row?.domain })} />}
             {tab === 'oncallroutines' && <OnCallRoutinesPage meName={displayNameOf(profile, user)} managerPanel={systemRole === 'ADMIN' || systemRole === 'AUDIT'} />}
             {tab === 'http'     && <HttpMonitorPage systemRole={systemRole} teamId={teamId} teamName={teamName} myTeams={writeTeams} globalAdmin={globalAdmin} />}
