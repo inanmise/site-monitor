@@ -14,6 +14,7 @@
  */
 
 import { qualityWire } from './quality/taskQualityModel.js'
+import { taskMonitorOf } from './monitorEvidenceModel.js'
 
 const MAX_URL = 2000
 /** Kalite alanlarının (paket A) farkta adı geçen parçaları — sıra sabit. */
@@ -113,7 +114,7 @@ function emptyDiff() {
     sections: { added: [], removed: [], renamed: [], moved: [], window: [] },
     tasks: {
       added: [], removed: [], renamed: [], moved: [], frequency: [], required: [], active: [], description: [],
-      window: [], links: [], signals: [], contacts: [], quality: [], shift: [], assignee: [],
+      window: [], links: [], signals: [], contacts: [], quality: [], shift: [], assignee: [], monitor: [],
     },
     shifts: { added: [], removed: [], renamed: [], time: [] },
     count: 0,
@@ -266,6 +267,10 @@ export function diffTemplates(prev, next, { names = null } = {}) {
       const nq = qualityWire(t)
       const parts = QUALITY_PARTS.filter((k) => !sameJson(pq[k] ?? null, nq[k] ?? null))
       if (parts.length) d.tasks.quality.push({ id: t.id, title, parts })
+      // N-B: bağlı izleme (tür + kimlik + otomatik tamamlama; ad yok — sürüm geçmişi takımın herkesine açık)
+      const pm = taskMonitorOf(p)
+      const nm = taskMonitorOf(t)
+      if (!sameJson(pm, nm)) d.tasks.monitor.push({ id: t.id, title, from: pm, to: nm })
     }
   }
   for (const [id, { task, sectionId }] of pTasks) {

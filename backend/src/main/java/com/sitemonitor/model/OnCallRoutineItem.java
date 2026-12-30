@@ -156,6 +156,17 @@ public class OnCallRoutineItem {
     @Column(name = "assignee_name", length = 200)
     private String assigneeName;
 
+    /**
+     * Görevin bağlı izlemesinden alınan kanıt (2026-12-25, N-B): {@code {monitor_type, monitor_id, checked_at, status,
+     * summary, …}}. Yalnız hedefli UPDATE'ler yazar (sürüm artmaz); satır verisi asla içermez.
+     */
+    @Column(name = "evidence_json", columnDefinition = "TEXT")
+    private String evidenceJson;
+
+    /** Tik anındaki sinyal değerleri {@code {"<anahtar>": {"value": n}|{"unknown": true}}} (2026-12-25, N-B). */
+    @Column(name = "signals_json", columnDefinition = "TEXT")
+    private String signalsJson;
+
     @Column(nullable = false)
     private Integer version = 0;
 

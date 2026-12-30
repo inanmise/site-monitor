@@ -415,6 +415,13 @@ public class OnCallRoutineStatsService {
                     if (steps != null && !steps.isEmpty()) m.put("steps_done", steps.size());
                 }
             }
+            // N-B (2026-12-25): izleme kanıtı ve tik anı sayaçları — yalnız varsa; okuyanın izinlerine göre gizlenir
+            if (r.length > 18) {
+                Map<String, Object> ev = OnCallRoutineEvidence.exportView((String) r[17], p.links()::allows);
+                if (ev != null) m.put("evidence", ev);
+                List<Map<String, Object>> sig = OnCallRoutineEvidence.signalsWire((String) r[18], p.links()::allows);
+                if (sig != null) m.put("signals_at_tick", sig);
+            }
             items.add(m);
         }
         out.put("items", items);

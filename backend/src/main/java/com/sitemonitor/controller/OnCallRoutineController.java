@@ -13,6 +13,7 @@ import com.sitemonitor.service.SystemMaintenanceService;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineCalendar.Period;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineCodes;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineErrors;
+import com.sitemonitor.service.oncallroutine.OnCallRoutineEvidence;
 import com.sitemonitor.service.oncallroutine.OnCallRoutinePlan.Row;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineQuality;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineSampleTemplate;
@@ -132,6 +133,9 @@ public class OnCallRoutineController {
     /** Sorun ↔ izleme / alarm bağı (2026-12-11, paket B) — yoksa bağ uçları 503. */
     @Autowired(required = false)
     private com.sitemonitor.service.oncallroutine.OnCallRoutineProblemLinks problemLinks;
+    /** Görevden "Şimdi kontrol et" (N-B) — izlemenin kendi tetik ucu + kanıt okuması; yoksa uç 500 (dilim testleri). */
+    @Autowired(required = false)
+    private OnCallRoutineMonitorChecks monitorChecks;
     /** 7/24 operatörü tüm alarmları okur (Alarm Geçmişi kuralı). */
     @Autowired(required = false)
     private com.sitemonitor.service.noc.NocCallLogService nocCallLog;
@@ -286,6 +290,33 @@ public class OnCallRoutineController {
                 if (!alertRead) return false;
                 if (seesAllAlerts) return true;
                 return com.sitemonitor.service.AlertOwnership.ownedByAny(owners, alertScope);
+            }
+
+            /*
+             * Görevden "Şimdi kontrol et" (2026-12-25, N-B): izlemenin KENDİ elle tetik ucunun kapısı — sertifika = envanter
+             * okuma + /check'in görüş-ya-da-EXECUTE-paylaşımı kuralı; nabız (tetik ucu yok, durum okunur) = monitoring.trigger
+             * + çalıştırma kapsamı; sentetik kendi izni (monitoring.scripted), diğerleri monitoring.trigger + canExecuteTeam.
+             */
+            @Override
+            public boolean canTrigger(com.sitemonitor.service.noc.NocType type, Long teamId, Long ugTeamId) {
+                if (type == null) return false;
+                if (type == com.sitemonitor.service.noc.NocType.SSL) {
+                    if (!invRead) return false;
+                    if (SessionScope.canView(session, teamId)) return true;
+                    if (ugTeamId != null && SessionScope.canView(session, ugTeamId)) return true;
+                    List<Long> exec = SessionScope.grantExecuteTeamIds(session);
+                    return (teamId != null && exec.contains(teamId)) || (ugTeamId != null && exec.contains(ugTeamId));
+                }
+                String family = type.name().toLowerCase(Locale.ROOT);
+                String perm = type == com.sitemonitor.service.noc.NocType.HEARTBEAT ? "monitoring.trigger"
+                        : com.sitemonitor.service.AlertLiveContextService.triggerPermission(family);
+                return monRead && permissionService.allows(session, perm, "execute")
+                        && SessionScope.canExecuteTeam(session, teamId);
+            }
+
+            @Override
+            public boolean allows(String resource, String action) {
+                return permissionService.allows(session, resource, action);
             }
         };
     }
@@ -553,6 +584,9 @@ public class OnCallRoutineController {
         Perms p = perms(session, c);
         Map<String, Object> data = svc.templateView(c, p.canEditTemplate(), (r, a) -> permissionService.allows(session, r, a));
         data.put("contact_people", svc.contactPeople(c.template()));
+        // N-B: her zaman yazılır (boş = bağ yok) — anahtarın varlığı istemciye "bu sürüm izleme bağını bilir" der
+        Map<String, Object> monitorRefs = svc.monitorRefsWire(c, p);
+        data.put("monitor_refs", monitorRefs != null ? monitorRefs : new LinkedHashMap<>());
         data.put("deleted", deletedWire(session, c));
         data.put("can_delete", canDeleteRoutine(session, permissionService, c.teamId()));
         return ok(data);
@@ -805,11 +839,17 @@ public class OnCallRoutineController {
         // Z2 (2026-12-02): görevlerin "ilgili kişiler"i telde opak kimlik — iç kimliğe çevrilir; çözülemeyen sessizce düşer
         Object template = resolveTemplateContacts(body.get("template"),
                 raw -> UserPublicIds.resolve(userPublicIds, raw, session));
+        // N-B: yeni / değişen izleme bağları kaydedenin görebildiği, takımın izlemeleri arasında olmalı
         OnCallRoutineService.SaveResult res = svc.saveTemplate(c.teamId(), version, template, source,
-                actor(session));
+                actor(session), p.links());
         if (res.changed() && res.audit() != null) {
             auditService.recordAction(OnCallRoutineCodes.AUDIT_TEMPLATE_SAVE, session, request, "TEAM",
                     String.valueOf(c.teamId()), AuditDetail.ofMap(res.audit()));
+        }
+        // N-B: kayıttan sonra bağlı izlemelerin adı / durumu (taze şablondan; okunamazsa satırlar "unavailable")
+        if (res.changed() && res.data() != null) {
+            Map<String, Object> refs = svc.monitorRefsWire(svc.ctx(c.teamId()), p);
+            res.data().put("monitor_refs", refs != null ? refs : new LinkedHashMap<>());
         }
         return ok(res.data());
     }
@@ -949,25 +989,56 @@ public class OnCallRoutineController {
             throw OnCallRoutineErrors.field("measure_value", "Ölçüm değeri geçersiz.", "The measured value is invalid.");
         }
         boolean verify = Boolean.TRUE.equals(body.get("verify"));
-        if (!verify) return new OnCallRoutineService.TickInput(measure, false, null, false);
-        OnCallRoutineTemplate.Located loc = c.template().find(ref.taskId());
-        OnCallRoutineQuality.Verify v = loc == null || loc.task().quality() == null ? null : loc.task().quality().verify();
-        if (v == null || signals == null) return new OnCallRoutineService.TickInput(measure, true, null, false);
+        OnCallRoutineTemplate.Located loc = c.template() == null ? null : c.template().find(ref.taskId());
+        OnCallRoutineQuality.Verify v = !verify || loc == null || loc.task().quality() == null ? null
+                : loc.task().quality().verify();
+        // N-B: görevin bağlı sinyalleri + doğrulama sinyali TEK okumada (işlemin dışında, oturumun izinleriyle)
+        List<String> keys = loc == null || loc.task().signals() == null ? List.of() : loc.task().signals();
+        Set<String> wanted = new LinkedHashSet<>(keys);
+        if (v != null) wanted.add(v.signal());
+        Map<String, Object> out = wanted.isEmpty() ? null : computeSignals(c, wanted, session);
+        String snapshot = OnCallRoutineEvidence.signalsSnapshot(keys, out);
+        if (!verify) return new OnCallRoutineService.TickInput(measure, false, null, false, snapshot);
+        if (v == null || out == null) return new OnCallRoutineService.TickInput(measure, true, null, false, snapshot);
         Long value = null;
         boolean readable = false;
-        try {
-            Map<String, Object> out = signals.compute(c.teamId(), Set.of(v.signal()),
-                    (r, a) -> permissionService.allows(session, r, a), SessionScope.isGlobalViewer(session), true, svc.today());
-            Object sig = out.get("signals") instanceof Map<?, ?> m ? m.get(v.signal()) : null;
-            if (sig instanceof Map<?, ?> sm && !Boolean.TRUE.equals(sm.get("hidden")) && !Boolean.TRUE.equals(sm.get("partial"))
-                    && sm.get("error") == null && sm.get("value") instanceof Number n) {
-                value = n.longValue();
-                readable = true;
-            }
-        } catch (RuntimeException e) {
-            log.debug("Nöbet rutini doğrulama sinyali okunamadı (takım {}, {}): {}", c.teamId(), v.signal(), e.toString());
+        Object sig = out.get("signals") instanceof Map<?, ?> m ? m.get(v.signal()) : null;
+        if (sig instanceof Map<?, ?> sm && !Boolean.TRUE.equals(sm.get("hidden")) && !Boolean.TRUE.equals(sm.get("partial"))
+                && sm.get("error") == null && sm.get("value") instanceof Number n) {
+            value = n.longValue();
+            readable = true;
         }
-        return new OnCallRoutineService.TickInput(measure, true, value, readable);
+        return new OnCallRoutineService.TickInput(measure, true, value, readable, snapshot);
+    }
+
+    /** Sinyal okuması (yok / hata → null = bilinmiyor; tik yine yazılır). */
+    Map<String, Object> computeSignals(TeamCtx c, Set<String> wanted, HttpSession session) {
+        if (signals == null || wanted == null || wanted.isEmpty()) return null;
+        try {
+            return signals.compute(c.teamId(), wanted, (r, a) -> permissionService.allows(session, r, a),
+                    SessionScope.isGlobalViewer(session), true, svc.today());
+        } catch (RuntimeException e) {
+            log.debug("Nöbet rutini sinyalleri okunamadı (takım {}, {}): {}", c.teamId(), wanted, e.toString());
+            return null;
+        }
+    }
+
+    /** Toplu "yapıldı": görevlerin sinyal birleşimi tek okumada; görev başına anlık görüntü (sinyali yoksa null). */
+    Map<String, String> bulkSignalSnapshots(TeamCtx c, List<ItemRef> refs, HttpSession session) {
+        Map<String, List<String>> keysByTask = new LinkedHashMap<>();
+        Set<String> wanted = new LinkedHashSet<>();
+        for (ItemRef r : refs) {
+            OnCallRoutineTemplate.Located loc = c.template() == null ? null : c.template().find(r.taskId());
+            List<String> keys = loc == null || loc.task().signals() == null ? List.of() : loc.task().signals();
+            if (keys.isEmpty()) continue;
+            keysByTask.put(r.taskId(), keys);
+            wanted.addAll(keys);
+        }
+        if (wanted.isEmpty()) return Map.of();
+        Map<String, Object> out = computeSignals(c, wanted, session);
+        Map<String, String> snaps = new HashMap<>();
+        keysByTask.forEach((task, keys) -> snaps.put(task, OnCallRoutineEvidence.signalsSnapshot(keys, out)));
+        return snaps;
     }
 
     /** Alt adım işaretle / kaldır (paket A). Gövde: {@code date, task_id, period_kind, period_key, step_id, checked, expected}. */
@@ -992,6 +1063,47 @@ public class OnCallRoutineController {
         boolean changed = svc.setStep(c, d, ref.taskId(), ref.kind(), ref.key(), stepId, checked, expected, actor(session));
         Map<String, Object> data = svc.afterWrite(c, p, d, ref.kind(), ref.key(), ref.taskId());
         data.put("changed", changed);
+        return ok(data);
+    }
+
+    /**
+     * Görevden "Şimdi kontrol et" (N-B, 2026-12-25). Gövde: {@code date, task_id, period_kind, period_key}. Görevin şablondaki
+     * izleme bağı izlemenin KENDİ elle tetik ucuyla kontrol edilir (aynı izin / kapsam / bekleme / kota; elle kontrol alarm
+     * açmaz), sonuç görevin kanıtı olarak yazılır. Sıra: gün yazılabilir mi → izleme takımın mı → tetik kapısı → tetik (işlem
+     * DIŞINDA) → kilit altında kanıt. Tetik ucunun 2xx dışı yanıtı aynen döner; taze sonuç yoksa {@code pending}.
+     */
+    @PostMapping("/teams/{teamId}/items/check")
+    public ResponseEntity<Map<String, Object>> checkItemMonitor(@PathVariable Long teamId, @RequestBody Map<String, Object> body,
+                                                                HttpSession session) {
+        TeamCtx c = readable(teamId, session);
+        Perms p = perms(session, c);
+        requireWork(c, p);
+        requireConfigured(c);
+        LocalDate d = OnCallRoutineService.parseDate(body.get("date"), "date");
+        ItemRef ref = itemRef(body);
+        com.sitemonitor.service.oncallroutine.OnCallRoutineMonitorRef.Ref mref = svc.monitorRefOf(c, ref.taskId());
+        if (mref == null || mref.nocType() == null) throw OnCallRoutineErrors.taskMonitorMissing();
+        svc.checkEvidenceWritable(c, d, ref.taskId(), ref.kind(), ref.key());
+        if (problemLinks == null || monitorChecks == null) throw new IllegalStateException("İzleme kontrol bileşeni yok");
+        com.sitemonitor.service.noc.NocMonitorDirectory.Row row = problemLinks.monitorRow(mref.nocType(), mref.id());
+        if (row == null || !(teamId.equals(row.teamId()) || teamId.equals(row.ugTeamId()))) {
+            throw OnCallRoutineErrors.taskMonitorMissing();
+        }
+        // Duraklatılmış izleme: "Şimdi kontrol et" çizilmez (can_check), sunucu da aynı kuralla reddeder
+        if (!row.active()) throw OnCallRoutineErrors.monitorCheckNotAllowed();
+        if (!p.links().monitor(mref.nocType(), row.teamId(), row.ugTeamId())
+                || !p.links().canTrigger(mref.nocType(), row.teamId(), row.ugTeamId())) {
+            throw OnCallRoutineErrors.monitorCheckNotAllowed();
+        }
+        OnCallRoutineMonitorChecks.Outcome out = monitorChecks.run(row, session);
+        if (out.refusal() != null) return out.refusal();
+        boolean written = false;
+        if (out.evidence() != null) {
+            written = svc.attachEvidence(c, d, ref.taskId(), ref.kind(), ref.key(), out.evidence(), actor(session));
+        }
+        Map<String, Object> data = svc.afterWrite(c, p, d, ref.kind(), ref.key(), ref.taskId());
+        data.put("changed", written);
+        if (out.pending() != null) data.put("pending", out.pending());
         return ok(data);
     }
 
@@ -1143,6 +1255,8 @@ public class OnCallRoutineController {
             throw OnCallRoutineErrors.dayCompleted(OnCallRoutineService.dayBrief(dayRow));
         }
         Actor a = actor(session);
+        Map<String, String> snaps = OnCallRoutineCodes.DONE.equals(state)
+                ? bulkSignalSnapshots(c, items.stream().map(BulkItem::ref).toList(), session) : Map.of();
         List<Map<String, Object>> results = new ArrayList<>();
         int changed = 0;
         for (BulkItem it : items) {
@@ -1154,8 +1268,11 @@ public class OnCallRoutineController {
             String status;
             String message = null;
             try {
-                OnCallRoutineService.StateResult res = svc.applyState(c, d, ref.taskId(), ref.kind(), ref.key(), state,
-                        it.expected(), null, a, false);
+                String snap = snaps.get(ref.taskId());
+                OnCallRoutineService.StateResult res = snap == null
+                        ? svc.applyState(c, d, ref.taskId(), ref.kind(), ref.key(), state, it.expected(), null, a, false)
+                        : svc.applyState(c, d, ref.taskId(), ref.kind(), ref.key(), state, it.expected(), null, a, false,
+                        new OnCallRoutineService.TickInput(null, false, null, false, snap));
                 status = "unchanged".equals(res.status()) ? "unchanged" : "done";
                 if ("done".equals(status)) changed++;
             } catch (CodedConflictException e) {
@@ -1398,7 +1515,8 @@ public class OnCallRoutineController {
      */
     @GetMapping("/teams/{teamId}/link-search")
     public ResponseEntity<Map<String, Object>> linkSearch(@PathVariable Long teamId, @RequestParam(required = false) String kind,
-                                                          @RequestParam(required = false) String q, HttpSession session) {
+                                                          @RequestParam(required = false) String q,
+                                                          @RequestParam(required = false) String scope, HttpSession session) {
         TeamCtx c = readable(teamId, session);
         Perms p = perms(session, c);
         requireWork(c, p);
@@ -1410,7 +1528,10 @@ public class OnCallRoutineController {
         if (q != null && q.length() > 4 * com.sitemonitor.service.oncallroutine.OnCallRoutineProblemLinks.SEARCH_MAX_CHARS) {
             throw OnCallRoutineErrors.field("q", "Arama metni çok uzun.", "The search text is too long.");
         }
-        com.sitemonitor.service.oncallroutine.OnCallRoutineProblemLinks.SearchResult found = problemLinks.search(k, q, p.links(), svc.now());
+        // N-B: scope=team → yalnız rutinin takımının izlemeleri (şablon görev izleme seçicisi; kayıt da aynı kuralı uygular)
+        Long ownerTeam = "team".equals(scope) ? c.teamId() : null;
+        com.sitemonitor.service.oncallroutine.OnCallRoutineProblemLinks.SearchResult found =
+                problemLinks.search(k, q, p.links(), svc.now(), ownerTeam);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("items", found.items());
         data.put("truncated", found.truncated());
