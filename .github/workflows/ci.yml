@@ -402,18 +402,20 @@ jobs:
   #
   # 4 PARÇA (2026-10-08): 2 vCPU runner'da Playwright tek işçiyle koşuyordu (~24 dk). `fullyParallel: true`
   # olduğundan `--shard` testleri tek tek dağıtır; her parça kendi Vite sunucusunu ve Chromium'unu kurar.
+  # 6 PARÇA + 40 dk (2026-12-31): parça başına ~754 teste çıkınca 1. parça 29 dk, 2. parça 30 dk sınırında
+  # kesildi (hata yoktu, 747/754'teydi) ve main'in sürümü durdu. Kurulum ~5 dk sürüyor; 6 parça ≈ 500 test.
   # ──────────────────────────────────────────────
   frontend-e2e:
-    name: Frontend E2E (${{ matrix.shard }}/4)
+    name: Frontend E2E (${{ matrix.shard }}/6)
     # ubuntu-24.04 SABİT (2026-12-10): ubuntu-latest kısmen Ubuntu 26.04'e geçti; orada Playwright'in
     # `install --with-deps` listesindeki yazı tipi paketleri (fonts-freefont-ttf, xfonts-*, fonts-ipafont…)
     # yok → apt exit 100, tarayıcı kurulmadan parça kırmızı. Playwright 26.04'ü destekleyince geri alınabilir.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     defaults:
       run:
         working-directory: frontend
@@ -445,8 +447,8 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: E2E (shard ${{ matrix.shard }}/4)
-        run: npm run test:e2e -- --shard=${{ matrix.shard }}/4
+      - name: E2E (shard ${{ matrix.shard }}/6)
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/6
 
       - name: Upload Playwright report
         if: always()

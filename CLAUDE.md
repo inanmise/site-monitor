@@ -1431,7 +1431,7 @@ Two review rounds after 20.123.0 found 26 + 17 real bugs. None was on the happy 
     - `frontend-unit` runs the vitest suite in 4 shards (`--shard=i/4 --maxWorkers=2 --reporter=blob --coverage`).
     - `VITEST_COVERAGE_SHARD=1` turns off thresholds and reports inside a shard (`vite.config.js`).
     - `frontend-coverage` downloads the blobs, runs `vitest --merge-reports --coverage` (the global threshold gate), then `coverage:floor`.
-    - `frontend-e2e` runs Playwright in 4 shards.
+    - `frontend-e2e` runs Playwright in 6 shards (40 min each; 4 shards hit the 30 min job limit on 2026-12-31).
     - Locally `npm run test:coverage` is unchanged.
     - **Coverage file set is pinned (2026-11-16, Vitest 3 → 5):** Vitest 4+ measures only files loaded by tests and its default exclude list is empty. `vite.config.js` sets `coverage.include: ['**/*.{js,jsx,mjs,cjs}']` and `VITEST3_COVERAGE_EXCLUDE` (Vitest 3's list, minus the NUL virtual-module pattern that matches every file in the new picomatch, and `**/[.]**` → `**/.*/**`), so unloaded files still count as 0 % — the same 1 380 files Vitest 3 measured. Never drop `include`: untested files would vanish and the global threshold and `coverage:floor` would loosen silently.
     - **Blob reports (Vitest 5):** the blob reporter writes to `.vitest/blob/` unless told otherwise — each shard passes `--outputFile.blob=.vitest-reports/blob-<i>-4.json` and the merge job runs `vitest --merge-reports=.vitest-reports --coverage`.
