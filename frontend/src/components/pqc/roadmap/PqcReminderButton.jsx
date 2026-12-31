@@ -72,10 +72,13 @@ export default function PqcReminderButton({ domain, teamId = null, targetDate = 
         readReminderData((signal) => api.reminders.list({ signal }), { timeoutMs: REMINDER_READ_TIMEOUT_MS }),
         targetRead,
       ])
-    } catch { read = { res: { success: false, status: 0 }, timedOut: false } }
-    clearTimeout(timerRef.current)
+    } catch {
+      read = { res: { success: false, status: 0 }, timedOut: false }
+    } finally {
+      clearTimeout(timerRef.current)
+      if (aliveRef.current) setBusy(false)
+    }
     if (!aliveRef.current || abortRef.current !== ctl) return
-    setBusy(false)
     const res = read?.res
     if (read?.timedOut) {
       toast.error(t('pqc.rem.timeoutText'))

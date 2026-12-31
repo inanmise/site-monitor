@@ -65,7 +65,7 @@ class PqcExceptionServiceJpaTest {
         inventoryRepo.deleteAll();
         userRepo.deleteAll();
         jdbc.update("DELETE FROM teams WHERE id IN (911, 912, 913)");
-        jdbc.update("INSERT INTO teams(id, name, active) VALUES (911, 'Ödeme Sistemleri ve Dijital Kanallar Direktörlüğü', TRUE), "
+        jdbc.update("INSERT INTO teams(id, name, active) VALUES (911, 'Kart Ödeme Altyapıları ve Kuantum Geçişi Müdürlüğü', TRUE), "
                 + "(912, 'Kurumsal Ağ', TRUE), (913, 'Üçüncü Takım', TRUE)");
         member = user("KD-MEMBER", "Ayşe Yılmaz (Ödeme Sistemleri / Kıdemli Uzman)", 911L, true);
         passive = user("KD-PASSIVE", "Pasif Kişi", 911L, false);

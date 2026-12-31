@@ -111,9 +111,15 @@ export default function PqcExceptionDialog({ target, today, onClose, onSaved }) 
   const loadLatest = async () => {
     if (!base || busy) return
     setBusy(true)
-    const fresh = await readException(base.inventory_id)
+    let fresh
+    try {
+      fresh = await readException(base.inventory_id)
+    } catch {
+      fresh = { state: 'failed', item: null }
+    } finally {
+      if (alive.current) setBusy(false)
+    }
     if (!alive.current) return
-    setBusy(false)
     if (fresh.state === 'found') { applyItem(fresh.item); return }
     if (fresh.state === 'gone') { toast.info(t('pqx.gone')); onSaved?.(); onClose(); return }
     toast.error(t(fresh.state === 'truncated' ? 'pqx.readTruncatedText' : 'pqx.readFailedText'))
@@ -137,9 +143,10 @@ export default function PqcExceptionDialog({ target, today, onClose, onSaved }) 
       res = base ? await api.pqc.exceptionSave(base.inventory_id, body) : await api.pqc.exceptionCreate({ domain, ...body })
     } catch {
       res = { success: false, status: 0 }
+    } finally {
+      if (alive.current) setBusy(false)
     }
     if (!alive.current) return
-    setBusy(false)
     if (res?.success) {
       toast.success(t(base ? 'pqx.saved' : 'pqx.created', domain))
       onSaved?.()
@@ -150,9 +157,15 @@ export default function PqcExceptionDialog({ target, today, onClose, onSaved }) 
     if (res?.code === 'CONCURRENT_MODIFICATION') { setConflict({ by: res.updated_by || null, at: res.updated_at || null }); return }
     if (!base && res?.code === 'PQC_EXCEPTION_EXISTS') {
       setBusy(true)
-      const found = res.inventory_id != null ? await readException(res.inventory_id) : { state: 'failed', item: null }
+      let found
+      try {
+        found = res.inventory_id != null ? await readException(res.inventory_id) : { state: 'failed', item: null }
+      } catch {
+        found = { state: 'failed', item: null }
+      } finally {
+        if (alive.current) setBusy(false)
+      }
       if (!alive.current) return
-      setBusy(false)
       if (found.state === 'found') { applyItem(found.item); setExistsNote(true); return }
       toast.error(found.state === 'truncated' ? t('pqx.existsTruncatedText') : (res.error || t('pqx.existsText')))
       return
@@ -171,9 +184,14 @@ export default function PqcExceptionDialog({ target, today, onClose, onSaved }) 
     if (!yes || !alive.current) return
     setBusy(true)
     let res
-    try { res = await api.pqc.exceptionDelete(base.inventory_id, base.version) } catch { res = { success: false, status: 0 } }
+    try {
+      res = await api.pqc.exceptionDelete(base.inventory_id, base.version)
+    } catch {
+      res = { success: false, status: 0 }
+    } finally {
+      if (alive.current) setBusy(false)
+    }
     if (!alive.current) return
-    setBusy(false)
     if (res?.success) { toast.success(t('pqx.deleted', domain)); onSaved?.(); onClose(); return }
     if (isUnsureResult(res)) { toast.error(t('pqx.unsure')); onSaved?.(); onClose(); return }
     if (res?.code === 'CONCURRENT_MODIFICATION') { setConflict({ by: res.updated_by || null, at: res.updated_at || null }); return }
