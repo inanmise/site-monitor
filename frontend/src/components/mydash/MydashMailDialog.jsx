@@ -138,8 +138,7 @@ export default function MydashMailDialog({ open, onClose }) {
     setConflict(null)
     setNote(null)
     let res
-    try { res = await api.me.saveMydashMail(body) } catch (e) { res = { success: false, error: e?.message } }
-    setSaving(false)
+    try { res = await api.me.saveMydashMail(body) } catch (e) { res = { success: false, error: e?.message } } finally { setSaving(false) }
     if (res?.success && res.data) {
       toast.success(t('mydash.mail.saved'))
       apply(res.data)

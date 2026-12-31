@@ -14,7 +14,7 @@ import { TV_DENSITIES, TV_GAP, cellSize, layoutTv } from './tvLayout.js'
 import { WIDGETS } from './widgets.jsx'
 import { DashPollContext, DashRangeContext } from './dashContext.js'
 import { nextBoardId, readTvBoards, tvBoardSequence, writeTvBoards } from './dashboardsModel.js'
-import TvAlarmStrip, { useTvAlarms } from './TvAlarmStrip.jsx'
+import { TvAlarmStripLive } from './TvAlarmStrip.jsx'
 import { closeSound, soundReady, soundSupported, unlockSound } from './tvSound.js'
 
 const CONTROLS_HIDE_MS = 4000
@@ -163,8 +163,7 @@ export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = fa
   const pollCtx = useContext(DashPollContext)
   const [vw, vh] = useViewport()
   const [settings, setSettings] = useState(readTvSettings)
-  // Yeni kritik alarm şeridi + ses (P-D): menünün yoklamasını okur; ses yalnız bir tıklamayla açılır
-  const alarms = useTvAlarms()
+  // Yeni kritik alarm şeridi + ses (P-D): yoklamayı şeridin kendisi okur (bu sayfa her yenilemede çizilmez); ses yalnız bir tıklamayla açılır
   const [soundOn, setSoundOn] = useState(soundReady)
   const soundAvailable = soundSupported()
   useEffect(() => () => closeSound(), [])
@@ -502,7 +501,7 @@ export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = fa
         </div>
       )}
 
-      <TvAlarmStrip alarms={alarms} sound={!!settings.sound} soundUnlocked={soundOn} soundAvailable={soundAvailable} onUnlock={unlock} />
+      <TvAlarmStripLive sound={!!settings.sound} soundUnlocked={soundOn} soundAvailable={soundAvailable} onUnlock={unlock} />
 
       <DashRangeContext.Provider value={hasBoards ? (activeBoard.range ?? null) : rangeCtx}>
       <DashPollContext.Provider value={hasBoards ? (activeBoard.pollMs ?? null) : pollCtx}>

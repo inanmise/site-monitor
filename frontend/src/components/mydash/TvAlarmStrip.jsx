@@ -144,3 +144,12 @@ export default function TvAlarmStrip({ alarms, sound = false, soundUnlocked = fa
     </>
   )
 }
+
+/**
+ * Kendi alarm durumunu tutan şerit (P-D): alarm yoklaması ve şerit durumu YALNIZ bu bileşeni yeniden çizer —
+ * TV sayfası ve kutuları her alarm yenilemesinde çizilmez.
+ */
+export function TvAlarmStripLive(props) {
+  const alarms = useTvAlarms()
+  return <TvAlarmStrip alarms={alarms} {...props} />
+}
