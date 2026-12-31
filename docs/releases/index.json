@@ -1,9 +1,58 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-31T05:39:20Z",
+  "generatedAt": "2026-12-31T07:06:09Z",
   "repo": "inanmise/site-monitor",
-  "count": 955,
+  "count": 956,
   "releases": [
+    {
+      "version": "20.284.0",
+      "tag": "v20.284.0",
+      "releasedAt": "2026-12-31T07:06:03Z",
+      "commit": "69f8185e6f9fc37ef4ed6d3149b68b0fbb6121ea",
+      "prevVersion": "20.283.1",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "test",
+          "scope": "nabiz",
+          "breaking": false,
+          "sha": "bf851b8a",
+          "subject": "ilk sinyal anketi sayfalama kapısında gerekçeli izin"
+        },
+        {
+          "type": "fix",
+          "scope": "nabiz",
+          "breaking": false,
+          "sha": "07a777db",
+          "subject": "kurulum zenginleştirmesi inceleme bulguları"
+        },
+        {
+          "type": "fix",
+          "scope": "nabiz",
+          "breaking": false,
+          "sha": "5f269bfb",
+          "subject": "ret kaydında geçersiz kaynak adresi ve yazım bütçesi"
+        },
+        {
+          "type": "feat",
+          "scope": "nabiz",
+          "breaking": false,
+          "sha": "709b4f3d",
+          "subject": "hızlı kurulum, crontab'dan içe alma, reddedilen istekler ve \"çok kısa bitti\""
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.283.1",
       "tag": "v20.283.1",
