@@ -44,6 +44,9 @@ class RetentionCoverageTest {
     /** Muafiyetler — HER BİRİ gerekçeli. Gerekçesiz muafiyet eklenemez (değer boş olamaz). */
     private static final Map<String, String> EXEMPT = Map.ofEntries(
             // Yapılandırma / referans: satır sayısı monitör, kullanıcı veya takım sayısıyla sınırlı.
+            Map.entry("cve_products", "İzlenen CVE ürünleri — elle yönetilir, en çok 100 satır."),
+            Map.entry("cve_alerts", "Eşleşen CVE başına ürün başına bir satır (puan ≥ 8); ürün silinince silinir."),
+            Map.entry("cve_sync_state", "NVD tarama imleci — tek satır."),
             Map.entry("alert_thresholds", "Tekil eşik kaydı (1 satır)."),
             Map.entry("app_settings", "Küratörlü ayar kataloğu kadar satır."),
             Map.entry("app_users", "Kullanıcı sayısı kadar; silme kullanıcı yönetiminden yapılır."),
