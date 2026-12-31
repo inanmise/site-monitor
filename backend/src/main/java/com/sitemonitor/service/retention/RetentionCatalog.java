@@ -266,6 +266,12 @@ public final class RetentionCatalog {
                 + "kullanıcı aracısı ve MASKELİ kısa ileti (anahtar asla saklanmaz). Dakikalık bir iş günde ≈ 2880 satır yazar. "
                 + "İzlemenin canlı durumu (son sinyal, sonraki beklenen an) izleme satırında tutulur; eski olayların silinmesi "
                 + "alarm kararını etkilemez. İzleme silinince aynı işlemde silinir."),
+        age("heartbeat-rejections", "heartbeat_rejections", "rejected_at", "site.monitor.heartbeat.rejection-retention-days",
+                30, 7, false, DataClass.SECURITY_AUDIT,
+                "Nabız izlemesine reddedilen sinyal denemeleri (2026-12-25): var olan bir izlemenin kimliğine anahtarsız, yanlış "
+                + "anahtarlı, adreste anahtarlı, izin verilmeyen kaynaktan ya da izleme sınırını aşan istekler — zaman, neden, "
+                + "sinyal, kaynak IP ve kullanıcı aracısı (anahtar asla saklanmaz). İzleme başına en yeni 20 satır tutulur, aynı "
+                + "neden + kaynak dakikada bir kez yazılır; izleme silinince aynı işlemde silinir."),
 
         new RetentionPolicy("system-heartbeat", "system_heartbeat", "recorded_at", TimeKind.TIMESTAMP,
                 "site.monitor.heartbeat.retention-days", 30, 7, false, "{t}", Mode.AGE, false,
@@ -588,6 +594,10 @@ public final class RetentionCatalog {
                 "NOT EXISTS (SELECT 1 FROM heartbeat_monitors m WHERE m.id = heartbeat_events.monitor_id)", DataClass.OPERATIONAL,
                 "İzlemesi silinmiş nabız olayları (2026-11-26). İzleme silinirken aynı işlemde toplu silinir; silme başarısız "
                 + "olursa ya da eski bir pod izlemeyi silerse öksüz kalan satır burada temizlenir."),
+        orphan("heartbeat-rejections-orphan", "heartbeat_rejections",
+                "NOT EXISTS (SELECT 1 FROM heartbeat_monitors m WHERE m.id = heartbeat_rejections.monitor_id)", DataClass.SECURITY_AUDIT,
+                "İzlemesi silinmiş nabız reddi kayıtları (2026-12-25). İzleme silinirken aynı işlemde toplu silinir; silme "
+                + "başarısız olursa ya da eski bir pod izlemeyi silerse öksüz kalan satır burada temizlenir."),
         orphan("dbquery-templates-orphan", "dbquery_templates",
                 "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = dbquery_templates.team_id)", DataClass.PERSONAL,
                 "Takımın sorgu şablonları (2026-10-31): takım başına en çok 50 adlandırılmış sorgu + kural kümesi ve ekleyen / "

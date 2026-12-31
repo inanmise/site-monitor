@@ -134,6 +134,7 @@ class MonitoringControllerHeartbeatTest {
     @MockitoBean HeartbeatEventRepository heartbeatEventRepo;
     @MockitoBean com.sitemonitor.service.heartbeat.HeartbeatLifecycle heartbeatLifecycle;
     @MockitoBean com.sitemonitor.service.heartbeat.HeartbeatSweep heartbeatSweep;
+    @MockitoBean HeartbeatRejectionRepository heartbeatRejectionRepo;
 
     private static final Set<String> HB_TYPES = Set.copyOf(EscalationService.HEARTBEAT_ALERT_TYPES);
 
@@ -640,6 +641,7 @@ class MonitoringControllerHeartbeatTest {
         mvc.perform(delete("/api/monitoring/heartbeat/7").session(admin())).andExpect(status().isOk());
         verify(escalationService).resolveOpenAlertsSilently(eq("nabiz-7"), eq(HB_TYPES), anyString(), any());
         verify(heartbeatEventRepo).deleteByMonitorId(7L);
+        verify(heartbeatRejectionRepo).deleteByMonitorId(7L);
         verify(heartbeatMonitorRepo).delete(m);
     }
 
@@ -891,5 +893,220 @@ class MonitoringControllerHeartbeatTest {
                 .andExpect(jsonPath("$.data.items[1].outcome").value("failed"));
         verify(heartbeatEventRepo).timelineRaw(eq(7L), anyString(), anyString(),
                 eq(com.sitemonitor.service.heartbeat.HeartbeatHistory.MAX_ROWS));
+    }
+    // ── H1 (2026-12-25): "çok kısa bitti" eşiği + reddedilen denemeler ─────────────────────────────
+
+    @Test
+    @DisplayName("en kısa süre: 0 / 86401 → 400 min_runtime_seconds; boş = temizlenir; geçerli değer kaydolur ve satırda döner")
+    void update_minRuntime_validationAndSave() throws Exception {
+        HeartbeatMonitor m = mon(7L, 5L);
+        when(heartbeatMonitorRepo.findById(7L)).thenReturn(Optional.of(m));
+        for (String bad : List.of("0", "86401", "-5")) {
+            MvcResult r = putJson("/api/monitoring/heartbeat/7", "{\"min_runtime_seconds\":" + bad + "}", admin());
+            assertThat(r.getResponse().getStatus()).isEqualTo(400);
+            assertThat(r.getResponse().getContentAsString()).contains("min_runtime_seconds");
+        }
+        verify(heartbeatMonitorRepo, never()).save(any());
+        MvcResult ok = putJson("/api/monitoring/heartbeat/7", "{\"min_runtime_seconds\":60}", admin());
+        assertThat(ok.getResponse().getStatus()).isEqualTo(200);
+        assertThat(m.getMinRuntimeSeconds()).isEqualTo(60);
+        assertThat(ok.getResponse().getContentAsString()).contains("\"min_runtime_seconds\":60");
+        MvcResult cleared = putJson("/api/monitoring/heartbeat/7", "{\"min_runtime_seconds\":null}", admin());
+        assertThat(cleared.getResponse().getStatus()).isEqualTo(200);
+        assertThat(m.getMinRuntimeSeconds()).isNull();
+    }
+
+    @Test
+    @DisplayName("en kısa süre ≥ en uzun süre → 400 min_runtime_seconds (iki yönden de: yalnız max değişse bile)")
+    void update_minRuntime_notBelowMax_400() throws Exception {
+        HeartbeatMonitor m = mon(7L, 5L);
+        m.setMaxRuntimeSeconds(600);
+        when(heartbeatMonitorRepo.findById(7L)).thenReturn(Optional.of(m));
+        MvcResult r = putJson("/api/monitoring/heartbeat/7", "{\"min_runtime_seconds\":600}", admin());
+        assertThat(r.getResponse().getStatus()).isEqualTo(400);
+        assertThat(r.getResponse().getContentAsString()).contains("min_runtime_seconds");
+
+        HeartbeatMonitor m2 = mon(8L, 5L);
+        m2.setMinRuntimeSeconds(120);
+        when(heartbeatMonitorRepo.findById(8L)).thenReturn(Optional.of(m2));
+        MvcResult r2 = putJson("/api/monitoring/heartbeat/8", "{\"max_runtime_seconds\":90}", admin());
+        assertThat(r2.getResponse().getStatus()).isEqualTo(400);
+        assertThat(r2.getResponse().getContentAsString()).contains("min_runtime_seconds");
+        verify(heartbeatMonitorRepo, never()).save(any());
+
+        MvcResult both = putJson("/api/monitoring/heartbeat/7", "{\"min_runtime_seconds\":30,\"max_runtime_seconds\":900}", admin());
+        assertThat(both.getResponse().getStatus()).isEqualTo(200);
+        assertThat(m.getMinRuntimeSeconds()).isEqualTo(30);
+        assertThat(m.getMaxRuntimeSeconds()).isEqualTo(900);
+    }
+
+    @Test
+    @DisplayName("oluşturma: eşik verilmezse alan boş kalır (varsayılan kapalı = bugünkü davranış)")
+    void create_minRuntimeDefaultsOff() throws Exception {
+        MvcResult r = postJson("/api/monitoring/heartbeat", "{" + CREATE_BASE + "}", admin());
+        assertThat(r.getResponse().getStatus()).isEqualTo(200);
+        ArgumentCaptor<HeartbeatMonitor> saved = ArgumentCaptor.forClass(HeartbeatMonitor.class);
+        verify(heartbeatMonitorRepo, org.mockito.Mockito.atLeastOnce()).save(saved.capture());
+        assertThat(saved.getValue().getMinRuntimeSeconds()).isNull();
+    }
+
+    @Test
+    @DisplayName("geri yükleme: en kısa süre geçmiş anlık görüntüsünden döner")
+    void restore_minRuntime() throws Exception {
+        HeartbeatMonitor m = mon(7L, 5L);
+        m.setMinRuntimeSeconds(300);
+        when(heartbeatMonitorRepo.findById(7L)).thenReturn(Optional.of(m));
+        MonitorChangeLog row = new MonitorChangeLog();
+        row.setResourceKind(MonitorHistoryService.HEARTBEAT);
+        row.setResourceId(7L);
+        row.setResourceName("nabiz-7");
+        row.setSeq(5);
+        row.setTeamId(5L);
+        row.setSnapshot("{\"minRuntimeSeconds\":45}");
+        when(changeLogRepo.findByResourceKindAndResourceIdAndSeq(MonitorHistoryService.HEARTBEAT, 7L, 5))
+                .thenReturn(Optional.of(row));
+        mvc.perform(post("/api/monitoring/changes/heartbeat/7/5/restore").session(admin())).andExpect(status().isOk());
+        assertThat(m.getMinRuntimeSeconds()).isEqualTo(45);
+        verify(heartbeatMonitorRepo).save(m);
+    }
+
+    @Test
+    @DisplayName("geri yükleme (inceleme 2026-12-31): en kısa süre bugünkü en uzun süreden küçük değilse 400 min_runtime_seconds, HİÇBİR ŞEY yazılmaz")
+    void restore_minRuntimeNotBelowMax_isRejected() throws Exception {
+        HeartbeatMonitor m = mon(7L, 5L);
+        m.setMinRuntimeSeconds(30);
+        m.setMaxRuntimeSeconds(600);
+        when(heartbeatMonitorRepo.findById(7L)).thenReturn(Optional.of(m));
+        MonitorChangeLog row = new MonitorChangeLog();
+        row.setResourceKind(MonitorHistoryService.HEARTBEAT);
+        row.setResourceId(7L);
+        row.setResourceName("nabiz-7");
+        row.setSeq(6);
+        row.setTeamId(5L);
+        // Eski kayıt: en uzun süre yokken en kısa süre 900 sn'ydi — bugünkü en uzun süre (600 sn) ile çelişir.
+        row.setSnapshot("{\"minRuntimeSeconds\":900}");
+        when(changeLogRepo.findByResourceKindAndResourceIdAndSeq(MonitorHistoryService.HEARTBEAT, 7L, 6))
+                .thenReturn(Optional.of(row));
+        mvc.perform(post("/api/monitoring/changes/heartbeat/7/6/restore").session(admin()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.field").value("min_runtime_seconds"));
+        verify(heartbeatMonitorRepo, never()).save(any());
+        verify(monitorHistory, never()).record(eq(MonitorHistoryService.HEARTBEAT), eq(7L), anyString(), any(),
+                eq(MonitorHistoryService.RESTORE), any(), any(), any(), any());
+
+        // Tersi: en uzun süre eski (daha kısa) değerine dönüyor ve bugünkü en kısa süreyle çelişiyor — aynı kural
+        HeartbeatMonitor m2 = mon(8L, 5L);
+        m2.setMinRuntimeSeconds(120);
+        m2.setMaxRuntimeSeconds(3600);
+        when(heartbeatMonitorRepo.findById(8L)).thenReturn(Optional.of(m2));
+        MonitorChangeLog row2 = new MonitorChangeLog();
+        row2.setResourceKind(MonitorHistoryService.HEARTBEAT);
+        row2.setResourceId(8L);
+        row2.setResourceName("nabiz-8");
+        row2.setSeq(2);
+        row2.setTeamId(5L);
+        row2.setSnapshot("{\"maxRuntimeSeconds\":60}");
+        when(changeLogRepo.findByResourceKindAndResourceIdAndSeq(MonitorHistoryService.HEARTBEAT, 8L, 2))
+                .thenReturn(Optional.of(row2));
+        mvc.perform(post("/api/monitoring/changes/heartbeat/8/2/restore").session(admin()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.field").value("min_runtime_seconds"));
+        verify(heartbeatMonitorRepo, never()).save(m2);
+    }
+
+    @Test
+    @DisplayName("geçmiş: SHORT_RUN nedeni satırda döner; nedensiz satırda 'reason' anahtarı YOK (eski satırlar aynı)")
+    void history_reasonField() throws Exception {
+        when(heartbeatMonitorRepo.findById(7L)).thenReturn(Optional.of(mon(7L, 5L)));
+        HeartbeatEvent shortRun = new HeartbeatEvent();
+        shortRun.setId(31L);
+        shortRun.setMonitorId(7L);
+        shortRun.setReceivedAt("2026-12-25T02:00:00");
+        shortRun.setSignal("FAIL");
+        shortRun.setOk(false);
+        shortRun.setLate(false);
+        shortRun.setReason(HeartbeatEvent.REASON_SHORT_RUN);
+        HeartbeatEvent plain = new HeartbeatEvent();
+        plain.setId(30L);
+        plain.setMonitorId(7L);
+        plain.setReceivedAt("2026-12-24T02:00:00");
+        plain.setSignal("SUCCESS");
+        plain.setOk(true);
+        plain.setLate(false);
+        when(heartbeatEventRepo.findHistory(eq(7L), anyString(), anyString(), any()))
+                .thenAnswer(a -> new PageImpl<>(List.of(shortRun, plain), a.getArgument(3), 2));
+        mvc.perform(get("/api/monitoring/heartbeat/7/history?days=7").session(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].reason").value("SHORT_RUN"))
+                .andExpect(jsonPath("$.data.items[1].reason").doesNotExist());
+    }
+
+    private static com.sitemonitor.model.HeartbeatRejection rejection(long id, String reason) {
+        com.sitemonitor.model.HeartbeatRejection r = new com.sitemonitor.model.HeartbeatRejection();
+        r.setId(id);
+        r.setMonitorId(7L);
+        r.setRejectedAt("2026-12-25T09:0" + (id % 10) + ":00");
+        r.setRejectedMs(1_800_000_000_000L + id);
+        r.setReason(reason);
+        r.setSignal("SUCCESS");
+        r.setSourceIp(SIGNAL_IP);
+        r.setUserAgent(SIGNAL_UA);
+        return r;
+    }
+
+    @Test
+    @DisplayName("reddedilen denemeler: en yeni 20 satır; IP / tarayıcı takım üyesine MASKELİ, global admin / AUDIT'e açık")
+    void rejections_identityMasked() throws Exception {
+        when(heartbeatMonitorRepo.findById(7L)).thenReturn(Optional.of(mon(7L, 5L)));
+        when(heartbeatRejectionRepo.findTop20ByMonitorIdOrderByIdDesc(7L))
+                .thenReturn(List.of(rejection(2L, "KEY_INVALID"), rejection(1L, "KEY_IN_URL")));
+        String masked = mvc.perform(get("/api/monitoring/heartbeat/7/rejections").session(member5()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(2))
+                .andExpect(jsonPath("$.data.items[0].reason").value("KEY_INVALID"))
+                .andExpect(jsonPath("$.data.items[0].source_ip").doesNotExist())
+                .andExpect(jsonPath("$.data.items[0].user_agent").doesNotExist())
+                .andExpect(jsonPath("$.data.keep").value(20))
+                .andExpect(jsonPath("$.identity_masked").value(true))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(masked).doesNotContain(SIGNAL_IP).doesNotContain("GateCron");
+        for (MockHttpSession viewer : List.of(admin(), audit())) {
+            mvc.perform(get("/api/monitoring/heartbeat/7/rejections").session(viewer))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.items[0].source_ip").value(SIGNAL_IP))
+                    .andExpect(jsonPath("$.data.items[0].user_agent").value(SIGNAL_UA))
+                    .andExpect(jsonPath("$.identity_masked").value(false));
+        }
+    }
+
+    @Test
+    @DisplayName("reddedilen denemeler: görülemeyen izleme 404 (okuma yok), olmayan izleme 404")
+    void rejections_scope() throws Exception {
+        when(heartbeatMonitorRepo.findById(7L)).thenReturn(Optional.of(mon(7L, 6L)));
+        mvc.perform(get("/api/monitoring/heartbeat/7/rejections").session(member5())).andExpect(status().isNotFound());
+        when(heartbeatMonitorRepo.findById(9L)).thenReturn(Optional.empty());
+        mvc.perform(get("/api/monitoring/heartbeat/9/rejections").session(admin())).andExpect(status().isNotFound());
+        verify(heartbeatRejectionRepo, never()).findTop20ByMonitorIdOrderByIdDesc(anyLong());
+    }
+
+    @Test
+    @DisplayName("liste: rejections_1h tek gruplu sorgudan (izlemesi olmayan 0); okunamazsa alan YOK (bilinmiyor ≠ 0)")
+    void list_rejectionCounts() throws Exception {
+        HeartbeatMonitor a = mon(7L, 5L);
+        HeartbeatMonitor b = mon(8L, 5L);
+        when(heartbeatMonitorRepo.findAllByOrderByNameAsc()).thenReturn(List.of(a, b));
+        when(heartbeatRejectionRepo.countSince(anyLong())).thenReturn(List.<Object[]>of(new Object[]{7L, 4L}));
+        mvc.perform(get("/api/monitoring/heartbeat").session(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].rejections_1h").value(4))
+                .andExpect(jsonPath("$.data[1].rejections_1h").value(0));
+        verify(heartbeatRejectionRepo).countSince(anyLong());
+
+        when(heartbeatRejectionRepo.countSince(anyLong())).thenThrow(new org.springframework.dao.QueryTimeoutException("yavaş"));
+        mvc.perform(get("/api/monitoring/heartbeat").session(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(7))
+                .andExpect(jsonPath("$.data[0].rejections_1h").doesNotExist());
     }
 }

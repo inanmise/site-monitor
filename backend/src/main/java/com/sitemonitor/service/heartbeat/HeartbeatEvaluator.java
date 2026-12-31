@@ -127,6 +127,16 @@ public final class HeartbeatEvaluator {
     }
 
     /**
+     * "Çok kısa bitti" kuralı (2026-12-25, varsayılan KAPALI): en kısa süre tanımlı (&gt; 0) VE süre BİLİNİYOR (eşleşen
+     * START) VE süre en kısa süreden KISA. Sınırda (süre = en kısa süre) kısa değildir. Süre bilinmiyorsa (START gelmedi)
+     * asla kısa sayılmaz — başarı normal başarıdır.
+     */
+    public static boolean shortRun(Integer minRuntimeSeconds, Long durationMs) {
+        if (minRuntimeSeconds == null || minRuntimeSeconds <= 0 || durationMs == null || durationMs < 0) return false;
+        return durationMs < minRuntimeSeconds * 1000L;
+    }
+
+    /**
      * Gelen sonuç sinyalinin cevapladığı beklenen an ve gecikmesi (alım yolu): sinyalden ÖNCEKİ çapanın vadesi;
      * {@code late} = sinyal son andan sonra geldi ve izinli uzun çalışmanın sonucu DEĞİL ({@link #withinAllowedRun} —
      * {@code runStartMs} = eşlenen START anı). Vade yoksa (bozuk tanım) {@code expected} null, geç değil.

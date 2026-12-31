@@ -42,6 +42,13 @@ export const GRACE_DEFAULT = 300
 export const RUNTIME_MIN = 60
 export const RUNTIME_MAX = 86400
 export const RUNTIME_DEFAULT = 3600
+/** "Çok kısa bitti" en kısa çalışma süresi (sn) sınırları — boş = kapalı (varsayılan; sunucu `MIN_SHORT_RUN_SECONDS` / `MAX_…`). */
+export const MIN_RUNTIME_MIN = 1
+export const MIN_RUNTIME_MAX = 86400
+/** Sinyalin sistemce yeniden yorumlanma gerekçesi (sunucu `HeartbeatEvent.REASON_*`; i18n `hbm.reason.*`). */
+export const SIGNAL_REASONS = Object.freeze(['SHORT_RUN'])
+/** Reddedilen istek gerekçeleri — sunucu `HeartbeatRejectionRecorder.REASONS` ile AYNI sıra (i18n `hbm.rej.reason.*|fix.*`). */
+export const REJECTION_REASONS = Object.freeze(['KEY_MISSING', 'KEY_INVALID', 'KEY_IN_URL', 'SOURCE_DENIED', 'RATE_LIMITED'])
 /** İzinli kaynak sayısı tavanı. */
 export const MAX_SOURCES = 20
 export const NAME_MAX = 200
@@ -192,6 +199,36 @@ export function runtimeProblem(enabled, v) {
   return null
 }
 
+/**
+ * En kısa çalışma süresi sorunu (yalnız açıkken): `required` | `range` | `not_below_max` | null. `maxSeconds` = en uzun
+ * çalışma süresi (açık değilse null) — ikisi birlikte açıksa en kısa < en uzun olmalı (sunucu kuralı).
+ */
+export function minRuntimeProblem(enabled, v, maxSeconds = null) {
+  if (!enabled) return null
+  if (v === '' || v == null) return 'required'
+  const n = Number(v)
+  if (!Number.isInteger(n) || n < MIN_RUNTIME_MIN || n > MIN_RUNTIME_MAX) return 'range'
+  const max = Number(maxSeconds)
+  if (maxSeconds != null && maxSeconds !== '' && Number.isFinite(max) && max > 0 && n >= max) return 'not_below_max'
+  return null
+}
+
+/** Gerekçe kodu → i18n anahtarı; bilinmeyen / boş → null (ham kod ekrana düşmez). */
+export const signalReasonKey = (code) => (SIGNAL_REASONS.includes(code) ? `hbm.reason.${code}` : null)
+/** Ret gerekçesi → metin / ne yapmalı anahtarları; bilinmeyen → genel metin. */
+export const rejectionReasonKey = (code) => (REJECTION_REASONS.includes(code) ? `hbm.rej.reason.${code}` : 'hbm.rej.reason.other')
+export const rejectionFixKey = (code) => (REJECTION_REASONS.includes(code) ? `hbm.rej.fix.${code}` : 'hbm.rej.fix.other')
+
+/**
+ * Son 1 saatteki reddedilen istek sayısı: sayı ≥ 0 ya da BİLİNMİYOR (null). Alan YOKSA (eski sunucu / okunamadı) null —
+ * "ret yok" demek değildir; kart / detay uyarısı yalnız bilinen bir sayı > 0 iken çizilir.
+ */
+export function rejectionsLastHour(m) {
+  if (!m || !Object.prototype.hasOwnProperty.call(m, 'rejections_1h')) return null
+  const n = Number(m.rejections_1h)
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null
+}
+
 /** TagInput CSV → kaynak listesi (kırpılmış, küçük harf, tekrar yok, sıra korunur). */
 export function parseSources(csv) {
   const out = []
@@ -303,7 +340,7 @@ export function signalStrip(spark) {
 
 /** Sunucu alan anahtarı → formun alan anahtarı (`allowed_sources[3]` → `allowed_sources`, camelCase → snake). */
 const SERVER_FIELD_ALIAS = { teamId: 'team_id', groupName: 'group_name', intervalSeconds: 'interval_seconds', graceSeconds: 'grace_seconds',
-  maxRuntimeSeconds: 'max_runtime_seconds', allowedSources: 'allowed_sources' }
+  maxRuntimeSeconds: 'max_runtime_seconds', minRuntimeSeconds: 'min_runtime_seconds', allowedSources: 'allowed_sources' }
 export function formFieldOf(key) {
   const k = String(key || '')
   const base = k.replace(/\[\d+\]$/, '')
