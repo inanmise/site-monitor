@@ -80,6 +80,64 @@ describe('YearReviewTextsDialog', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
+  it('409 → "Son hâli yükle": yazılan alan korunur, diğerleri güncel değeri alır, kayıt YENİ sürümü gönderir', async () => {
+    api.yearReview.saveTexts
+      .mockResolvedValueOnce({
+        success: false, status: 409, code: 'CONCURRENT_MODIFICATION', error: 'x',
+        updated_by_name: 'Sahte Yönetici', updated_at: '2026-12-31T08:00:00Z',
+      })
+      .mockImplementationOnce(async (_y, _l, body) => ok(yrTexts({ ...body, version: 6 })))
+    const { onClose } = setup()
+    await waitFor(() => expect(slot('yr-texts-thanks')).toBeTruthy())
+    fireEvent.change(slot('yr-texts-thanks'), { target: { value: 'Benim teşekkürüm.' } })
+    fireEvent.click(slot('yr-texts-save'))
+    await waitFor(() => expect(slot('yr-texts-conflict')).toBeTruthy())
+    // Arada başkası girişi değiştirmiş (sürüm 5).
+    api.yearReview.texts.mockResolvedValueOnce(ok(yrTexts({ version: 5, intro: 'Başkasının girişi.' })))
+    fireEvent.click(slot('yr-texts-load-latest'))
+    await waitFor(() => expect(slot('yr-texts-rebased')).toBeTruthy())
+    expect(slot('yr-texts-thanks').value).toBe('Benim teşekkürüm.')
+    expect(slot('yr-texts-intro').value).toBe('Başkasının girişi.')
+    expect(slot('yr-texts-rebased').getAttribute('data-kept')).toBe('thanks')
+    expect(slot('yr-texts-rebased').textContent).toContain(tEN('yr.texts.field.thanks'))
+    expect(slot('yr-texts-conflict')).toBeNull()
+    fireEvent.click(slot('yr-texts-save'))
+    await waitFor(() => expect(api.yearReview.saveTexts).toHaveBeenCalledTimes(2))
+    expect(api.yearReview.saveTexts).toHaveBeenLastCalledWith(2026, 'tr', { version: 5, thanks: 'Benim teşekkürüm.' })
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+  })
+
+  it('sonucu bilinmeyen kayıt → "Son hâli yükle": kayıt sunucuya ulaşmışsa "kaydedilmiş görünüyor", istek gitmez', async () => {
+    api.yearReview.saveTexts.mockResolvedValueOnce({ success: false, status: 0, code: 'REQUEST_TIMEOUT', error: '' })
+    setup()
+    await waitFor(() => expect(slot('yr-texts-invite')).toBeTruthy())
+    fireEvent.change(slot('yr-texts-invite'), { target: { value: 'Yeni davet.' } })
+    fireEvent.click(slot('yr-texts-save'))
+    await waitFor(() => expect(slot('yr-texts-unsure')).toBeTruthy())
+    api.yearReview.texts.mockResolvedValueOnce(ok(yrTexts({ version: 4, invite: 'Yeni davet.' })))
+    fireEvent.click(slot('yr-texts-load-latest'))
+    await waitFor(() => expect(slot('yr-texts-rebased')).toBeTruthy())
+    expect(slot('yr-texts-rebased').textContent).toContain(tEN('yr.texts.rebasedSaved'))
+    expect(slot('yr-texts-invite').value).toBe('Yeni davet.')
+  })
+
+  it('"Son hâli yükle" okunamazsa yazılan metin olduğu gibi kalır', async () => {
+    api.yearReview.saveTexts.mockResolvedValueOnce({
+      success: false, status: 409, code: 'CONCURRENT_MODIFICATION', error: 'x',
+    })
+    setup()
+    await waitFor(() => expect(slot('yr-texts-thanks')).toBeTruthy())
+    fireEvent.change(slot('yr-texts-thanks'), { target: { value: 'Benim teşekkürüm.' } })
+    fireEvent.click(slot('yr-texts-save'))
+    await waitFor(() => expect(slot('yr-texts-conflict')).toBeTruthy())
+    api.yearReview.texts.mockResolvedValueOnce({ success: false, status: 500, code: 'X', error: 'okunamadı' })
+    fireEvent.click(slot('yr-texts-load-latest'))
+    await waitFor(() => expect(api.yearReview.texts).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(slot('yr-texts-load-latest').disabled).toBe(false))
+    expect(slot('yr-texts-thanks').value).toBe('Benim teşekkürüm.')
+    expect(slot('yr-texts-conflict')).toBeTruthy()
+  })
+
   it('sunucu alan hatası alanın altında gösterilir', async () => {
     api.yearReview.saveTexts.mockResolvedValue({
       success: false, status: 400, code: 'VALIDATION_FAILED', error: 'x',

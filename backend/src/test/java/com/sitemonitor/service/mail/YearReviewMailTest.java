@@ -73,6 +73,50 @@ class YearReviewMailTest {
         assertThat(m.text()).doesNotContain("Açılan alarm");
     }
 
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> withSection(Map<String, Object> data, String name, Map<String, Object> patch) {
+        Map<String, Object> s = new LinkedHashMap<>((Map<String, Object>) data.get("sections"));
+        Map<String, Object> sec = new LinkedHashMap<>((Map<String, Object>) s.get(name));
+        sec.putAll(patch);
+        s.put(name, sec);
+        Map<String, Object> out = new LinkedHashMap<>(data);
+        out.put("sections", s);
+        return out;
+    }
+
+    @Test
+    void renewalsOutsideRetentionAreSaidNotZero() {
+        for (String lang : new String[]{"tr", "en"}) {
+            Map<String, Object> renewals = new LinkedHashMap<>();
+            renewals.put("renewals", null);
+            renewals.put("before_expiry", null);
+            renewals.put("clamped", true);
+            Map<String, Object> data = withSection(YearReviewSamples.payload(2025, false, lang), "certificates",
+                    Map.of("renewals", renewals, "errors", Map.of("renewals", "retention")));
+            MailDoc.Mail m = YearReviewMail.build(data, lang, BASE);
+            if ("tr".equals(lang)) {
+                assertThat(m.text()).contains("okunamadı").contains("saklama süresi dışında")
+                        .doesNotContain("Yenilenen sertifika: 0");
+            } else {
+                assertThat(m.text()).contains("could not be read").contains("retention period");
+            }
+        }
+    }
+
+    @Test
+    void truncatedCountsAreLowerBounds() {
+        Map<String, Object> data = withSection(YearReviewSamples.payload(2026, false, "tr"), "usage",
+                Map.of("new_users_truncated", true));
+        data = withSection(data, "thanks", Map.of("feedback_truncated", true, "teams_truncated", true));
+        MailDoc.Mail tr = YearReviewMail.build(data, "tr", BASE);
+        assertThat(tr.text()).contains("en az 188").contains("en az 47 bildirim").contains("Bu yıl en az 4 takım");
+        MailDoc.Mail en = YearReviewMail.build(data, "en", BASE);
+        assertThat(en.text()).contains("at least 188").contains("at least 47 reports").contains("at least 4 teams");
+        // Bayrak yoksa "en az" yazılmaz.
+        MailDoc.Mail plain = YearReviewMail.build(YearReviewSamples.payload(2026, false, "tr"), "tr", BASE);
+        assertThat(plain.text()).doesNotContain("en az ");
+    }
+
     @Test
     void unknownValuesAreDashesAndNoButtonWithoutHttpBase() {
         Map<String, Object> data = new LinkedHashMap<>(YearReviewSamples.payload(2026, false, "tr"));

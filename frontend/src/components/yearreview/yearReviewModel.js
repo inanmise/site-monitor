@@ -191,14 +191,15 @@ export function tabName(t, id) {
   if (!id) return UNKNOWN
   const key = `meta.tab.${id}.title`
   const v = t(key)
-  return v === key ? String(id) : v
+  return v === key ? t('yr.otherPage') : v
 }
 
 export function monitorTypeName(t, type) {
+  if (!type) return UNKNOWN
   const key = MONITOR_TYPE_KEYS[type]
-  if (!key) return String(type || UNKNOWN)
+  if (!key) return t('yr.otherType')
   const v = t(key)
-  return v === key ? String(type) : v
+  return v === key ? t('yr.otherType') : v
 }
 
 export function alertTypeName(t, type) {
@@ -365,13 +366,15 @@ export function sectionFigures(key, sec) {
   const s = sec
   const lvl = s.by_level || {}
   const ren = s.renewals || {}
+  // Yenileme sayıları sertifika geçmişinin saklama süresi dışına düştüyse sunucu null + errors.renewals = 'retention' yollar.
+  const renRetention = s.errors?.renewals === 'retention' ? { retention: true } : null
   switch (key) {
     case 'usage':
       return [
         { id: 'users', value: s.users, kind: 'number' },
         { id: 'sessions', value: s.sessions, kind: 'number' },
         { id: 'avg_sessions', value: s.avg_sessions, kind: 'number1' },
-        { id: 'new_users', value: s.new_users_total, kind: 'number' },
+        { id: 'new_users', value: s.new_users_total, kind: 'number', atLeast: s.new_users_truncated === true },
         { id: 'busiest_day', value: s.busiest_day?.day ?? null, kind: 'day', sub: s.busiest_day ? { sessions: s.busiest_day.sessions, weekday: s.busiest_day.weekday } : null },
       ]
     case 'screens':
@@ -407,9 +410,9 @@ export function sectionFigures(key, sec) {
       return [
         { id: 'network', value: s.network, kind: 'number' },
         { id: 'uploaded', value: s.uploaded, kind: 'number' },
-        { id: 'renewals', value: ren.renewals ?? null, kind: 'number' },
-        { id: 'before_expiry', value: ren.before_expiry ?? null, kind: 'number' },
-        { id: 'lapses', value: ren.lapses ?? null, kind: 'number' },
+        { id: 'renewals', value: ren.renewals ?? null, kind: 'number', sub: renRetention },
+        { id: 'before_expiry', value: ren.before_expiry ?? null, kind: 'number', sub: renRetention },
+        { id: 'lapses', value: ren.lapses ?? null, kind: 'number', sub: renRetention },
       ]
     case 'processes':
       return [
@@ -424,9 +427,9 @@ export function sectionFigures(key, sec) {
       ]
     case 'thanks':
       return [
-        { id: 'feedback', value: s.feedback, kind: 'number' },
-        { id: 'feedback_people', value: s.feedback_people, kind: 'number' },
-        { id: 'team_count', value: s.team_count, kind: 'number' },
+        { id: 'feedback', value: s.feedback, kind: 'number', atLeast: s.feedback_truncated === true },
+        { id: 'feedback_people', value: s.feedback_people, kind: 'number', atLeast: s.feedback_truncated === true },
+        { id: 'team_count', value: s.team_count, kind: 'number', atLeast: s.teams_truncated === true },
       ]
     case 'product':
       return [
@@ -448,9 +451,12 @@ export function isKnown(fig) {
   return isNum(fig.value)
 }
 
-/** Rakamın ekran / PDF metni. */
+/** Rakamın ekran / PDF metni. Okuma sınırına takılan sayı (`atLeast`) "en az N" yazılır. */
 export function formatFigure(fig, t, lang) {
   if (!isKnown(fig)) return UNKNOWN
+  if (fig.atLeast === true && (fig.kind === 'number' || fig.kind === undefined)) {
+    return t('yr.atLeast', fmtNumber(fig.value, lang, 0))
+  }
   switch (fig.kind) {
     case 'number1': return fmtNumber(fig.value, lang, 1)
     case 'pct': return fmtPct(fig.value, lang, 1)
@@ -466,6 +472,7 @@ export function formatFigure(fig, t, lang) {
 export function figureSub(fig, t, lang) {
   const s = fig?.sub
   if (!s) return ''
+  if (s.retention === true) return t('yr.sub.retention')
   switch (fig.id) {
     case 'busiest_day':
       return isNum(s.sessions) ? t('yr.sub.busiestDay', weekdayName(s.weekday, lang), fmtNumber(s.sessions, lang)) : ''
@@ -513,6 +520,29 @@ export function periodText(data, t, lang) {
   if (!p) return UNKNOWN
   if (data.live) return t('yr.period.live', fmtDay(p.from, lang), fmtDay(p.through, lang))
   return t('yr.period.closed', fmtDay(p.from, lang), fmtDay(p.to, lang))
+}
+
+/**
+ * Kaynak satırı: dondurulmuş özet "Donduruldu: <tarih>", yeniden hesaplanmışsa "Yeniden hesaplandı: <tarih>",
+ * canlı özet "Hesaplandı: <tarih>". Kişi adı yalnız ekranda ve yalnız `withName` ile (sunucu adı yalnız genel
+ * yöneticiye yollar); PDF, afiş ve e-posta adı hiç yazmaz.
+ */
+export function sourceText(data, t, lang, { withName = false } = {}) {
+  if (data?.source === 'snapshot' && data.frozen_at) {
+    const at = fmtStamp(data.frozen_at, lang)
+    const name = withName && typeof data.frozen_by_name === 'string' && data.frozen_by_name.trim() ? data.frozen_by_name.trim() : null
+    if (data.recomputed === true) return name ? t('yr.hero.recomputedAt', at, name) : t('yr.hero.recomputedAtPlain', at)
+    return name ? t('yr.hero.frozenAt', at, name) : t('yr.hero.frozenAtPlain', at)
+  }
+  return data?.computed_at ? t('yr.hero.computedAt', fmtStamp(data.computed_at, lang)) : ''
+}
+
+/** Yeniden hesapta yenilenen bölümlerin adları ("Kullanım, Bildirimler"). Bilinmeyen anahtar atlanır. */
+export function refreshedSectionsText(keys, t) {
+  const names = (Array.isArray(keys) ? keys : [])
+    .map((k) => { const key = `yr.sec.${k}`; const v = t(key); return v === key ? null : v })
+    .filter(Boolean)
+  return names.length ? names.join(', ') : UNKNOWN
 }
 
 /** Ekran kullanımı kısmi mi (yılın başından değil)? */
@@ -572,6 +602,29 @@ export function textsDiff(form, base, version) {
   if (!sameHighlights(cleaned, normalizeHighlights(base.highlights))) body.highlights = cleaned
   if (!Object.keys(body).length) return null
   return { version: Number(version) || 0, ...body }
+}
+
+/**
+ * "Son hâli yükle" (409 ya da sonucu bilinmeyen kayıt): sunucudaki güncel metinler yeni taban olur; kullanıcının ESKİ
+ * tabana göre değiştirdiği alanlar bu güncel değerlerin üstüne yeniden konur (yazılan metin kaybolmaz). Değişmeyen
+ * alanlar güncel değeri alır. `kept` = korunan alanlar (TEXT_FIELDS sırası, sonra 'highlights').
+ */
+export function rebaseTexts(form, oldBase, freshTexts) {
+  const fresh = textsForm(freshTexts)
+  const next = { ...fresh, highlights: fresh.highlights.map((h) => ({ ...h })) }
+  const kept = []
+  for (const f of TEXT_FIELDS) {
+    if ((form?.[f] ?? '') !== (oldBase?.[f] ?? '')) {
+      next[f] = String(form?.[f] ?? '')
+      kept.push(f)
+    }
+  }
+  const cleaned = normalizeHighlights(form?.highlights).filter((h) => h.title.trim() !== '' || h.body.trim() !== '')
+  if (!sameHighlights(cleaned, normalizeHighlights(oldBase?.highlights))) {
+    next.highlights = normalizeHighlights(form?.highlights)
+    kept.push('highlights')
+  }
+  return { form: next, base: fresh, kept }
 }
 
 /** Sunucunun saydığı uzunluk: satır sonu tek karaktere indirilmiş, kırpılmış metnin kod noktası sayısı. */

@@ -104,6 +104,7 @@ import CollapsibleSection from './components/ui/CollapsibleSection.jsx'
 import PageHeader from './components/ui/PageHeader.jsx'
 import { AlarmsPermissionProbe, MonitorPageBody, MonitorViewSwitch, useMonitorAlarmsView } from './components/monitoring/alarms/MonitorAlarms.jsx'
 import ChannelReportsScopeProbe from './components/ChannelReportsScopeProbe.jsx'
+import PermissionViewProbe from './components/PermissionViewProbe.jsx'
 import { isTvModeActive, onTvModeChange } from './utils/tvMode.js'
 import { TAB_META } from './components/palette/paletteModel.js'   // sekme başlığı ikonu = kenar çubuğundaki ikon
 // Markalı 404 + sayfa meta'sı (2026-10-08): sekme anahtarları tek kaynakta; bilinmeyen/kapalı sekmede panel
@@ -928,10 +929,12 @@ export default function App() {
   // okunana dek en çok 5 sn BEKLER; görünmüyorsa ya da 5 sn'de okunamadıysa Pano'da kalınır. Kullanıcı bu arada kendisi
   // başka sekmeye geçtiyse (handleTabChange / Geri) karar hiç uygulanmaz.
   const [chReportsVisible, setChReportsVisible] = useState(null)
+  // Yıl Özeti açılış seçeneği Nav kuralıyla (rol ADMIN + `year_review.read` görüntüleme): null = izin okunmadı
+  const [yearReviewReadable, setYearReviewReadable] = useState(null)
   const landingIds = useMemo(
-    () => landingTabOptions({ systemRole, globalAdmin, weeklyReportsVisible, channelReportsVisible: chReportsVisible })
+    () => landingTabOptions({ systemRole, globalAdmin, weeklyReportsVisible, channelReportsVisible: chReportsVisible, yearReviewReadable })
       .map((o) => o.id).filter((id) => VALID_TABS.has(id)),
-    [systemRole, globalAdmin, weeklyReportsVisible, chReportsVisible])
+    [systemRole, globalAdmin, weeklyReportsVisible, chReportsVisible, yearReviewReadable])
   // Bekleme SINIRLI (inceleme bulgusu 6): izin anlık görüntüsü asılı kalırsa (istek ≤ 90 sn) karar o kadar bekleyip
   // kullanıcıyı geç taşıyordu. En çok LANDING_SCOPE_WAIT_MS (5 sn) beklenir; sonra görünürlük BİLİNMİYORSA açılış sekmesi
   // uygulanmaz, Pano'da kalınır. Zamanlayıcı aynı oturumun (landingRef nesnesi) kaydına yazar — yeni giriş yeni nesne açar.
@@ -1490,6 +1493,7 @@ export default function App() {
     setGroupFilter('all'); setTagFilter('all'); setStatsFilter(null); setPlatformFilter([]); setActivityFilter('all')
     // Önceki kullanıcının Kanal raporları görünürlüğü sonraki girişin açılış kararına taşınmasın (H paketi 2026-11-26)
     setChReportsVisible(null)
+    setYearReviewReadable(null)
   }
 
   /**
@@ -2327,6 +2331,7 @@ export default function App() {
     <PermissionsProvider user={user}>
       <AlarmsPermissionProbe onChange={setDashAlarmsPerm} />
       <ChannelReportsScopeProbe onChange={setChReportsVisible} />
+      <PermissionViewProbe resource="year_review.read" onChange={setYearReviewReadable} />
     <UserDirectoryProvider>
     <TeamDirectoryProvider>
     <TourProvider ctx={tourCtx} tourState={tourState} onPersist={persistTour}>
@@ -2676,7 +2681,7 @@ export default function App() {
                     return res
                   }}
                   // Açılış sekmesi (öneri 23): yalnız açabildiği sekmeler (Pano varsayılan seçenek, listede yok)
-                  landingOptions={landingTabOptions({ systemRole, globalAdmin, weeklyReportsVisible, channelReportsVisible: chReportsVisible }).filter((o) => VALID_TABS.has(o.id))} />
+                  landingOptions={landingTabOptions({ systemRole, globalAdmin, weeklyReportsVisible, channelReportsVisible: chReportsVisible, yearReviewReadable }).filter((o) => VALID_TABS.has(o.id))} />
               </div>
             )}
 

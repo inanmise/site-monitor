@@ -489,11 +489,14 @@ public final class RetentionCatalog {
                 + "dolduktan sonra yıllık özetin tek kaynağıdır. Büyüme sınırlı (ayda ~90 satır), silinmez."),
         info("year-review-snapshots", "year_review_snapshots", Mode.BOUNDED, DataClass.OPERATIONAL,
                 "Yıl Özeti dondurulmuş sonucu (2026-12-31): yıl başına TEK satır — biten yılın kurum geneli sayıları (maskeli "
-                + "kullanıcı adları, takım adları; tam ad / e-posta yok). Geçmiş yılın ekranı ve e-postası bu kayıttan çizilir; "
-                + "yılda bir satır, silinmez."),
+                + "kullanıcı adları, takım adları; tam ad / e-posta yok). Yeniden hesaplayan kişi sütunu yalnız genel yöneticinin "
+                + "görünen adını ya da nötr 'Genel yönetici' etiketini tutar (sicil değil) ve yalnız genel yöneticilere gösterilir. "
+                + "Geçmiş yılın ekranı ve e-postası bu kayıttan çizilir; yılda bir satır, silinmez."),
         info("year-review-texts", "year_review_texts", Mode.BOUNDED, DataClass.OPERATIONAL,
                 "Yıl Özeti metinleri (2026-12-31): yıl × dil başına bir satır — giriş, teşekkür, davet ve öne çıkanlar metni (genel "
-                + "yöneticinin yazdığı serbest metin, kişisel veri yok). Yılda en çok iki satır (TR + EN), silinmez."),
+                + "yöneticinin yazdığı serbest metin). Son güncelleyen sütunu genel yöneticinin görünen adını ya da nötr "
+                + "'Genel yönetici' etiketini tutar (sicil değil) ve yalnız genel yöneticilere gösterilir. Yılda en çok iki satır "
+                + "(TR + EN), silinmez."),
         info("executive-summary-reports", "executive_summary_reports", Mode.BOUNDED, DataClass.OPERATIONAL,
                 "Aylık yönetici özeti gönderim kaydı (2026-10-10): ay başına TEK satır — durum, alıcı sayısı, dilim sonucu ve "
                 + "gönderilen özetin içeriği (sayılar, takım adları; kişisel veri yok). 'Tam bir kez' kapısıdır; yılda 12 satır, "

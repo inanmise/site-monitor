@@ -14,8 +14,8 @@ import ModalShell from '../ui/ModalShell.jsx'
 import SegmentedControl from '../ui/SegmentedControl.jsx'
 import { useToast } from '../ui/Toast.jsx'
 import {
-  TEXT_FIELDS, TEXT_LIMITS, failureKind, fmtStamp, mapHighlightErrors, serverFieldErrors, textLength, textsDiff,
-  textsForm, validateTexts,
+  TEXT_FIELDS, TEXT_LIMITS, failureKind, fmtStamp, mapHighlightErrors, rebaseTexts, serverFieldErrors, textLength,
+  textsDiff, textsForm, validateTexts,
 } from './yearReviewModel.js'
 
 const LIMIT_OF = { intro: TEXT_LIMITS.intro, thanks: TEXT_LIMITS.thanks, invite: TEXT_LIMITS.invite }
@@ -24,7 +24,9 @@ const LANGS = ['tr', 'en']
 /**
  * Yıl özeti metinleri (giriş, teşekkür, davet, vurgular) — yalnız genel yönetici. Her dil ayrı kayıt; açılışta sunucudan
  * okunur (varsayılanlar doldurulmuş hâlde), yalnız değişen alanlar + `version` gönderilir. Boş bırakılan alan
- * varsayılana döner. Başkası arada kaydettiyse (409) kim / ne zaman söylenir; yazılanı ezmeden "Son hâli yükle".
+ * varsayılana döner. Başkası arada kaydettiyse (409) kim / ne zaman söylenir; "Son hâli yükle" güncel metinleri
+ * getirir ve kullanıcının değiştirdiği alanları onların üstüne yeniden koyar (yazılan metin kaybolmaz, yeni sürüm taban
+ * olur). Sonucu bilinmeyen kayıtta da aynı yol işler.
  */
 export default function YearReviewTextsDialog({ open, year, initialLang = 'tr', onClose, onSaved }) {
   const t = useT()
@@ -39,6 +41,7 @@ export default function YearReviewTextsDialog({ open, year, initialLang = 'tr', 
   const [errors, setErrors] = useState({})
   const [banner, setBanner] = useState(null)
   const [saving, setSaving] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const seq = useRef(0)
   const ctrl = useRef(null)
 
@@ -64,6 +67,35 @@ export default function YearReviewTextsDialog({ open, year, initialLang = 'tr', 
     setLoad({ state: kind === 'unsupported' ? 'unsupported' : 'failed', message: res?.error || null })
   }, [year])
 
+  /** Güncel metinleri okur; eski tabana göre değiştirilen alanlar korunur (rebaseTexts). Okunamazsa form olduğu gibi kalır. */
+  const loadLatest = async () => {
+    if (!form || !base || refreshing || saving) return
+    const my = ++seq.current
+    ctrl.current?.abort()
+    const ac = new AbortController()
+    ctrl.current = ac
+    const typed = form
+    const oldBase = base
+    setRefreshing(true)
+    try {
+      const res = await api.yearReview.texts(year, lang, { signal: ac.signal })
+      if (my !== seq.current) return
+      if (res?.success && res.data) {
+        const r = rebaseTexts(typed, oldBase, res.data)
+        setForm(r.form)
+        setBase(r.base)
+        setMeta(res.data)
+        setErrors({})
+        const pending = textsDiff(r.form, r.base, res.data.version) !== null
+        setBanner({ kind: 'rebased', kept: r.kept, pending })
+        return
+      }
+      if (res) toast.error(res.error || t('yr.texts.readProblemBody'))
+    } finally {
+      if (my === seq.current) setRefreshing(false)
+    }
+  }
+
   useEffect(() => {
     if (!open) return undefined
     read(lang)
@@ -73,9 +105,13 @@ export default function YearReviewTextsDialog({ open, year, initialLang = 'tr', 
   }, [open, year])
 
   const dirty = Boolean(form && base && textsDiff(form, base, meta?.version) !== null)
+  const locked = saving || refreshing
+  const keptText = (kept) => kept
+    .map((k) => (k === 'highlights' ? t('yr.texts.highlightsTitle') : t(`yr.texts.field.${k}`)))
+    .join(', ')
 
   const switchLang = async (next) => {
-    if (next === lang || saving) return
+    if (next === lang || locked) return
     if (dirty) {
       const ok = await showConfirm({
         title: t('yr.texts.discardTitle'), message: t('yr.texts.discardBody'),
@@ -88,7 +124,7 @@ export default function YearReviewTextsDialog({ open, year, initialLang = 'tr', 
   }
 
   const close = async () => {
-    if (saving) return
+    if (locked) return
     if (dirty) {
       const ok = await showConfirm({
         title: t('yr.texts.discardTitle'), message: t('yr.texts.discardBody'),
@@ -121,7 +157,7 @@ export default function YearReviewTextsDialog({ open, year, initialLang = 'tr', 
   }
 
   const save = async () => {
-    if (!form || saving) return
+    if (!form || locked) return
     const client = validateTexts(form)
     if (Object.keys(client).length) {
       setErrors(client)
@@ -180,8 +216,8 @@ export default function YearReviewTextsDialog({ open, year, initialLang = 'tr', 
 
   const footer = load.state === 'ok' ? (
     <>
-      <Button type="button" variant="outline" onClick={close} disabled={saving}>{t('yr.cancel')}</Button>
-      <Button type="button" onClick={save} disabled={saving} data-slot="yr-texts-save">
+      <Button type="button" variant="outline" onClick={close} disabled={locked}>{t('yr.cancel')}</Button>
+      <Button type="button" onClick={save} disabled={locked} data-slot="yr-texts-save">
         {saving ? t('yr.texts.saving') : t('yr.texts.save')}
       </Button>
     </>
@@ -190,7 +226,7 @@ export default function YearReviewTextsDialog({ open, year, initialLang = 'tr', 
   )
 
   return (
-    <ModalShell open={open} onClose={close} title={t('yr.texts.title', year)} icon={PenLine} size="lg" busy={saving}
+    <ModalShell open={open} onClose={close} title={t('yr.texts.title', year)} icon={PenLine} size="lg" busy={locked}
       dismissOnBackdrop={false} scrollBody footer={footer}>
       <div data-slot="yr-texts" className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-center gap-3">
@@ -231,10 +267,14 @@ export default function YearReviewTextsDialog({ open, year, initialLang = 'tr', 
               <div data-slot="yr-texts-conflict">
                 <AlertBanner tone="warning" role="alert" title={t('yr.texts.conflictTitle')}
                   actions={<Button type="button" size="sm" variant="outline" className="pointer-coarse:h-10"
-                    onClick={() => read(lang)}><RotateCcw aria-hidden="true" />{t('yr.texts.loadLatest')}</Button>}>
-                  {banner.who || banner.when
-                    ? t('yr.texts.conflictWho', banner.who || t('yr.texts.someone'), fmtStamp(banner.when, uiLang))
-                    : t('yr.texts.conflictBody')}
+                    onClick={loadLatest} disabled={locked} data-slot="yr-texts-load-latest">
+                    <RotateCcw aria-hidden="true" />{refreshing ? t('yr.texts.loadingLatest') : t('yr.texts.loadLatest')}</Button>}>
+                  {(banner.who || banner.when) && (
+                    <span className="block" data-slot="yr-texts-conflict-who">
+                      {t('yr.texts.conflictWho', banner.who || t('yr.texts.someone'), fmtStamp(banner.when, uiLang))}
+                    </span>
+                  )}
+                  <span className="block">{t('yr.texts.conflictBody')}</span>
                 </AlertBanner>
               </div>
             )}
@@ -242,8 +282,20 @@ export default function YearReviewTextsDialog({ open, year, initialLang = 'tr', 
               <div data-slot="yr-texts-unsure">
                 <AlertBanner tone="warning" role="alert" title={t('yr.texts.unsureTitle')}
                   actions={<Button type="button" size="sm" variant="outline" className="pointer-coarse:h-10"
-                    onClick={() => read(lang)}><RotateCcw aria-hidden="true" />{t('yr.texts.loadLatest')}</Button>}>
+                    onClick={loadLatest} disabled={locked} data-slot="yr-texts-load-latest">
+                    <RotateCcw aria-hidden="true" />{refreshing ? t('yr.texts.loadingLatest') : t('yr.texts.loadLatest')}</Button>}>
                   {t('yr.texts.unsureBody')}
+                </AlertBanner>
+              </div>
+            )}
+            {banner?.kind === 'rebased' && (
+              <div data-slot="yr-texts-rebased" data-kept={banner.kept.join(',')}>
+                <AlertBanner tone="info" role="status" title={t('yr.texts.rebasedTitle')}>
+                  {banner.kept.length === 0
+                    ? t('yr.texts.rebasedNone')
+                    : banner.pending
+                      ? t('yr.texts.rebasedKept', keptText(banner.kept))
+                      : t('yr.texts.rebasedSaved')}
                 </AlertBanner>
               </div>
             )}
@@ -261,7 +313,7 @@ export default function YearReviewTextsDialog({ open, year, initialLang = 'tr', 
                   hint={t('yr.texts.count', len, limit)} hintTone={len > limit ? 'warn' : undefined}>
                   {({ id, describedBy, invalid }) => (
                     <Textarea id={id} aria-describedby={describedBy} aria-invalid={invalid} rows={key === 'invite' ? 3 : 5}
-                      value={form[key]} onChange={(e) => setField(key, e.target.value)} disabled={saving}
+                      value={form[key]} onChange={(e) => setField(key, e.target.value)} disabled={locked}
                       data-slot={`yr-texts-${key}`} />
                   )}
                 </Field>
@@ -290,7 +342,7 @@ export default function YearReviewTextsDialog({ open, year, initialLang = 'tr', 
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-muted-foreground">{t('yr.texts.highlightN', i + 1)}</span>
                       <Button type="button" variant="ghost" size="sm" className="pointer-coarse:h-10"
-                        onClick={() => removeHighlight(i)} disabled={saving}
+                        onClick={() => removeHighlight(i)} disabled={locked}
                         aria-label={t('yr.texts.removeHighlight', i + 1)}>
                         <Trash2 aria-hidden="true" />{t('yr.texts.remove')}
                       </Button>
@@ -300,7 +352,7 @@ export default function YearReviewTextsDialog({ open, year, initialLang = 'tr', 
                       hint={t('yr.texts.count', textLength(h.title), TEXT_LIMITS.highlightTitle)}>
                       {({ id, describedBy, invalid }) => (
                         <Input id={id} aria-describedby={describedBy} aria-invalid={invalid} value={h.title}
-                          onChange={(e) => setHighlight(i, 'title', e.target.value)} disabled={saving} />
+                          onChange={(e) => setHighlight(i, 'title', e.target.value)} disabled={locked} />
                       )}
                     </Field>
                     <Field name={`highlights[${i}].body`} label={t('yr.texts.highlightBody')} className="mb-0"
@@ -308,7 +360,7 @@ export default function YearReviewTextsDialog({ open, year, initialLang = 'tr', 
                       hint={t('yr.texts.count', textLength(h.body), TEXT_LIMITS.highlightBody)}>
                       {({ id, describedBy, invalid }) => (
                         <Textarea id={id} aria-describedby={describedBy} aria-invalid={invalid} rows={2} value={h.body}
-                          onChange={(e) => setHighlight(i, 'body', e.target.value)} disabled={saving} />
+                          onChange={(e) => setHighlight(i, 'body', e.target.value)} disabled={locked} />
                       )}
                     </Field>
                   </li>
@@ -316,7 +368,7 @@ export default function YearReviewTextsDialog({ open, year, initialLang = 'tr', 
               </ol>
               <div>
                 <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" onClick={addHighlight}
-                  disabled={saving || form.highlights.length >= TEXT_LIMITS.highlights} data-slot="yr-texts-add">
+                  disabled={locked || form.highlights.length >= TEXT_LIMITS.highlights} data-slot="yr-texts-add">
                   <Plus aria-hidden="true" />{t('yr.texts.addHighlight')}
                 </Button>
               </div>

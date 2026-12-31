@@ -1,7 +1,7 @@
 import { useLanguage, useT } from '../../i18n/index.jsx'
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table'
 import { cn } from '@/lib/utils'
-import { fmtMonth, fmtNumber, fmtPct, hasSeriesData, heatCells, seriesMax, weekdayName, UNKNOWN } from './yearReviewModel.js'
+import { fmtMonth, fmtNumber, fmtPct, hasSeriesData, heatCells, isNum, seriesMax, weekdayName, UNKNOWN } from './yearReviewModel.js'
 
 /*
  * Yıl Özeti grafikleri — bağımlılıksız SVG / CSS ızgarası (sayfa tembel yüklenir, grafik kütüphanesi getirmez).
@@ -130,15 +130,18 @@ export function ShareBars({ rows, caption, slot = 'yr-share-bars', valueText, ma
       <figcaption className="sr-only">{caption}</figcaption>
       <ul className="flex flex-col gap-2">
         {rows.map((r) => (
-          <li key={r.key} data-slot={`${slot}-row`} data-key={r.key} className="min-w-0">
+          // Değeri bilinmeyen satır (sayı değil) çubuk çizmez — 0 gibi görünmesin.
+          <li key={r.key} data-slot={`${slot}-row`} data-key={r.key} data-unknown={isNum(r.value) ? undefined : 'true'} className="min-w-0">
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
               <span className="min-w-0 [overflow-wrap:anywhere]">{r.label}</span>
               <span className="tabular-nums text-muted-foreground">{fmt(r)}</span>
             </div>
-            <svg aria-hidden="true" viewBox="0 0 100 4" preserveAspectRatio="none" className="mt-1 block h-1.5 w-full">
-              <rect x="0" y="0" width="100" height="4" rx="2" fill="var(--muted)" />
-              <rect x="0" y="0" width={Math.min(100, Math.max(0.8, ((Number(r.value) || 0) / max) * 100))} height="4" rx="2" fill={BAR_COLOR} />
-            </svg>
+            {isNum(r.value) && (
+              <svg aria-hidden="true" viewBox="0 0 100 4" preserveAspectRatio="none" className="mt-1 block h-1.5 w-full">
+                <rect x="0" y="0" width="100" height="4" rx="2" fill="var(--muted)" />
+                <rect x="0" y="0" width={Math.min(100, Math.max(0.8, (Number(r.value) / max) * 100))} height="4" rx="2" fill={BAR_COLOR} />
+              </svg>
+            )}
           </li>
         ))}
       </ul>

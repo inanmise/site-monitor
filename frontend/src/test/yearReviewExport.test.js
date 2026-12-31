@@ -54,7 +54,7 @@ vi.mock('../utils/csvExport.js', () => ({
   downloadBlob: vi.fn((name) => { dl.files.push(name); return dl.ok }),
 }))
 
-const { exportYearReviewPdf, exportYearReviewPng, drawPoster, pdfSafe, wrapLines } = await import('../components/yearreview/yearReviewExport.js')
+const { exportYearReviewPdf, exportYearReviewPng, drawPoster, pdfSafe, wrapLines, fitLines } = await import('../components/yearreview/yearReviewExport.js')
 const { TR } = await import('../i18n/tr.js')
 const { EN } = await import('../i18n/en.js')
 const { yrData } = await import('../../e2e/support/yearReviewMocks.js')
@@ -186,5 +186,71 @@ describe('yearReviewExport — PNG afiş', () => {
     try {
       expect(await exportYearReviewPng(yrData(), tOf(EN), 'en')).toBe(false)
     } finally { gc.mockRestore(); tb.mockRestore() }
+  })
+})
+
+/** Yazı boyutunu `ctx.font`tan okuyan sahte bağlam: her harf ≈ 0,6 × px; her fillText satırının genişliği kaydedilir. */
+function sizedCtx() {
+  const drawn = []
+  const ctx = {
+    drawn,
+    fillStyle: '', font: '', textBaseline: '',
+    createLinearGradient: () => ({ addColorStop() {} }),
+    fillRect() {},
+    drawImage() {},
+    px() { const m = /(\d+)px/.exec(this.font); return m ? Number(m[1]) : 16 },
+    measureText(s) { return { width: String(s).length * this.px() * 0.6 } },
+    fillText(s, x, y) { drawn.push({ text: String(s), x, y, width: this.measureText(s).width, px: this.px() }) },
+  }
+  return ctx
+}
+
+describe('yearReviewExport — afişte uzun dönem / kaynak metni (F2)', () => {
+  const LONG = 'Kısmi dönem: izleme verisi yalnız 3 Mart 2026 tarihinden itibaren toplanmış durumda ve sürüyor'
+  const W = 1080
+  const PAD = 80
+
+  it('70+ karakterlik dönem ve kaynak metni en çok 2 satır, her satır W − 2·pad içinde, kutular / teşekkürle çakışmaz', () => {
+    expect(LONG.length).toBeGreaterThanOrEqual(70)
+    const ctx = sizedCtx()
+    const t = (k, ...a) => (k === 'yr.period.closed' || k === 'yr.period.live' || k.startsWith('yr.hero.') ? LONG : tOf(TR)(k, ...a))
+    const data = yrData({ source: 'snapshot', frozen_at: '2027-01-01T03:10:00Z', recomputed: false, frozen_by_name: 'Ornek Yonetici' })
+    drawPoster(ctx, data, t, 'tr')
+    for (const d of ctx.drawn) expect(d.width).toBeLessThanOrEqual(W - PAD * 2)
+    const periodLines = ctx.drawn.filter((d) => d.y >= 600 && d.y < 660)
+    expect(periodLines.length).toBeGreaterThanOrEqual(1)
+    expect(periodLines.length).toBeLessThanOrEqual(2)
+    const sourceLines = ctx.drawn.filter((d) => d.y > 1200 && d.px <= 24)
+    expect(sourceLines.length).toBeGreaterThanOrEqual(1)
+    expect(sourceLines.length).toBeLessThanOrEqual(2)
+    // Kaynak satırları teşekkürün altında, afişin içinde.
+    for (const s of sourceLines) expect(s.y).toBeLessThanOrEqual(1350)
+    const thanks = ctx.drawn.filter((d) => d.px === 34)
+    if (thanks.length) expect(Math.max(...thanks.map((d) => d.y))).toBeLessThan(Math.min(...sourceLines.map((d) => d.y)))
+    // Afişte kişi adı yok (B3).
+    expect(ctx.drawn.map((d) => d.text).join('\n')).not.toContain('Ornek Yonetici')
+  })
+
+  it('fitLines: tek uzun sözcük en küçük boyutta da sığmazsa "…" ile kısalır; satır sınırı aşılmaz', () => {
+    const ctx = sizedCtx()
+    const r = fitLines(ctx, 'x'.repeat(400), 300, { size: 30, minSize: 20, family: 'sans-serif' })
+    expect(r.size).toBe(20)
+    expect(r.lines.length).toBeLessThanOrEqual(2)
+    for (const l of r.lines) expect(ctx.measureText(l).width).toBeLessThanOrEqual(300)
+    expect(r.lines[r.lines.length - 1].endsWith('…')).toBe(true)
+  })
+
+  it('fitLines: sığan metin ilk boyutta tek satır', () => {
+    const ctx = sizedCtx()
+    const r = fitLines(ctx, 'Kısa dönem', 900, { size: 30, minSize: 20, family: 'sans-serif' })
+    expect(r).toEqual({ size: 30, lines: ['Kısa dönem'] })
+  })
+
+  it('PDF kaynak satırında kişi adı yok (B3)', async () => {
+    const data = yrData({ source: 'snapshot', frozen_at: '2027-01-01T03:10:00Z', recomputed: true, frozen_by_name: 'Ornek Yonetici' })
+    await exportYearReviewPdf(data, tOf(TR), 'tr')
+    const joined = printed().join('\n')
+    expect(joined).not.toContain('Ornek Yonetici')
+    expect(joined).toContain('Yeniden hesaplandı:')
   })
 })

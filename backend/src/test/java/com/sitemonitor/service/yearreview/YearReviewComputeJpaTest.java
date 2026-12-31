@@ -234,6 +234,51 @@ class YearReviewComputeJpaTest {
         assertThat(((Number) m2.get("availability_pct")).doubleValue())
                 .as("nabız erişilebilirliğe girmez, önceki yıl sayılmaz").isEqualTo(99.0);
         assertThat(m2).doesNotContainKey("errors");
+        assertThat(m2.get("utc_days")).as("günler UTC — ekran not düşer").isEqualTo(true);
+    }
+
+    @Test
+    @DisplayName("Satır sınırı: sınır + 1 okunur; aşılırsa *_truncated işaretlenir ve sayı alt sınırdır (sessiz kesme yok)")
+    void rowCapsMarkTruncated() {
+        jdbc.update("INSERT INTO login_issue_reports(reported_at, username, message, status, image_count, source, category) "
+                + "VALUES ('2026-04-01T10:00:00', 'kullanici1', 'sahte ileti', 'OPEN', 0, 'USER_REPORT', 'bug')");
+        jdbc.update("INSERT INTO login_issue_reports(reported_at, username, message, status, image_count, source, category) "
+                + "VALUES ('2026-05-01T10:00:00', 'kullanici3', 'sahte ileti', 'OPEN', 0, 'USER_REPORT', NULL)");
+        YearReviewCompute full = compute("2027-01-15T10:00:00Z");
+        Map<String, Object> fullUsage = section(full.compute(2026), "usage");
+        Map<String, Object> fullThanks = section(full.compute(2026), "thanks");
+        assertThat(fullUsage).doesNotContainKey("new_users_truncated");
+        assertThat(fullThanks).doesNotContainKey("feedback_truncated").doesNotContainKey("teams_truncated");
+
+        YearReviewCompute capped = compute("2027-01-15T10:00:00Z");
+        capped.setRowCaps(1, 1);
+        Map<String, Object> data = capped.compute(2026);
+        Map<String, Object> u = section(data, "usage");
+        assertThat(u.get("new_users_truncated")).isEqualTo(true);
+        assertThat(u.get("truncated")).isEqualTo(true);
+        Map<String, Object> t = section(data, "thanks");
+        assertThat(t.get("feedback_truncated")).isEqualTo(true);
+        assertThat(n(t.get("feedback"))).as("ilk sınır kadar satır sayılır, ikincisi okunmaz").isEqualTo(1);
+        assertThat(t.get("teams_truncated")).isEqualTo(true);
+        assertThat(YearReviewService.problems(t)).as("kesilmiş bölüm eksik sayılır").isGreaterThan(0);
+    }
+
+    @Test
+    @DisplayName("Yenilemeler: saklama tabanı yıl sonundan sonraysa 0 değil null + errors.renewals=retention (kalıcı neden)")
+    @SuppressWarnings("unchecked")
+    void renewalsOutsideRetention() {
+        YearReviewCompute c = compute("2026-12-31T10:00:00Z");
+        c.setRenewalForecast(mock(com.sitemonitor.service.RenewalForecastService.class));
+        Map<String, Object> cert = section(c.compute(2025), "certificates");
+        Map<String, Object> ren = (Map<String, Object>) cert.get("renewals");
+        assertThat(ren.get("renewals")).isNull();
+        assertThat(ren.get("before_expiry")).isNull();
+        assertThat(ren.get("lapses")).isNull();
+        assertThat(ren.get("clamped")).isEqualTo(true);
+        assertThat((Map<String, Object>) cert.get("errors")).containsEntry("renewals", "retention");
+        Map<String, Object> payload = Map.of("sections", Map.of("certificates",
+                Map.of("state", "ok", "errors", Map.of("renewals", ren.get("renewals") == null ? "retention" : "x"))));
+        assertThat(YearReviewService.hasRetryable(payload)).as("saklama nedeni kalıcı, dondurmayı bekletmez").isFalse();
     }
 
     @Test

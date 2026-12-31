@@ -116,7 +116,7 @@ function UsageExtras({ sec, year }) {
   }))
   const teams = Array.isArray(sec.teams) ? sec.teams : null
   const teamRows = (teams || []).map((tm, i) => ({
-    key: `${i}`, label: tm?.team || t('yr.usage.noTeam'), value: isNum(tm?.pct) ? Number(tm.pct) : 0, pct: null, raw: tm,
+    key: `${i}`, label: tm?.team || t('yr.usage.noTeam'), value: isNum(tm?.pct) ? Number(tm.pct) : null, pct: null, raw: tm,
   }))
   const shownTeams = allTeams ? teamRows : teamRows.slice(0, LIST_PREVIEW)
   return (
@@ -208,6 +208,7 @@ function MonitoringExtras({ sec, year }) {
     <>
       {sec.maintenance_excluded === true && <Note slot="yr-mon-maint">{t('yr.mon.maintExcluded')}</Note>}
       {sec.complete === false && <Note slot="yr-mon-incomplete">{t('yr.mon.incomplete')}</Note>}
+      {sec.utc_days === true && <Note slot="yr-mon-utc">{t('yr.mon.utcDays')}</Note>}
       <div className="grid gap-6 @3xl:grid-cols-2">
         <Block title={t('yr.mon.typesTitle')} slot="yr-mon-types">
           <ShareBars rows={typeRows} caption={t('yr.mon.typesTitle')} slot="yr-mon-type"

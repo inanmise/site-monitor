@@ -256,3 +256,87 @@ describe('YearReviewPage — menüler ve eylemler', () => {
     expect(api.yearReview.get).toHaveBeenLastCalledWith(2026, expect.objectContaining({ fresh: true }), expect.anything())
   })
 })
+
+describe('YearReviewPage — dondurulmuş yıl, ad, bilinmeyen değerler (inceleme düzeltmeleri)', () => {
+  const frozen = (over = {}) => yrData({ live: false, source: 'snapshot', frozen_at: '2027-01-01T03:40:00Z', ...over })
+
+  async function confirmRecompute() {
+    fireEvent.click((await openMenu('yr-admin')).querySelector('[data-action="recompute"]'))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = [...dialog.querySelectorAll('button')].find((b) => b.textContent.trim() === tEN('yr.recompute.confirm'))
+    return { dialog, confirm }
+  }
+
+  it('dondurulmuş yılda onay metni "yalnız okunamayan bölümler" der (B1)', async () => {
+    api.yearReview.get.mockResolvedValue(ok(frozen()))
+    render(<YearReviewPage globalAdmin />)
+    await waitFor(() => expect(slot('yr-content')).toBeTruthy())
+    const { dialog } = await confirmRecompute()
+    expect(dialog.textContent).toContain(tEN('yr.recompute.bodyFrozen'))
+  })
+
+  it('yenilenen bölümler iletide adlarıyla; hiçbiri değişmediyse "özet aynı kaldı" (B1)', async () => {
+    api.yearReview.get.mockResolvedValue(ok(frozen()))
+    api.yearReview.recompute.mockResolvedValue(ok({ ...frozen({ recomputed: true }), refreshed_sections: ['usage', 'notifications'] }))
+    render(<YearReviewPage globalAdmin />)
+    await waitFor(() => expect(slot('yr-content')).toBeTruthy())
+    fireEvent.click((await confirmRecompute()).confirm)
+    expect(await screen.findByText(tEN('yr.recompute.refreshed', 'Usage, Notifications'))).toBeTruthy()
+    await waitFor(() => expect(slot('yr-source').dataset.recomputed).toBe('true'))
+
+    api.yearReview.recompute.mockResolvedValue(ok({ ...frozen(), refreshed_sections: [] }))
+    fireEvent.click((await confirmRecompute()).confirm)
+    expect(await screen.findByText(tEN('yr.recompute.unchanged'))).toBeTruthy()
+  })
+
+  it('409 YEAR_REVIEW_FROZEN: bilgi iletisi, hata değil; görünüm korunur (B1)', async () => {
+    api.yearReview.get.mockResolvedValue(ok(frozen()))
+    api.yearReview.recompute.mockResolvedValue(fail(409, 'YEAR_REVIEW_FROZEN', { error: 'donmus-yil-metni' }))
+    render(<YearReviewPage globalAdmin />)
+    await waitFor(() => expect(slot('yr-content')).toBeTruthy())
+    fireEvent.click((await confirmRecompute()).confirm)
+    expect(await screen.findByText('donmus-yil-metni')).toBeTruthy()
+    expect(slot('yr-content')).toBeTruthy()
+  })
+
+  it('kaynak satırı: ad yalnız sunucu gönderdiyse ekranda (B3)', async () => {
+    api.yearReview.get.mockResolvedValue(ok(frozen({ frozen_by_name: 'Ornek Yonetici' })))
+    render(<YearReviewPage globalAdmin />)
+    await waitFor(() => expect(slot('yr-content')).toBeTruthy())
+    expect(slot('yr-source').textContent).toContain('Ornek Yonetici')
+  })
+
+  it('kaynak satırı: ad gelmezse yalnız tarih (B3)', async () => {
+    api.yearReview.get.mockResolvedValue(ok(frozen()))
+    render(<YearReviewPage />)
+    await waitFor(() => expect(slot('yr-content')).toBeTruthy())
+    expect(slot('yr-source').textContent).toMatch(/^Frozen:/)
+    expect(slot('yr-source').textContent).not.toContain('·')
+  })
+
+  it('oranı bilinmeyen takım satırı çubuk çizmez (F4)', async () => {
+    const data = yrData()
+    data.sections.usage.teams = [
+      { team: 'Takim A', members: 10, active: 8, pct: 80 },
+      { team: 'Takim B', members: 4, active: null, pct: null },
+    ]
+    api.yearReview.get.mockResolvedValue(ok(data))
+    render(<YearReviewPage />)
+    await waitFor(() => expect(slot('yr-content')).toBeTruthy())
+    const rows = all('yr-team-adoption-row')
+    expect(rows.length).toBe(2)
+    expect(rows[0].dataset.unknown).toBeUndefined()
+    expect(rows[0].querySelector('svg')).toBeTruthy()
+    expect(rows[1].dataset.unknown).toBe('true')
+    expect(rows[1].querySelector('svg')).toBeNull()
+  })
+
+  it('izleme günleri UTC ise not gösterilir (B8)', async () => {
+    const data = yrData()
+    data.sections.monitoring.utc_days = true
+    api.yearReview.get.mockResolvedValue(ok(data))
+    render(<YearReviewPage />)
+    await waitFor(() => expect(slot('yr-content')).toBeTruthy())
+    expect(slot('yr-mon-utc').textContent).toContain(tEN('yr.mon.utcDays'))
+  })
+})

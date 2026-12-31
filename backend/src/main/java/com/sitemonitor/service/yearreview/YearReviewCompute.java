@@ -96,7 +96,7 @@ public class YearReviewCompute {
             + METHOD_CASE + " AS m FROM audit_log WHERE event_type = 'LOGIN' AND actor IS NOT NULL "
             + "AND event_time >= ? AND event_time < ?) x GROUP BY a, h, m LIMIT ?";
     static final String SQL_FIRST_LOGINS = "SELECT a, MIN(t) FROM (SELECT actor AS a, event_time AS t FROM audit_log "
-            + "WHERE event_type = 'LOGIN' AND actor IS NOT NULL AND event_time < ?) x GROUP BY a LIMIT ?";
+            + "WHERE event_type = 'LOGIN' AND actor IS NOT NULL AND event_time < ?) x GROUP BY a ORDER BY a LIMIT ?";
     static final String SQL_AUDIT_FROM = "SELECT MIN(event_time) FROM audit_log WHERE event_type = 'LOGIN'";
     static final String SQL_USERS = "SELECT username, auth_source, team_id, active FROM app_users";
     static final String SQL_TEAMS = "SELECT id, name, active FROM teams";
@@ -127,6 +127,15 @@ public class YearReviewCompute {
     void setRenewalForecast(RenewalForecastService r) { this.renewalForecast = r; }
     void setAvailabilityPolicy(AvailabilityPolicy p) { this.availabilityPolicy = p; }
     void setRetentionService(RetentionService r) { this.retentionService = r; }
+
+    /** Satır sınırları (testler küçük değer verir; üretimde sabitler). */
+    private int loginRowCap = LOGIN_ROW_CAP;
+    private int reportRowCap = REPORT_ROW_CAP;
+
+    void setRowCaps(int login, int report) {
+        this.loginRowCap = login;
+        this.reportRowCap = report;
+    }
 
     /** Bir yılın bütün bölümleri. Yıl bugün sürüyorsa {@code live: true} ve gelecek aylar {@code null}. */
     public Map<String, Object> compute(int year) {
@@ -162,9 +171,9 @@ public class YearReviewCompute {
     Map<String, Object> usage(Ctx ctx) {
         YearReviewPeriod p = ctx.period;
         List<Object[]> rows = jdbc.query(SQL_LOGINS, (rs, i) -> new Object[]{rs.getString(1), rs.getString(2),
-                rs.getString(3), rs.getLong(4)}, p.fromUtc(), p.toUtc(), LOGIN_ROW_CAP + 1);
-        boolean truncated = rows.size() > LOGIN_ROW_CAP;
-        if (truncated) rows = rows.subList(0, LOGIN_ROW_CAP);
+                rs.getString(3), rs.getLong(4)}, p.fromUtc(), p.toUtc(), loginRowCap + 1);
+        boolean truncated = rows.size() > loginRowCap;
+        if (truncated) rows = rows.subList(0, loginRowCap);
         Map<String, UserRow> users = ctx.users();
         long sessions = 0;
         long estimated = 0;
@@ -221,7 +230,12 @@ public class YearReviewCompute {
         try {
             auditFrom = istanbulDay(jdbc.queryForObject(SQL_AUDIT_FROM, String.class));
             List<Object[]> firsts = jdbc.query(SQL_FIRST_LOGINS, (rs, i) -> new Object[]{rs.getString(1), rs.getString(2)},
-                    p.toUtc(), LOGIN_ROW_CAP + 1);
+                    p.toUtc(), loginRowCap + 1);
+            // Sınır + 1 okunur: sınır aşıldıysa bazı kullanıcıların ilk girişi okunmadı — yeni kullanıcı sayısı alt sınırdır.
+            if (firsts.size() > loginRowCap) {
+                firsts = firsts.subList(0, loginRowCap);
+                out.put("new_users_truncated", true);
+            }
             Map<String, String> firstOf = new HashMap<>();
             for (Object[] f : firsts) {
                 String u = lower((String) f[0]);
@@ -420,7 +434,9 @@ public class YearReviewCompute {
         out.put("total", total);
         out.put("active", active);
         out.put("complete", complete);
-        // Kontroller + erişilebilirlik — günlük özet (UTC günleri).
+        // Kontroller + erişilebilirlik — günlük özet. monitor_check_daily günleri UTC günleridir (saatlik roll-up'tan
+        // UTC tarihine göre toplanır); İstanbul yılıyla 3 saatlik kayma kabul edildi, ekran bunu not olarak söyler
+        // ("İzleme sayıları UTC günlerine göre"). Hesap değişmez.
         int y = ctx.period.year();
         try {
             List<Object[]> rows = jdbc.query("SELECT t, mo, SUM(tc), SUM(uc), SUM(mc), SUM(mu) FROM (SELECT monitor_type AS t, "
@@ -449,6 +465,7 @@ public class YearReviewCompute {
                 pt[2] += Math.max(0, u);
             }
             out.put("checks", checks);
+            out.put("utc_days", true);
             out.put("availability_pct", AvailabilityMath.pct(aTotal, aUp, 2));
             out.put("maintenance_excluded", exclude);
             List<Map<String, Object>> monthly = new ArrayList<>();
@@ -595,6 +612,14 @@ public class YearReviewCompute {
         if (renewalForecast == null || errors.containsKey("inventory")) {
             ren.put("renewals", null);
             errors.put("renewals", "unavailable");
+        } else if (!from.isBefore(to) && clamped) {
+            // Saklama tabanı dönemin sonundan sonra: bu yılın yenilemelerini gösteren satırlar artık yok.
+            // 0 değil "okunamadı" (kalıcı neden — dondurmayı bekletmez).
+            ren.put("renewals", null);
+            ren.put("before_expiry", null);
+            ren.put("after_expiry", null);
+            ren.put("lapses", null);
+            errors.put("renewals", "retention");
         } else if (!from.isBefore(to)) {
             ren.put("renewals", 0);
             ren.put("before_expiry", 0);
@@ -717,8 +742,12 @@ public class YearReviewCompute {
         Map<Long, String> teams = safeTeams(ctx, errors);
         try {
             List<Object[]> rows = jdbc.query("SELECT category, username FROM login_issue_reports WHERE source = 'USER_REPORT' "
-                            + "AND reported_at >= ? AND reported_at < ? LIMIT ?",
-                    (rs, i) -> new Object[]{rs.getString(1), rs.getString(2)}, p.fromUtc(), p.toUtc(), REPORT_ROW_CAP);
+                            + "AND reported_at >= ? AND reported_at < ? ORDER BY reported_at, id LIMIT ?",
+                    (rs, i) -> new Object[]{rs.getString(1), rs.getString(2)}, p.fromUtc(), p.toUtc(), reportRowCap + 1);
+            if (rows.size() > reportRowCap) {
+                rows = rows.subList(0, reportRowCap);
+                out.put("feedback_truncated", true);
+            }
             Map<String, Long> cats = new TreeMap<>();
             Set<String> people = new HashSet<>();
             Set<String> feedbackTeams = new java.util.TreeSet<>(java.text.Collator.getInstance(Locale.forLanguageTag("tr")));
@@ -744,8 +773,12 @@ public class YearReviewCompute {
         // Yıl içinde en az bir üyesi giriş yapan takımlar (birincil takım).
         try {
             List<String> actors = jdbc.query("SELECT DISTINCT actor FROM audit_log WHERE event_type = 'LOGIN' "
-                    + "AND actor IS NOT NULL AND event_time >= ? AND event_time < ? LIMIT ?", (rs, i) -> rs.getString(1),
-                    p.fromUtc(), p.toUtc(), LOGIN_ROW_CAP);
+                    + "AND actor IS NOT NULL AND event_time >= ? AND event_time < ? ORDER BY actor LIMIT ?",
+                    (rs, i) -> rs.getString(1), p.fromUtc(), p.toUtc(), loginRowCap + 1);
+            if (actors.size() > loginRowCap) {
+                actors = actors.subList(0, loginRowCap);
+                out.put("teams_truncated", true);
+            }
             if (users == null || teams == null) throw new IllegalStateException("users");
             Set<String> names = new java.util.TreeSet<>(java.text.Collator.getInstance(Locale.forLanguageTag("tr")));
             for (String a : actors) {

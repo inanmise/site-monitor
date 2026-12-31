@@ -71,11 +71,33 @@ public class YearReviewController {
         }
     }
 
-    private static String actor(HttpSession session) {
+    /**
+     * Kaydı yapanın gösterim adı. Kullanıcı adı (sicil olabilir) ASLA kullanılmaz: gösterim adı yoksa nötr etiket
+     * {@link #NEUTRAL_ACTOR} yazılır.
+     */
+    static String actor(HttpSession session) {
         Object dn = session == null ? null : session.getAttribute("displayName");
-        Object un = session == null ? null : session.getAttribute("username");
-        if (dn instanceof String s && !s.isBlank()) return s;
-        return un == null ? null : String.valueOf(un);
+        if (dn instanceof String s && !s.isBlank()) return s.strip();
+        return NEUTRAL_ACTOR;
+    }
+
+    /** Gösterim adı olmayan genel yönetici için saklanan nötr etiket (sicil yerine). */
+    static final String NEUTRAL_ACTOR = "Genel yönetici";
+
+    /**
+     * Kişi adları (dondurma / yeniden hesap ve metin kaydı yapan genel yöneticinin gösterim adı) yalnız genel
+     * yöneticiye gider; takım kapsamlı müdür yalnız tarihleri görür.
+     */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> withoutNames(Map<String, Object> data) {
+        data.remove("frozen_by_name");
+        data.remove("updated_by_name");
+        if (data.get("texts") instanceof Map<?, ?> t) {
+            Map<String, Object> copy = new LinkedHashMap<>((Map<String, Object>) t);
+            copy.remove("updated_by_name");
+            data.put("texts", copy);
+        }
+        return data;
     }
 
     private static ResponseEntity<Map<String, Object>> ok(Object data) {
@@ -118,6 +140,7 @@ public class YearReviewController {
         try {
             Map<String, Object> data = new LinkedHashMap<>(reviews.get(year, f, YearReviewTexts.normLang(lang)));
             boolean global = SessionScope.isGlobalAdmin(session);
+            if (!global) withoutNames(data);
             data.put("can_edit", global);
             data.put("can_recompute", global);
             return ok(data);
@@ -132,7 +155,9 @@ public class YearReviewController {
                                                         HttpSession session) {
         requireRead(session);
         requireYear(year);
-        return ok(texts.read(year, YearReviewTexts.normLang(lang)).toMap());
+        Map<String, Object> m = new LinkedHashMap<>(texts.read(year, YearReviewTexts.normLang(lang)).toMap());
+        if (!SessionScope.isGlobalAdmin(session)) withoutNames(m);
+        return ok(m);
     }
 
     // ── Yazma (genel yönetici) ──────────────────────────────────────────────────────────────
@@ -160,10 +185,14 @@ public class YearReviewController {
                                                          HttpSession session) {
         requireGlobalAdmin(session);
         try {
-            reviews.recompute(year, actor(session));
+            Map<String, Object> result = reviews.recompute(year, actor(session));
+            Object refreshed = result == null ? null : result.get("refreshed_sections");
             auditService.recordAction("YEAR_REVIEW_RECOMPUTE", session, RESOURCE, String.valueOf(year),
-                    AuditDetail.of("year", year), null);
+                    refreshed instanceof java.util.Collection<?> c
+                            ? AuditDetail.of("year", year, "refreshed", c.size())
+                            : AuditDetail.of("year", year), null);
             Map<String, Object> data = new LinkedHashMap<>(reviews.get(year, false, YearReviewTexts.normLang(lang)));
+            if (refreshed != null) data.put("refreshed_sections", refreshed);
             data.put("can_edit", true);
             data.put("can_recompute", true);
             return ok(data);

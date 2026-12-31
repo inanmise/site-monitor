@@ -87,10 +87,13 @@ describe('yearReviewModel — dinamik i18n anahtarları', () => {
     expect(M.categoryLabel(tTR, 'BLOCKER')).toBe(TR['issue.catBlocker'])
     expect(M.categoryLabel(tTR, 'NEW_CODE')).toBe(TR['yr.cat.other'])
     expect(M.monitorTypeName(tEN, 'cert')).toBe(EN['yr.type.cert'])
-    expect(M.monitorTypeName(tEN, 'zzz')).toBe('zzz')
+    expect(M.monitorTypeName(tEN, 'zzz')).toBe(EN['yr.otherType'])
+    expect(M.monitorTypeName(tTR, null)).toBe(M.UNKNOWN)
     expect(M.alertTypeName(tTR, null)).toBe(M.UNKNOWN)
     expect(M.tabName(tTR, 'dashboard')).toBe(TR['meta.tab.dashboard.title'])
-    expect(M.tabName(tTR, 'no_such_tab')).toBe('no_such_tab')
+    expect(M.tabName(tTR, 'no_such_tab')).toBe(TR['yr.otherPage'])
+    both('yr.otherPage')
+    both('yr.otherType')
   })
 })
 
@@ -180,6 +183,48 @@ describe('yearReviewModel — biçimlendirme', () => {
     expect(M.formatFigure({ kind: 'text', value: '20.282.0' }, tTR, 'tr')).toBe('20.282.0')
     expect(M.formatFigure({ kind: 'text', value: '  ' }, tTR, 'tr')).toBe(M.UNKNOWN)
     expect(M.formatFigure({ kind: 'pct2', value: 99.87 }, tTR, 'tr')).toBe('%99,87')
+  })
+
+  it('formatFigure: okuma sınırına takılan sayı "en az N" (B7)', () => {
+    expect(M.formatFigure({ kind: 'number', value: 5000, atLeast: true }, tTR, 'tr')).toBe('en az 5.000')
+    expect(M.formatFigure({ kind: 'number', value: 5000, atLeast: true }, tEN, 'en')).toBe('at least 5,000')
+    expect(M.formatFigure({ kind: 'number', value: null, atLeast: true }, tEN, 'en')).toBe(M.UNKNOWN)
+    const usage = M.sectionFigures('usage', { state: 'ok', new_users_total: 5000, new_users_truncated: true })
+    expect(M.formatFigure(usage.find((f) => f.id === 'new_users'), tEN, 'en')).toBe('at least 5,000')
+    const thanks = M.sectionFigures('thanks', { state: 'ok', feedback: 2000, feedback_people: 40, team_count: 3, feedback_truncated: true })
+    expect(M.formatFigure(thanks.find((f) => f.id === 'feedback'), tTR, 'tr')).toBe('en az 2.000')
+    expect(M.formatFigure(thanks.find((f) => f.id === 'team_count'), tTR, 'tr')).toBe('3')
+  })
+
+  it('yenilemeler saklama süresi dışındaysa "okunamadı — saklama süresi dışında" (B4), 0 değil', () => {
+    const sec = { state: 'ok', renewals: { renewals: null, before_expiry: null, lapses: null }, errors: { renewals: 'retention' } }
+    const figs = M.sectionFigures('certificates', sec)
+    const ren = figs.find((f) => f.id === 'renewals')
+    expect(M.formatFigure(ren, tTR, 'tr')).toBe(M.UNKNOWN)
+    expect(M.figureSub(ren, tTR, 'tr')).toBe(TR['yr.sub.retention'])
+    expect(M.figureSub(figs.find((f) => f.id === 'lapses'), tEN, 'en')).toBe(EN['yr.sub.retention'])
+    both('yr.sub.retention')
+  })
+
+  it('sourceText: dondurma / yeniden hesap tarihi; ad yalnız withName ile (B3)', () => {
+    const snap = { source: 'snapshot', frozen_at: '2027-01-01T06:05:00Z', frozen_by_name: 'Ornek Yonetici' }
+    expect(M.sourceText(snap, tEN, 'en')).not.toContain('Ornek')
+    expect(M.sourceText(snap, tEN, 'en', { withName: true })).toContain('Ornek Yonetici')
+    const rec = { ...snap, recomputed: true }
+    expect(M.sourceText(rec, tTR, 'tr')).toMatch(/^Yeniden hesaplandı: /)
+    expect(M.sourceText(rec, tTR, 'tr')).not.toContain('Ornek')
+    expect(M.sourceText(rec, tTR, 'tr', { withName: true })).toContain('Ornek Yonetici')
+    expect(M.sourceText({ ...snap, frozen_by_name: '  ' }, tEN, 'en', { withName: true })).not.toContain('·')
+    expect(M.sourceText({ computed_at: '2026-12-31T09:00:00Z' }, tEN, 'en')).toBeTruthy()
+    expect(M.sourceText({}, tEN, 'en')).toBe('')
+    both('yr.hero.recomputedAt')
+    both('yr.hero.recomputedAtPlain')
+  })
+
+  it('refreshedSectionsText: bölüm adları, bilinmeyen anahtar atlanır', () => {
+    expect(M.refreshedSectionsText(['usage', 'alarms'], tTR)).toBe(`${TR['yr.sec.usage']}, ${TR['yr.sec.alarms']}`)
+    expect(M.refreshedSectionsText(['usage', 'nope'], tEN)).toBe(EN['yr.sec.usage'])
+    expect(M.refreshedSectionsText([], tEN)).toBe(M.UNKNOWN)
   })
 
   it('periodText: canlı yıl ve biten yıl', () => {

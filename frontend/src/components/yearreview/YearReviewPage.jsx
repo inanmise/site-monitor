@@ -26,8 +26,8 @@ import { useToast } from '../ui/Toast.jsx'
 import { SectionCard } from './YearReviewSections.jsx'
 import YearReviewTextsDialog from './YearReviewTextsDialog.jsx'
 import {
-  GROUPS, UNKNOWN, defaultYear, failureKind, fmtNumber, fmtStamp, keyFigures, parseYearParam, periodText, pickYear,
-  retryAfterSeconds, testMailOutcome, urlMapping, yearList, yearStateOf,
+  GROUPS, UNKNOWN, codeOf, defaultYear, failureKind, fmtNumber, fmtStamp, keyFigures, parseYearParam, periodText, pickYear,
+  refreshedSectionsText, retryAfterSeconds, sourceText, testMailOutcome, urlMapping, yearList, yearStateOf,
 } from './yearReviewModel.js'
 
 const IssueReportModal = lazy(() => import('../IssueReportModal.jsx'))
@@ -190,9 +190,11 @@ export default function YearReviewPage({ globalAdmin = false }) {
 
   const recompute = async () => {
     if (action || year == null) return
+    // Dondurulmuş yılda sunucu yalnız okunamayan / eksik bölümleri yeniler (saklama süresi dolan ham veri geri gelmez).
+    const frozen = view.state === 'ok' && view.data?.source === 'snapshot'
     const ok = await showConfirm({
-      title: t('yr.recompute.title', year), message: t('yr.recompute.body'), confirmText: t('yr.recompute.confirm'),
-      cancelText: t('yr.cancel'),
+      title: t('yr.recompute.title', year), message: t(frozen ? 'yr.recompute.bodyFrozen' : 'yr.recompute.body'),
+      confirmText: t('yr.recompute.confirm'), cancelText: t('yr.cancel'),
     })
     if (!ok) return
     setAction('recompute')
@@ -200,11 +202,18 @@ export default function YearReviewPage({ globalAdmin = false }) {
       let res
       try { res = await api.yearReview.recompute(year, lang) } catch { res = { success: false, status: 0 } }
       if (res?.success && res.data) {
-        setView({ state: 'ok', data: res.data, busy: null })
-        toast.success(t('yr.recompute.done'))
+        const { refreshed_sections: refreshed, ...data } = res.data
+        setView({ state: 'ok', data, busy: null })
+        if (Array.isArray(refreshed)) {
+          if (refreshed.length) toast.success(t('yr.recompute.refreshed', refreshedSectionsText(refreshed, t)))
+          else toast.info(t('yr.recompute.unchanged'))
+        } else {
+          toast.success(t('yr.recompute.done'))
+        }
         loadYears()
         return
       }
+      if (codeOf(res) === 'YEAR_REVIEW_FROZEN') { toast.info(res?.error || t('yr.recompute.frozen')); return }
       if (failureKind(res) === 'busy') { toast.info(t('yr.busyPlain')); return }
       if (isUnsureResult(res)) { toast.info(t('yr.recompute.unsure')); load(year, { keep: view.state === 'ok' }); return }
       toast.error(res?.error || t('yr.recompute.problem'), { details: errorInfoOf(res) })
@@ -367,10 +376,11 @@ function Problem({ kind, busy, t, onRetry, slot }) {
 
 function SourceLine({ data, t, lang }) {
   if (data.source === 'snapshot') {
-    const at = fmtStamp(data.frozen_at, lang)
+    // Ad yalnız genel yöneticiye gelir (sunucu diğerlerine göndermez); dışa aktarımlara hiç yazılmaz.
     return (
-      <p data-slot="yr-source" data-source="snapshot" className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-        {data.frozen_by_name ? t('yr.hero.frozenAt', at, data.frozen_by_name) : t('yr.hero.frozenAtPlain', at)}
+      <p data-slot="yr-source" data-source="snapshot" data-recomputed={data.recomputed === true ? 'true' : undefined}
+        className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+        {sourceText(data, t, lang, { withName: true })}
       </p>
     )
   }

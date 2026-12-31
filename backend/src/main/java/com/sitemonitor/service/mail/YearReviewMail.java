@@ -73,7 +73,8 @@ public final class YearReviewMail {
             k.add(kpi(en ? "Sessions per person" : "Kişi başına oturum", dec(usage.get("avg_sessions"), en),
                     en ? "average" : "ortalama"));
             Object nu = usage.get("new_users_total");
-            k.add(kpi(en ? "New people" : "İlk kez giren", num(nu, en), en ? "first sign-in this year" : "ilk girişi bu yıl"));
+            k.add(kpi(en ? "New people" : "İlk kez giren", atLeast(Boolean.TRUE.equals(usage.get("new_users_truncated")), num(nu, en), en),
+                    en ? "first sign-in this year" : "ilk girişi bu yıl"));
             d.kpis(k);
             Map<String, Object> busiest = map(usage.get("busiest_day"));
             if (busiest != null && busiest.get("day") != null) {
@@ -149,6 +150,11 @@ public final class YearReviewMail {
                 k.add(kpi(en ? "Certificates renewed" : "Yenilenen sertifika", num(ren.get("renewals"), en), hint));
                 k.add(kpi(en ? "Renewed before expiry" : "Süresi dolmadan yenilenen", num(ren.get("before_expiry"), en), null));
                 d.kpis(k);
+            } else if (map(cert.get("errors")) != null && "retention".equals(map(cert.get("errors")).get("renewals"))) {
+                // Saklama süresi dışında: 0 yazılmaz, neden söylenir.
+                d.heading(en ? "Certificates" : "Sertifikalar");
+                d.note(en ? "Renewed certificates could not be read — this year's records are past the retention period."
+                        : "Yenilenen sertifika sayısı okunamadı — bu yılın kayıtları saklama süresi dışında.");
             }
         }
 
@@ -203,12 +209,15 @@ public final class YearReviewMail {
         if (thanks != null) d.paragraph(thanks);
         if (ok(th)) {
             List<String> facts = new ArrayList<>();
+            boolean fbCut = Boolean.TRUE.equals(th.get("feedback_truncated"));
+            boolean tmCut = Boolean.TRUE.equals(th.get("teams_truncated"));
             if (th.get("feedback") instanceof Number f && f.longValue() > 0) {
-                facts.add(en ? num(f, true) + " reports and suggestions sent through \"Report an issue\""
-                        : "\"Sorun bildir\" ile gelen " + num(f, false) + " bildirim ve öneri");
+                facts.add(en ? atLeast(fbCut, num(f, true), true) + " reports and suggestions sent through \"Report an issue\""
+                        : "\"Sorun bildir\" ile gelen " + atLeast(fbCut, num(f, false), false) + " bildirim ve öneri");
             }
             if (th.get("team_count") instanceof Number tc && tc.longValue() > 0) {
-                facts.add(en ? num(tc, true) + " teams used Site Monitor this year" : "Bu yıl " + num(tc, false) + " takım Site Monitor'ü kullandı");
+                facts.add(en ? atLeast(tmCut, num(tc, true), true) + " teams used Site Monitor this year"
+                        : "Bu yıl " + atLeast(tmCut, num(tc, false), false) + " takım Site Monitor'ü kullandı");
             }
             if (!facts.isEmpty()) d.bullets(facts);
             List<Object> teams = th.get("teams") instanceof List<?> l ? (List<Object>) l : List.of();
@@ -333,6 +342,12 @@ public final class YearReviewMail {
         } catch (RuntimeException e) {
             return iso;
         }
+    }
+
+    /** Satır sınırı aşıldıysa sayı alt sınırdır: "en az N" / "at least N". */
+    private static String atLeast(boolean cut, String value, boolean en) {
+        if (!cut || value == null || "—".equals(value)) return value;
+        return (en ? "at least " : "en az ") + value;
     }
 
     private static String range(String from, String to, boolean en) {

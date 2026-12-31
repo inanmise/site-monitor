@@ -46,7 +46,7 @@ export const LANDING_TAB_ORDER = Object.freeze([
   { id: 'oncallroutines', labelKey: 'nav.oncallRoutines' },
   // Hatırlatmalar (2026-12-11): takım / kişisel hatırlatmalar — izin yoksa sayfa "erişim yok" der
   { id: 'reminders', labelKey: 'nav.reminders' },
-  // Yıl Özeti (2026-12-31): rol ADMIN (genel + kapsamlı yönetici) — Nav ile aynı kural
+  // Yıl Özeti (2026-12-31): rol ADMIN (genel + kapsamlı yönetici) VE `year_review.read` görüntüleme izni — Nav ile aynı kural
   { id: 'yearreview', labelKey: 'nav.yearReview' },
   { id: 'activity', labelKey: 'nav.activity' },
   { id: 'myactivity', labelKey: 'nav.myActivity' },
@@ -68,17 +68,22 @@ export const LANDING_TAB_ORDER = Object.freeze([
  * eski sunucu = gösterilir, menüyle aynı). Görünmeyen bir sekme kayıtlı açılış sekmesiyse App Pano'da kalır
  * (resolveLandingTab), kayıt silinmez.
  *
+ * Yıl Özeti: rol ADMIN VE `year_review.read` görüntüleme izni (Nav ile aynı); izin anlık görüntüsü okunmadıysa
+ * (`yearReviewReadable` null / verilmedi) yalnız rol kuralı uygulanır — okununca false gizler.
+ *
  * @param {{ systemRole?: string, globalAdmin?: boolean, weeklyReportsVisible?: boolean,
- *           channelReportsVisible?: boolean|null }} [opts]  `channelReportsVisible`: null / verilmedi = bilinmiyor → göster
+ *           channelReportsVisible?: boolean|null, yearReviewReadable?: boolean|null }} [opts]
+ *        `channelReportsVisible`: null / verilmedi = bilinmiyor → göster; `yearReviewReadable`: false → gizle
  */
-export function landingTabOptions({ systemRole, globalAdmin, weeklyReportsVisible, channelReportsVisible = null } = {}) {
+export function landingTabOptions({ systemRole, globalAdmin, weeklyReportsVisible, channelReportsVisible = null,
+  yearReviewReadable = null } = {}) {
   return LANDING_TAB_ORDER.filter(({ id }) => {
     if (id === 'settings') return systemRole === 'ADMIN'
     if (id === 'sqlplayground') return !!globalAdmin
     if (id === 'weeklyreports') return !!weeklyReportsVisible
     if (id === 'executive') return !!globalAdmin || systemRole === 'ADMIN' || systemRole === 'AUDIT'
     if (id === 'channelreports') return channelReportsVisible !== false
-    if (id === 'yearreview') return systemRole === 'ADMIN'
+    if (id === 'yearreview') return systemRole === 'ADMIN' && yearReviewReadable !== false
     return true
   })
 }

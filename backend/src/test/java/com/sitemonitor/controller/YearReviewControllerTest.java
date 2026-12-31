@@ -215,6 +215,94 @@ class YearReviewControllerTest {
     }
 
     @Test
+    @DisplayName("kişi adı (donduran / metni kaydeden) yalnız genel yöneticiye gider; takım kapsamlı müdür adsız görür")
+    void namesOnlyForGlobalAdmin() throws Exception {
+        stubReview();
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("year", 2025);
+        data.put("state", "frozen");
+        data.put("frozen_at", "2026-01-01T03:40:00Z");
+        data.put("frozen_by_name", "Örnek Kişi");
+        data.put("texts", new LinkedHashMap<>(Map.of("intro", "Giriş", "updated_by_name", "Örnek Kişi")));
+        when(reviews.get(eq(2025), anyBoolean(), anyString())).thenReturn(data);
+        when(reviews.validYear(2025)).thenReturn(true);
+        when(texts.read(2025, "tr")).thenReturn(textsOf(4, true));
+
+        mvc.perform(get("/api/year-review/2025").session(globalAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.frozen_by_name").value("Örnek Kişi"))
+                .andExpect(jsonPath("$.data.texts.updated_by_name").value("Örnek Kişi"));
+        mvc.perform(get("/api/year-review/2025").session(scopedAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.frozen_at").value("2026-01-01T03:40:00Z"))
+                .andExpect(jsonPath("$.data.frozen_by_name").doesNotExist())
+                .andExpect(jsonPath("$.data.texts.intro").value("Giriş"))
+                .andExpect(jsonPath("$.data.texts.updated_by_name").doesNotExist());
+        // Paylaşılan önbellek nesnesi bozulmaz: kapsamlı okuma sonrası genel yönetici yine adı görür.
+        mvc.perform(get("/api/year-review/2025").session(globalAdmin()))
+                .andExpect(jsonPath("$.data.frozen_by_name").value("Örnek Kişi"))
+                .andExpect(jsonPath("$.data.texts.updated_by_name").value("Örnek Kişi"));
+
+        mvc.perform(get("/api/year-review/2025/texts").session(globalAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.updated_by_name").value("Örnek Kişi"));
+        mvc.perform(get("/api/year-review/2025/texts").session(scopedAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.version").value(4))
+                .andExpect(jsonPath("$.data.updated_by_name").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("gösterim adı yoksa kullanıcı adı (sicil olabilir) değil nötr 'Genel yönetici' etiketi saklanır")
+    void actorIsNeverTheUsername() throws Exception {
+        stubReview();
+        MockHttpSession s = globalAdmin();
+        s.removeAttribute("displayName");
+        mvc.perform(post("/api/year-review/2026/recompute").session(s)).andExpect(status().isOk());
+        verify(reviews).recompute(2026, YearReviewController.NEUTRAL_ACTOR);
+        verify(reviews, never()).recompute(anyInt(), eq("ornek.kisi"));
+
+        when(texts.save(eq(2026), eq("tr"), anyMap(), anyString()))
+                .thenReturn(new YearReviewTexts.SaveResult(textsOf(2, true), List.of("intro")));
+        mvc.perform(put("/api/year-review/2026/texts").session(s).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"version\":1,\"intro\":\"x\"}")).andExpect(status().isOk());
+        verify(texts).save(eq(2026), eq("tr"), anyMap(), eq(YearReviewController.NEUTRAL_ACTOR));
+
+        MockHttpSession blank = globalAdmin();
+        blank.setAttribute("displayName", "   ");
+        org.assertj.core.api.Assertions.assertThat(YearReviewController.actor(blank))
+                .isEqualTo(YearReviewController.NEUTRAL_ACTOR);
+        org.assertj.core.api.Assertions.assertThat(YearReviewController.actor(globalAdmin())).isEqualTo("Örnek Kişi");
+    }
+
+    @Test
+    @DisplayName("donmuş yılın yeniden hesabı: tazelenen bölümler yanıtta + denetimde; tümü okunmuşsa 409 YEAR_REVIEW_FROZEN")
+    void recomputeFrozenYear() throws Exception {
+        stubReview();
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("year", 2025);
+        data.put("state", "frozen");
+        when(reviews.get(eq(2025), anyBoolean(), anyString())).thenReturn(data);
+        when(reviews.recompute(eq(2025), anyString()))
+                .thenReturn(new LinkedHashMap<>(Map.of("year", 2025, "refreshed_sections", List.of("usage"))));
+        mvc.perform(post("/api/year-review/2025/recompute").session(globalAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.refreshed_sections[0]").value("usage"));
+        verify(auditService).recordAction(eq("YEAR_REVIEW_RECOMPUTE"), any(), eq("YEAR_REVIEW"), eq("2025"),
+                org.mockito.ArgumentMatchers.contains("refreshed"), isNull());
+
+        org.mockito.Mockito.clearInvocations(auditService);
+        org.mockito.Mockito.reset(reviews);
+        stubReview();
+        when(reviews.recompute(eq(2025), anyString())).thenThrow(new GlobalExceptionHandler.CodedConflictException(
+                "YEAR_REVIEW_FROZEN", "donmuş"));
+        mvc.perform(post("/api/year-review/2025/recompute").session(globalAdmin()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("YEAR_REVIEW_FROZEN"));
+        verifyNoInteractions(auditService);
+    }
+
+    @Test
     @DisplayName(".eml: ek olarak indirilir (message/rfc822, dosya adı dile göre), denetim satırı bayt sayısıyla")
     void emlDownload() throws Exception {
         stubReview();

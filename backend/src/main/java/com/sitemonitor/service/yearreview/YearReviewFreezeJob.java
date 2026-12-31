@@ -13,7 +13,10 @@ import java.util.List;
  * Biten yılın Yıl Özeti'ni dondurur (2026-12-31). Saatlik tik; dondurulacak yıl yoksa ucuz ön denetimle döner (kilit yok).
  * Varsa gövde yan iş koşucusunda {@code scheduler_lock} {@value #LOCK_NAME} altında koşar ve her yılı
  * {@link YearReviewService#freezeIfAbsent(int)} ile yazar — anlık görüntü satırının birincil anahtarı (yıl) iki pod'un aynı
- * yılı iki kez yazmasını engeller; kilit içinde var olan satır yeniden denetlenir. 2026 için ilk tetik 2027-01-01.
+ * yılı iki kez yazmasını engeller; kilit içinde var olan satır yeniden denetlenir. İlk deneme yıl+1'in 1 Ocak 06:00'ından
+ * (İstanbul, gece toplaması bittikten) sonradır; yılın son gününün izleme özeti henüz yoksa ya da bir bölüm okunamadı / eksik
+ * kaldıysa {@link YearReviewService#graceEnd(int)} (2 Ocak 06:00) dolana dek her saat yeniden denenir, sonra eksik bölüm
+ * işaretlenerek dondurulur.
  */
 @Slf4j
 @Component

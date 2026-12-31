@@ -11,7 +11,7 @@ import { importWithDeadline } from '../../utils/importWithDeadline.js'
 import { registerRobotoFont } from '../../utils/exportInventory.js'
 import { brandLogoDataUrl, drawBrandHeader } from '../../utils/pdfBrand.js'
 import {
-  UNKNOWN, exportGroups, fileBase, fmtNumber, fmtStamp, keyFigures, periodText, sectionOf, sectionState, tabName,
+  UNKNOWN, exportGroups, fileBase, fmtNumber, fmtStamp, keyFigures, periodText, sectionOf, sectionState, sourceText, tabName,
 } from './yearReviewModel.js'
 
 const MARGIN = 40
@@ -42,13 +42,9 @@ function highlightsOf(texts) {
     : []
 }
 
+/** PDF / afiş kaynak satırı — kişi adı ASLA yazılmaz (yalnız tarih). */
 function sourceLine(data, t, lang) {
-  if (data?.source === 'snapshot' && data.frozen_at) {
-    return data.frozen_by_name
-      ? t('yr.hero.frozenAt', fmtStamp(data.frozen_at, lang), data.frozen_by_name)
-      : t('yr.hero.frozenAtPlain', fmtStamp(data.frozen_at, lang))
-  }
-  return data?.computed_at ? t('yr.hero.computedAt', fmtStamp(data.computed_at, lang)) : ''
+  return sourceText(data, t, lang)
 }
 
 function stateText(state, t) {
@@ -264,6 +260,29 @@ export function wrapLines(ctx, text, maxWidth, maxLines = 3) {
   return lines
 }
 
+/** Bir satırı genişliğe sığana dek sondan kısaltır ("…"); döngü metin uzunluğuyla sınırlı. */
+function clipToWidth(ctx, text, maxWidth) {
+  let line = String(text ?? '')
+  if (ctx.measureText(line).width <= maxWidth) return line
+  while (line && ctx.measureText(`${line}…`).width > maxWidth) line = line.slice(0, -1)
+  return `${line}…`
+}
+
+/**
+ * Metni en çok `maxLines` satıra sarar; satırlardan biri hâlâ geniş ise (tek uzun sözcük) yazı boyutunu `minSize`a dek
+ * 2 px adımlarla küçültür; en küçük boyutta da sığmayan satır "…" ile kısaltılır. Dönüş: `{ size, lines }` — her satır
+ * `maxWidth` içinde, `ctx.font` seçilen boyuttadır.
+ */
+export function fitLines(ctx, text, maxWidth, { weight = 400, size, minSize, family, maxLines = 2 }) {
+  for (let px = size; px >= minSize; px -= 2) {
+    ctx.font = `${weight} ${px}px ${family}`
+    const lines = wrapLines(ctx, text, maxWidth, maxLines)
+    if (lines.every((l) => ctx.measureText(l).width <= maxWidth)) return { size: px, lines }
+  }
+  ctx.font = `${weight} ${minSize}px ${family}`
+  return { size: minSize, lines: wrapLines(ctx, text, maxWidth, maxLines).map((l) => clipToWidth(ctx, l, maxWidth)) }
+}
+
 /** Afiş çizimi (saf: verilen 2D bağlama çizer; testte sahte bağlamla denetlenir). */
 export function drawPoster(ctx, data, t, lang, { font = 'sans-serif', logo = null } = {}) {
   const W = POSTER_W
@@ -293,8 +312,9 @@ export function drawPoster(ctx, data, t, lang, { font = 'sans-serif', logo = nul
   ctx.font = `700 56px ${font}`
   for (const [i, line] of wrapLines(ctx, t('yr.png.title'), W - pad * 2, 2).entries()) ctx.fillText(line, pad, 460 + i * 64)
   ctx.fillStyle = 'rgba(255,255,255,0.75)'
-  ctx.font = `400 30px ${font}`
-  ctx.fillText(periodText(data, t, lang), pad, 600)
+  // Dönem metni uzun olabilir (kısmi dönem notu, uzun dil): en çok 2 satır, gerekirse küçülür; kutulardan (660) önce biter.
+  const period = fitLines(ctx, periodText(data, t, lang), W - pad * 2, { size: 30, minSize: 20, family: font })
+  period.lines.forEach((line, i) => ctx.fillText(line, pad, 600 + i * Math.round(period.size * 1.2)))
 
   const figs = keyFigures(data)
   const colW = (W - pad * 2 - 40) / 2
@@ -313,14 +333,18 @@ export function drawPoster(ctx, data, t, lang, { font = 'sans-serif', logo = nul
     ctx.fillText(wrapLines(ctx, t(`yr.key.${k.id}`), colW - 56, 1)[0] || '', fx + 28, fy + 118)
   })
 
+  // Kaynak satırı önce ölçülür: iki satıra inerse teşekkür bloğu o kadar yukarı kayar (üst üste binmez).
+  const source = fitLines(ctx, sourceLine(data, t, lang), W - pad * 2, { size: 24, minSize: 18, family: font })
+  const sourceStep = Math.round(source.size * 1.25)
+  const sourceShift = (source.lines.length - 1) * sourceStep
   ctx.fillStyle = '#ffffff'
   ctx.font = `700 34px ${font}`
   for (const [i, line] of wrapLines(ctx, t('yr.png.thanks', Number(data?.year) + 1), W - pad * 2, 2).entries()) {
-    ctx.fillText(line, pad, H - 150 + i * 44)
+    ctx.fillText(line, pad, H - 150 - sourceShift + i * 44)
   }
   ctx.fillStyle = 'rgba(255,255,255,0.6)'
-  ctx.font = `400 24px ${font}`
-  ctx.fillText(sourceLine(data, t, lang), pad, H - 50)
+  ctx.font = `400 ${source.size}px ${font}`
+  source.lines.forEach((line, i) => ctx.fillText(line, pad, H - 50 - sourceShift + i * sourceStep))
 }
 
 /** Yıl Özeti PNG afişi. Dönüş: indirme başladıysa true; canvas yoksa / blob üretilemezse false. */

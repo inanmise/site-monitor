@@ -55,6 +55,16 @@ describe('açılış sekmesi seçenekleri', () => {
     expect(ids({})).toContain('channelreports')
   })
 
+  it('Yıl Özeti menü kuralıyla: ADMIN + year_review.read (F5) — okunmadıysa rol kuralı, false gizler', () => {
+    const ids = (o) => landingTabOptions(o).map((x) => x.id)
+    expect(ids({ systemRole: 'ADMIN' })).toContain('yearreview')
+    expect(ids({ systemRole: 'ADMIN', yearReviewReadable: null })).toContain('yearreview')
+    expect(ids({ systemRole: 'ADMIN', yearReviewReadable: true })).toContain('yearreview')
+    expect(ids({ systemRole: 'ADMIN', yearReviewReadable: false })).not.toContain('yearreview')
+    expect(ids({ systemRole: 'USER', yearReviewReadable: true })).not.toContain('yearreview')
+    expect(ids({ systemRole: 'AUDIT', yearReviewReadable: true })).not.toContain('yearreview')
+  })
+
   it('açılış kararının izin beklemesi sınırlı: 5 sn (inceleme bulgusu 6)', () => {
     expect(LANDING_SCOPE_WAIT_MS).toBe(5000)
   })
