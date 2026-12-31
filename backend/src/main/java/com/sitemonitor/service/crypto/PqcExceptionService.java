@@ -6,7 +6,7 @@ import com.sitemonitor.dto.CertificateDto;
 import com.sitemonitor.service.CertificateService;
 import com.sitemonitor.util.Msg;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -65,7 +65,7 @@ public class PqcExceptionService {
     /** Kayıt sonucu: istisna satırı + değişti mi + değişen alan adları + yeni mi. */
     public record Saved(Map<String, Object> exception, boolean changed, List<String> changedFields, boolean created) {}
 
-    /** Özetin satır başına okuduğu istisna (bellekte). */
+    /** Özetin satır başına okuduğu istisna (bellekte). {@code ownerActive} null = sorumlu atanmamış (ad da null). */
     public record Info(long inventoryId, String endDate, boolean expired, String ownerName, Boolean ownerActive) {}
 
     /** Özet görüntüsü: alan adı (küçük harf) → istisna. {@code ok=false} = okunamadı. */
@@ -112,7 +112,7 @@ public class PqcExceptionService {
         String today = today().toString();
         try {
             Map<String, Info> out = new HashMap<>();
-            jdbc.query("SELECT e.inventory_id, e.end_date, i.domain, u.display_name, u.username, u.active "
+            jdbc.query("SELECT e.inventory_id, e.end_date, e.owner_user_id, i.domain, u.display_name, u.username, u.active "
                     + "FROM pqc_exceptions e JOIN certificate_inventory i ON i.id = e.inventory_id "
                     + "LEFT JOIN app_users u ON u.id = e.owner_user_id WHERE i.deleted_at IS NULL", rs -> {
                 String domain = rs.getString("domain");
@@ -123,6 +123,9 @@ public class PqcExceptionService {
                 boolean act = rs.getBoolean("active");
                 Boolean ownerActive = rs.wasNull() ? (name == null ? Boolean.FALSE : Boolean.TRUE) : Boolean.valueOf(act);
                 if (name == null) ownerActive = Boolean.FALSE;
+                // K-D inceleme: sorumlu atanmamış (takım taşımasında temizlendi) → ad ve durum null; "okunamayan / pasif kişi" değil
+                rs.getLong("owner_user_id");
+                if (rs.wasNull()) { name = null; ownerActive = null; }
                 out.put(domain.toLowerCase(Locale.ROOT), new Info(rs.getLong("inventory_id"), end,
                         end == null || end.compareTo(today) < 0, name, ownerActive));
             });
@@ -235,6 +238,9 @@ public class PqcExceptionService {
         // Silinmiş kişi (satır yok) → etkin değil; active NULL (eski satır) → etkin sayılır
         m.put("owner_active", ownerNull || name == null ? Boolean.FALSE : (actNull || act));
         m.put("owner_deleted", !ownerNull && name == null);
+        // K-D inceleme: sorumlu atanmamış (takım taşımasında temizlendi). owner_user_id kapsam dışı okuyana UserRefWire ile
+        // null döner (silinmiş kişi de null olur) — arayüz "atanmamış" kararını yalnız bu alandan verir.
+        m.put("owner_assigned", !ownerNull);
         String end = rs.getString("end_date");
         m.put("end_date", end);
         LocalDate d = parseDay(end);
@@ -298,11 +304,7 @@ public class PqcExceptionService {
      * kişi kimliği ({@code owner_user_id} gönderilmediyse null).
      */
     public Saved save(InventoryRef ref, Map<String, Object> body, Long ownerUserId, String actorName) {
-        if (!ref.active()) {
-            throw new CodedConflictException("PQC_EXCEPTION_INACTIVE", Msg.t(
-                    "Bu envanter kaydı etkin değil ya da silinmiş; listeyi yenileyin.",
-                    "This inventory record is not active or was deleted; reload the list."));
-        }
+        if (!ref.active()) throw inactive();
         Map<String, Object> b = body == null ? Map.of() : body;
         Long version = PqcVendorService.versionOf(b.get("version"));
         if (tx == null) return saveTx(ref, b, version, ownerUserId, actorName);
@@ -310,6 +312,8 @@ public class PqcExceptionService {
     }
 
     private Saved saveTx(InventoryRef ref, Map<String, Object> b, Long version, Long ownerUserId, String actorName) {
+        InventoryRef locked = lockRecord(ref);
+        if (locked == null || !locked.active()) throw inactive();
         Map<String, Object> cur = get(ref.id());
         long curVersion = cur == null ? 0L : (Long) cur.get("version");
         long sent = version == null ? 0L : version;
@@ -362,29 +366,73 @@ public class PqcExceptionService {
         String now = Instant.ofEpochMilli(clock.getAsLong()).toString();
         String name = actorName == null ? null : (actorName.length() > 200 ? actorName.substring(0, 200) : actorName);
         String domain = ref.domain() == null ? null : (ref.domain().length() > 255 ? ref.domain().substring(0, 255) : ref.domain());
-        try {
-            if (cur == null) {
+        if (cur == null) {
+            // Aynı kayda eşzamanlı ikinci oluşturma (kilit yoksa — işlem yöneticisiz çağrı): benzersizlik ihlali = "zaten
+            // var" (409 PQC_EXCEPTION_EXISTS + inventory_id). Kilit / kilitlenme hatası (PessimisticLockingFailure) YUTULMAZ
+            // — GlobalExceptionHandler'da 503 LOCK_CONFLICT olur (inceleme 2026-12-31).
+            try {
                 jdbc.update("INSERT INTO pqc_exceptions(inventory_id, team_id, domain, reason, owner_user_id, end_date, "
                         + "created_at, created_by_name, updated_at, updated_by_name, version) "
                         + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)", ref.id(), ref.teamId(), domain, reason, owner, end,
                         now, name, now, name);
-            } else {
-                int n = jdbc.update("UPDATE pqc_exceptions SET team_id = ?, domain = ?, reason = ?, owner_user_id = ?, "
-                        + "end_date = ?, updated_at = ?, updated_by_name = ?, version = version + 1 "
-                        + "WHERE id = ? AND version = ?", ref.teamId(), domain, reason, owner, end, now, name,
-                        cur.get("id"), curVersion);
-                if (n == 0) throw conflict(get(ref.id()));
+            } catch (DuplicateKeyException dup) {
+                throw exists(ref.id());
             }
-        } catch (DataIntegrityViolationException | org.springframework.dao.ConcurrencyFailureException race) {
-            throw conflict(null);
+        } else {
+            int n = jdbc.update("UPDATE pqc_exceptions SET team_id = ?, domain = ?, reason = ?, owner_user_id = ?, "
+                    + "end_date = ?, updated_at = ?, updated_by_name = ?, version = version + 1 "
+                    + "WHERE id = ? AND version = ?", ref.teamId(), domain, reason, owner, end, now, name,
+                    cur.get("id"), curVersion);
+            if (n == 0) throw conflict(get(ref.id()));
         }
         return new Saved(get(ref.id()), true, List.copyOf(changed), cur == null);
+    }
+
+    /**
+     * Satır kilidi (inceleme 2026-12-31): ÖNCE kaydın takım satırı, SONRA envanter satırı {@code FOR UPDATE} — takım
+     * taşıma (TeamAdminService.moveAll takım satırlarını kilitleyip envanteri taşır) ve kalıcı silme (envanter satırını
+     * çocuk satırlardan önce kilitler) ile aynı sıra. Kilit altında yeniden okunan kayıt döner (silinmişse null); takımı
+     * çağıranın okuduğundan farklıysa 409 PQC_EXCEPTION_TEAM_CHANGED (yazma kapısı eski takıma göre verildi). İşlem
+     * yöneticisi yoksa (el yapımı test) kilit deyimin sonunda bırakılır — davranış bugünkü gibi.
+     */
+    private InventoryRef lockRecord(InventoryRef ref) {
+        if (ref.teamId() != null) {
+            jdbc.queryForList("SELECT id FROM teams WHERE id = ? FOR UPDATE", Long.class, ref.teamId());
+        }
+        List<InventoryRef> rows = jdbc.query("SELECT id, domain, team_id, active, deleted_at FROM certificate_inventory "
+                + "WHERE id = ? FOR UPDATE", (rs, i) -> refOf(rs), ref.id());
+        InventoryRef now = rows.isEmpty() ? null : rows.get(0);
+        if (now != null && !Objects.equals(now.teamId(), ref.teamId())) {
+            throw new CodedConflictException("PQC_EXCEPTION_TEAM_CHANGED", Msg.t(
+                    "Bu kaydın takımı siz açtıktan sonra değişti; listeyi yenileyip yeniden deneyin.",
+                    "This record's team changed after you opened it; reload the list and try again."),
+                    Map.of("inventory_id", ref.id()));
+        }
+        return now;
+    }
+
+    private static CodedConflictException inactive() {
+        return new CodedConflictException("PQC_EXCEPTION_INACTIVE", Msg.t(
+                "Bu envanter kaydı etkin değil ya da silinmiş; listeyi yenileyin.",
+                "This inventory record is not active or was deleted; reload the list."));
+    }
+
+    static CodedConflictException exists(long inventoryId) {
+        return new CodedConflictException("PQC_EXCEPTION_EXISTS", Msg.t(
+                "Bu sertifika için zaten bir istisna var; onu düzenleyin.",
+                "This certificate already has an exception; edit that one."), Map.of("inventory_id", inventoryId));
     }
 
     /**
      * İstisnayı siler (istemcinin okuduğu sürümle). Yoksa 404 benzeri {@code null}; sürüm farklıysa 409. Silinen satır.
      */
     public Map<String, Object> delete(InventoryRef ref, Long version) {
+        if (tx == null) return deleteTx(ref, version);
+        return tx.execute(st -> deleteTx(ref, version));
+    }
+
+    private Map<String, Object> deleteTx(InventoryRef ref, Long version) {
+        lockRecord(ref);   // silinmiş kayıt: istisnası da silindi → aşağıda null
         Map<String, Object> cur = get(ref.id());
         if (cur == null) return null;
         long curVersion = (Long) cur.get("version");
@@ -472,21 +520,37 @@ public class PqcExceptionService {
 
     /**
      * Takım silinirken (çağıranın işleminde): kopya takım kimliği envanterin güncel takımıyla eşitlenir (kayıt başka takıma
-     * geçtiyse satırı korunur), sonra hâlâ bu takımda kalanlar silinir. Silinen satır sayısı.
+     * geçtiyse ya da takımsız kaldıysa satırı korunur — takımsız kayıtta kopya NULL olur), sonra hâlâ bu takımın kaydına
+     * (ya da artık var olmayan bir kayda) bağlı kalanlar silinir. Silinen satır sayısı (inceleme 2026-12-31: takımsız
+     * kalan kaydın istisnası da siliniyordu).
      */
     public int deleteForTeam(Long teamId) {
         if (teamId == null) return 0;
         jdbc.update("UPDATE pqc_exceptions SET team_id = (SELECT i.team_id FROM certificate_inventory i "
                 + "WHERE i.id = pqc_exceptions.inventory_id) WHERE team_id = ? AND EXISTS (SELECT 1 FROM "
-                + "certificate_inventory i WHERE i.id = pqc_exceptions.inventory_id AND i.team_id IS NOT NULL "
-                + "AND i.team_id <> ?)", teamId, teamId);
+                + "certificate_inventory i WHERE i.id = pqc_exceptions.inventory_id AND (i.team_id IS NULL "
+                + "OR i.team_id <> ?))", teamId, teamId);
         return jdbc.update("DELETE FROM pqc_exceptions WHERE team_id = ?", teamId);
     }
 
-    /** Takım taşıma ("Taşı"): kopya takım kimliği hedefe geçer (envanter de aynı işlemde taşınır). */
-    public int moveTeam(Long from, Long to) {
-        if (from == null || to == null) return 0;
-        return jdbc.update("UPDATE pqc_exceptions SET team_id = ? WHERE team_id = ?", to, from);
+    /** Takım taşıma sonucu: taşınan istisna sayısı ve sorumlusu temizlenen istisna sayısı. */
+    public record Moved(int moved, int ownerCleared) {}
+
+    /**
+     * Takım taşıma ("Taşı"): kopya takım kimliği hedefe geçer (envanter de aynı işlemde taşınır). Sorumlusu artık ne
+     * kaynak ne hedef takımın üyesi olan istisnalarda sorumlu TEMİZLENİR (sürüm artar; açık bir düzenleme formu 409 alır)
+     * ve sayısı sonuçta döner — hatırlatmaların {@code responsible_cleared} kuralı (inceleme 2026-12-31). Üyelik iki
+     * takıma birden bakılarak ölçülür: {@code TeamAdminService.moveAll} kullanıcı üyeliklerini aynı işlemde JPA ile
+     * taşır ve henüz yazmamış olabilir.
+     */
+    public Moved moveTeam(Long from, Long to) {
+        if (from == null || to == null) return new Moved(0, 0);
+        int cleared = jdbc.update("UPDATE pqc_exceptions SET owner_user_id = NULL, version = version + 1 "
+                + "WHERE team_id = ? AND owner_user_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM app_users u "
+                + "WHERE u.id = pqc_exceptions.owner_user_id AND (u.team_id IN (?, ?) OR EXISTS (SELECT 1 FROM "
+                + "app_user_teams t WHERE t.user_id = u.id AND t.team_id IN (?, ?))))", from, from, to, from, to);
+        int moved = jdbc.update("UPDATE pqc_exceptions SET team_id = ? WHERE team_id = ?", to, from);
+        return new Moved(moved, cleared);
     }
 
     /** Takım etkisi (bilgi): takımın istisna sayısı. */

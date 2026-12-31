@@ -123,7 +123,9 @@ class PqcTimelineTest {
         lifetime.put("unknown", 2);
         lifetime.put("regimes", List.of(Map.of("key", "r200", "over", 3), Map.of("key", "r100", "over", 5),
                 Map.of("key", "r47", "over", 7)));
-        Map<String, Map<String, Object>> m = byKey(t.toMap(TODAY, lifetime, true));
+        Map<String, Object> block = t.toMap(TODAY, lifetime, true);
+        assertThat(block.get("today")).as("İstanbul bugünü blokta").isEqualTo(TODAY.toString());
+        Map<String, Map<String, Object>> m = byKey(block);
 
         Map<String, Object> chrome = m.get("CHROME_P256_CA");
         assertThat(chrome.get("count")).isEqualTo(1);
@@ -175,6 +177,11 @@ class PqcTimelineTest {
         Map<String, Object> o = PqcOverviewService.build(List.of(a), Instant.parse("2026-12-24T09:00:00Z"));
         Map<String, Map<String, Object>> m = byKey((Map<String, Object>) o.get("timeline"));
         assertThat(m.keySet()).containsExactlyElementsOf(PqcTimeline.KEYS);
+        assertThat(((Map<String, Object>) o.get("timeline")).get("today")).as("09:00Z = İstanbul aynı gün")
+                .isEqualTo("2026-12-24");
+        Map<String, Object> late = PqcOverviewService.build(List.of(a), Instant.parse("2026-12-24T22:30:00Z"));
+        assertThat(((Map<String, Object>) late.get("timeline")).get("today")).as("22:30Z = İstanbul ertesi gün")
+                .isEqualTo("2026-12-25");
         assertThat(m.get("CHROME_P256_CA").get("count")).isEqualTo(1);
         assertThat(m.get("CHROME_P256_CA").get("accepted")).as("istisna servisi yok = bilinmiyor").isNull();
         assertThat(o).doesNotContainKeys("accepted_risk", "levels_open", "exceptions_unavailable");

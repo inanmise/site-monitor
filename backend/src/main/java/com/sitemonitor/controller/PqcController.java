@@ -142,7 +142,59 @@ public class PqcController {
         data.put("team_pace", teamPace(data.get("by_team"), target));
         // Paket G3: takım sıralamasında 30 gün önceye göre değişim (yalnız bu yanıtın takım satırları — sızıntı yok)
         data.put("team_baseline", teamBaseline(data.get("by_team")));
+        maskExceptionPeople(data, session);
         return ResponseEntity.ok(Map.of("success", true, "data", data));
+    }
+
+    /**
+     * K-D inceleme (bulgu 8): kabul edilmiş riskin sorumlusu (kişi adı, hesap durumu) YALNIZ kaydın takımını kendi
+     * kapsamıyla gören oturuma gider ({@link SessionScope#canView}: genel görüntüleyici ya da kendi takım kapsamı).
+     * Takım erişim paylaşımıyla ya da 7/24 operatörlüğüyle okunan satırda ad düşer, {@code people_hidden: true} eklenir
+     * (istisna listesi {@code PqcExceptionController.hidePeople} ile aynı kural). Özet org geneli önbellekten gelir;
+     * önbellekteki haritalar DEĞİŞTİRİLMEZ, yalnız etkilenen satırlar kopyalanır.
+     */
+    @SuppressWarnings("unchecked")
+    static void maskExceptionPeople(Map<String, Object> data, HttpSession session) {
+        if (SessionScope.isGlobalViewer(session)) return;
+        for (String key : new String[] {"top", "top_by_priority"}) {
+            if (data.get(key) instanceof List<?> rows) data.put(key, maskRows(rows, session, true));
+        }
+        if (data.get("accepted_risk") instanceof Map<?, ?> ar && ar.get("items") instanceof List<?> items) {
+            Map<String, Object> copy = new java.util.LinkedHashMap<>((Map<String, Object>) ar);
+            copy.put("items", maskRows(items, session, false));
+            data.put("accepted_risk", copy);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> maskRows(List<?> rows, HttpSession session, boolean nested) {
+        List<Object> out = new java.util.ArrayList<>(rows.size());
+        for (Object o : rows) {
+            if (!(o instanceof Map<?, ?> row) || SessionScope.canView(session, teamIdOf(row.get("team_id")))) {
+                out.add(o);
+                continue;
+            }
+            Map<String, Object> copy = new java.util.LinkedHashMap<>((Map<String, Object>) row);
+            if (nested) {
+                if (copy.get("exception") instanceof Map<?, ?> exc) {
+                    Map<String, Object> e = new java.util.LinkedHashMap<>((Map<String, Object>) exc);
+                    e.remove("owner_name");
+                    e.put("people_hidden", true);
+                    copy.put("exception", e);
+                }
+            } else {
+                copy.put("owner_name", null);
+                copy.put("owner_active", null);
+                copy.put("owner_assigned", null);
+                copy.put("people_hidden", true);
+            }
+            out.add(copy);
+        }
+        return out;
+    }
+
+    private static Long teamIdOf(Object v) {
+        return v instanceof Number n ? Long.valueOf(n.longValue()) : null;
     }
 
     /**

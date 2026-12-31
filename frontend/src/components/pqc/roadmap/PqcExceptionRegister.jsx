@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 import { PQC_TONE } from '../pqcModel.js'
 import { isUnsupported } from '../bulk/pqcBulkModel.js'
 import PqcExceptionDialog from './PqcExceptionDialog.jsx'
-import { exceptionState } from './pqcRoadmapModel.js'
+import { exceptionOwnerText, exceptionState } from './pqcRoadmapModel.js'
 import { TONE_CLASS, fmtDay, fmtNum } from './roadmapFormat.js'
 
 const STATE_TONE = { expired: 'warning', soon: 'warning', active: 'info', unknown: 'neutral' }
@@ -89,7 +89,8 @@ export default function PqcExceptionRegister({ open, onClose, onChanged }) {
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
             {items.map((it) => {
               const state = exceptionState(it, today)
-              const owner = it.owner_name || t('pqx.f.ownerUnnamed')
+              const owner = exceptionOwnerText(it, t)
+              const hidden = it.people_hidden === true
               return (
                 <li key={String(it.inventory_id)} data-slot="pqx-reg-item" data-state={state}
                   className="flex min-w-0 flex-col gap-1.5 rounded-lg border px-3 py-2">
@@ -113,10 +114,13 @@ export default function PqcExceptionRegister({ open, onClose, onChanged }) {
                       </Badge>
                     </div>
                   </div>
-                  <p className="m-0 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{it.reason}</p>
-                  <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                  {hidden ? (
+                    <p data-slot="pqx-reg-hidden" className="m-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">{t('pqx.reg.reasonHidden')}</p>
+                  ) : (
+                    <p className="m-0 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{it.reason}</p>
+                  )}
+                  <p data-slot="pqx-reg-owner" className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
                     {t('pqx.reg.line', owner, fmtDay(it.end_date, lang))}
-                    {it.owner_deleted ? ` · ${t('pqx.f.ownerDeleted')}` : it.owner_active === false ? ` · ${t('pqx.f.ownerInactive')}` : ''}
                   </p>
                   {(it.updated_by_name || it.created_by_name) && (
                     <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">

@@ -113,4 +113,47 @@ class PqcControllerKdTest {
         mvc.perform(get("/api/pqc/overview").session(session(true)))
                 .andExpect(jsonPath("$.data.team_pace.status").value("unavailable"));
     }
+
+    @Test
+    @DisplayName("özet: kabul edilmiş riskin sorumlusu yalnız kendi takım kapsamına; paylaşım / 7/24 satırında gizli, önbellek değişmez")
+    void overviewMasksExceptionPeopleOutsideOwnScope() throws Exception {
+        Map<String, Object> ownItem = new LinkedHashMap<>(Map.of("inventory_id", 1, "team_id", 3, "owner_name", "Sahip Bir"));
+        ownItem.put("owner_active", true);
+        Map<String, Object> otherItem = new LinkedHashMap<>(Map.of("inventory_id", 2, "team_id", 9, "owner_name", "Sahip Iki"));
+        otherItem.put("owner_active", true);
+        otherItem.put("owner_assigned", true);
+        Map<String, Object> ownRow = new LinkedHashMap<>(Map.of("domain", "a.example", "team_id", 3,
+                "exception", new LinkedHashMap<>(Map.of("expired", true, "owner_name", "Sahip Bir"))));
+        Map<String, Object> otherRow = new LinkedHashMap<>(Map.of("domain", "b.example", "team_id", 9,
+                "exception", new LinkedHashMap<>(Map.of("expired", true, "owner_name", "Sahip Iki"))));
+        Map<String, Object> accepted = new LinkedHashMap<>(Map.of("count", 2, "items", List.of(ownItem, otherItem)));
+        Map<String, Object> cached = new LinkedHashMap<>();
+        cached.put("top", List.of(ownRow, otherRow));
+        cached.put("top_by_priority", List.of(otherRow));
+        cached.put("accepted_risk", accepted);
+        when(overviewService.overview(any(), anyBoolean())).thenReturn(cached);
+
+        mvc.perform(get("/api/pqc/overview").session(session(true)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accepted_risk.items[0].owner_name").value("Sahip Bir"))
+                .andExpect(jsonPath("$.data.accepted_risk.items[0].people_hidden").doesNotExist())
+                .andExpect(jsonPath("$.data.accepted_risk.items[1].owner_name").doesNotExist())
+                .andExpect(jsonPath("$.data.accepted_risk.items[1].people_hidden").value(true))
+                .andExpect(jsonPath("$.data.accepted_risk.items[1].owner_assigned").doesNotExist())
+                .andExpect(jsonPath("$.data.accepted_risk.count").value(2))
+                .andExpect(jsonPath("$.data.top[0].exception.owner_name").value("Sahip Bir"))
+                .andExpect(jsonPath("$.data.top[1].exception.owner_name").doesNotExist())
+                .andExpect(jsonPath("$.data.top[1].exception.people_hidden").value(true))
+                .andExpect(jsonPath("$.data.top_by_priority[0].exception.people_hidden").value(true));
+        // önbellekteki haritalar değişmedi
+        org.assertj.core.api.Assertions.assertThat(otherItem.get("owner_name")).isEqualTo("Sahip Iki");
+        org.assertj.core.api.Assertions.assertThat(((Map<?, ?>) otherRow.get("exception")).get("owner_name")).isEqualTo("Sahip Iki");
+
+        MockHttpSession admin = session(true);
+        admin.setAttribute("systemRole", "ADMIN");
+        admin.removeAttribute("viewTeamIds");
+        mvc.perform(get("/api/pqc/overview").session(admin))
+                .andExpect(jsonPath("$.data.accepted_risk.items[1].owner_name").value("Sahip Iki"))
+                .andExpect(jsonPath("$.data.top[1].exception.owner_name").value("Sahip Iki"));
+    }
 }

@@ -40,7 +40,8 @@ function PqcTeamPaceBadgeImpl({ pace, teamName, lang, t }) {
     if (pace.targetDate) lines.push(t('pqp.tpace.target', fmtDay(pace.targetDate, lang)))
   }
   return (
-    <HintPopover content={lines.join('\n')} triggerClassName="rounded-md"
+    // K-D inceleme: dokunmatikte görünür tetik 40 px (rozet satırında ölçülen ≈ 28 px idi); ::after vuruş alanı da kalır
+    <HintPopover content={lines.join('\n')} triggerClassName="rounded-md pointer-coarse:min-h-10"
       aria-label={t('pqp.tpace.aria', teamName || '—', t(`pqp.tpace.verdict.${verdict}`))}>
       <Badge variant="outline" data-slot="pqp-team-pace" data-verdict={verdict} data-tone={tone}
         className={cn(BADGE_WRAP, 'gap-1 text-[11px] font-medium', TONE_CLASS[tone] || TONE_CLASS.neutral)}>

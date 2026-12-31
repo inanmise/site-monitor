@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { cn } from '@/lib/utils'
 import { navigateTo } from '../../../utils/navigate.js'
 import { PQC_LEVELS, PQC_TONE } from '../pqcModel.js'
-import { exceptionState } from './pqcRoadmapModel.js'
+import { exceptionOwnerText, exceptionState } from './pqcRoadmapModel.js'
 import { TONE_CLASS, fmtDay, fmtNum } from './roadmapFormat.js'
 
 const STATE_TONE = { expired: 'warning', soon: 'warning', active: 'info', unknown: 'neutral' }
@@ -88,8 +88,7 @@ export default function PqcAcceptedRiskCard({ data, lang, t, onOpenRegister }) {
                       {it.domain}{it.port && it.port !== 443 ? `:${it.port}` : ''}
                     </Button>
                     <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                      {(it.team_name || t('pqx.teamless'))} · {t('pqx.card.owner', it.owner_name || t('pqx.f.ownerUnnamed'))}
-                      {it.owner_active === false ? ` · ${t('pqx.f.ownerInactive')}` : ''}
+                      {(it.team_name || t('pqx.teamless'))} · {t('pqx.card.owner', exceptionOwnerText(it, t))}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">

@@ -124,6 +124,11 @@ for (const vp of VIEWPORTS) {
       const pace = page.locator('[data-slot="pqp-team-pace"]').first()
       await expect(pace).toBeVisible()
       await expect(page.locator('[data-slot="pqp-team-pace"][data-tone="success"]')).toHaveCount(0)
+      if (vp.touch) {
+        // K-D inceleme: rozetin dokunma tetiği dokunmatikte görünür olarak en az 40 px
+        const box = await pace.locator('xpath=ancestor::button[1]').boundingBox()
+        expect(box && box.height, 'takım hızı rozeti tetiği').toBeGreaterThanOrEqual(40)
+      }
 
       // Kayıt defteri
       await accepted.locator('[data-slot="pqp-accepted-open"]').click()

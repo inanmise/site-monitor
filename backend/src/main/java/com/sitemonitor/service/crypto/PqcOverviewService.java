@@ -2,6 +2,8 @@ package com.sitemonitor.service.crypto;
 
 import com.sitemonitor.dto.CertificateDto;
 import com.sitemonitor.service.CertificateService;
+import com.sitemonitor.service.cache.CacheBus;
+import com.sitemonitor.service.cache.CacheBusNames;
 import com.sitemonitor.util.TtlMemo;
 import com.sitemonitor.service.RenewalForecastService;
 import com.sitemonitor.service.retention.RetentionCatalog;
@@ -26,6 +28,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Kuantum geçişi analiz sayfası (paket D, 2026-12-11): {@code GET /api/pqc/overview}.
@@ -83,6 +86,22 @@ public class PqcOverviewService {
     @Value("${site.monitor.pqc.overview-cache-ms:30000}")
     long cacheMs = 30_000L;
     private final TtlMemo<Map<String, Object>> memo = new TtlMemo<>(500);
+    /**
+     * Bellek kuşağı (K-D inceleme, 2026-12-31): anahtarın parçası. Boşaltma kuşağı artırır, böylece boşaltmayla yarışan bir
+     * hesap eski kuşağın anahtarına yazar ve bir daha okunmaz (eski istisna listesi yeniden sunulmaz).
+     */
+    private final AtomicLong generation = new AtomicLong();
+    private volatile CacheBus cacheBus;
+
+    /**
+     * Önbellek veri yolu (çok pod): bu pod'da istisna kaydı değişince diğer pod'ların özet belleği de bir yoklamada
+     * (~2 sn) boşalır. Bean yoksa (elle kurulan testler) yalnız yerel bellek boşalır.
+     */
+    @Autowired(required = false)
+    void setCacheBus(CacheBus bus) {
+        this.cacheBus = bus;
+        if (bus != null) bus.register(CacheBusNames.PQC_OVERVIEW, this::invalidateLocal);
+    }
 
     /**
      * @param teamIds {@code null} → tüm aktif envanter; liste → yalnız o takımların (SY) kayıtları; boş → hiçbiri
@@ -90,7 +109,7 @@ public class PqcOverviewService {
      */
     public Map<String, Object> overview(List<Long> teamIds, boolean fresh) {
         long ttl = fresh && cacheMs > 0 ? Math.min(cacheMs, FRESH_MIN_MS) : cacheMs;
-        Map<String, Object> m = memo.get(TtlMemo.scopeKey(teamIds == null, teamIds), ttl, false,
+        Map<String, Object> m = memo.get(generation.get() + "|" + TtlMemo.scopeKey(teamIds == null, teamIds), ttl, false,
                 () -> build(certService.getAllLatestForTeams(teamIds), Instant.now(), certService.renewalPlansOrNull(), true,
                         history(), exceptionService == null ? null : exceptionService.snapshot()),
                 // Okunamayan bölümlü (plan / yenileme geçmişi / istisna kaydı okunamadı) yanıt belleğe alınmaz — bir okuma
@@ -100,8 +119,19 @@ public class PqcOverviewService {
         return m == null ? null : new LinkedHashMap<>(m);
     }
 
-    /** Paket K-D: istisna kaydı değişti — bu pod'un özet belleği atılır (diğer pod'lar en çok {@code cacheMs} sonra). */
+    /**
+     * Paket K-D: istisna kaydı değişti — bu pod'un özet belleği atılır ve önbellek veri yolunda yayınlanır; diğer pod'lar
+     * bir yoklamada (~2 sn) boşaltır (veri yolu yoksa / tablo eksikse en çok {@code cacheMs} sonra).
+     */
     public void invalidate() {
+        invalidateLocal();
+        CacheBus bus = cacheBus;
+        if (bus != null) bus.bump(CacheBusNames.PQC_OVERVIEW);
+    }
+
+    /** Yalnız yerel boşaltma (veri yolunun uzak boşaltıcısı da budur — asla yayınlamaz, veritabanı okumaz). */
+    void invalidateLocal() {
+        generation.incrementAndGet();
         memo.clear();
     }
 
@@ -627,6 +657,8 @@ public class PqcOverviewService {
             m.put("days_left", days);
             m.put("owner_name", e.ownerName());
             m.put("owner_active", e.ownerActive());
+            // K-D inceleme: sorumlu atanmamış (takım taşımasında temizlendi) — arayüz "okunamayan kişi" demesin
+            m.put("owner_assigned", e.ownerActive() != null);
             items.add(m);
         }
         Map<String, Object> out = new LinkedHashMap<>();

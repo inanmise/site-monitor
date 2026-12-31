@@ -68,7 +68,9 @@ public class PqcExceptionController {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> items = (List<Map<String, Object>>) data.get("items");
         for (Map<String, Object> it : items) {
-            it.put("can_edit", canEdit && SessionScope.canWriteInventoryOwn(session, (Long) it.get("team_id")));
+            Long team = (Long) it.get("team_id");
+            it.put("can_edit", canEdit && SessionScope.canWriteInventoryOwn(session, team));
+            if (!SessionScope.canView(session, team)) hidePeople(it);
         }
         data.put("can_edit", canEdit);
         data.put("scope", all ? "all" : "mine");
@@ -153,6 +155,24 @@ public class PqcExceptionController {
         data.put("changed", s.changed());
         data.put("fields", s.changedFields());
         return ResponseEntity.ok(Map.of("success", true, "data", data));
+    }
+
+    /**
+     * Kişi verisi yalnız KENDİ kapsamına (üyelik / yönetim / genel görüntüleyici) gösterilir (2026-12-31, K-D inceleme #8):
+     * erişim paylaşımı, 7/24 operatörlüğü ya da org geneli envanter görünürlüğüyle okuyan kişi istisnanın sorumlusunu,
+     * gerekçe metnini ve yazan / güncelleyen adını görmez — "People never shown through a grant" kuralı. Satır
+     * {@code people_hidden: true} taşır; arayüz "görme yetkiniz yok" der (ad okunamadı DEMEZ).
+     */
+    static void hidePeople(Map<String, Object> it) {
+        it.put("owner_user_id", null);
+        it.put("owner_name", null);
+        it.put("owner_active", null);
+        it.put("owner_deleted", null);
+        it.put("owner_assigned", null);
+        it.put("reason", null);
+        it.put("created_by_name", null);
+        it.put("updated_by_name", null);
+        it.put("people_hidden", true);
     }
 
     /** Gövdeden yalnız tanınan alanlar (gönderilmeyen anahtar = değişmez). */

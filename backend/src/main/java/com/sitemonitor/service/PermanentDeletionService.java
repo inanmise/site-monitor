@@ -347,6 +347,12 @@ public class PermanentDeletionService {
 
     private InventoryDeletion purgeInventory(CertificateInventory inv) {
         String domain = inv.getDomain();
+        // Kayıt satırı EN BAŞTA kilitlenir (inceleme 2026-12-31): kuantum risk istisnası kaydı (PqcExceptionService) aynı
+        // satırı FOR UPDATE ile kilitleyip yazar — silme ile istisna kaydı sıraya girer; silmeden sonra gelen kayıt "kayıt
+        // pasif / silinmiş" (409) alır, yetim istisna satırı kalmaz.
+        if (inv.getId() != null) {
+            jdbc.queryForList("SELECT id FROM certificate_inventory WHERE id = ? FOR UPDATE", Long.class, inv.getId());
+        }
         Map<String, Integer> rows = new LinkedHashMap<>();
         int alertsClosed = domain == null ? 0 : escalationService.closeAlertsOnInventoryDelete(domain);
         int derived = 0;

@@ -214,6 +214,9 @@ public final class PqcTimeline {
                 out.add(row);
             }
             Map<String, Object> block = new LinkedHashMap<>();
+            // Europe/Istanbul bugünü: istemci "kaç gün kaldı" / hatırlatma ön dolgusunu tarayıcının saatine göre değil bununla
+            // hesaplar (inceleme 2026-12-31; alan yoksa — eski sunucu — istemci kendi İstanbul gününe düşer)
+            block.put("today", today.toString());
             block.put("milestones", out);
             return block;
         }

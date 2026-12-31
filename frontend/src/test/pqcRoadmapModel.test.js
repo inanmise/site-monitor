@@ -7,6 +7,7 @@ import {
   PQC_EXCEPTION_EXPIRING_SOON_DAYS, REMINDER_LEAD_DAYS,
   dayMs, addDays, addYears, daysBetween, istanbulToday, roadmapRows, milestoneTone, teamPaceOf, teamPaceTone,
   exceptionForm, exceptionProblems, exceptionBody, exceptionState, reminderPrefill, reminderOwner, canAcceptRisk,
+  serverToday, exceptionOwnerState, exceptionOwnerText,
 } from '../components/pqc/roadmap/pqcRoadmapModel.js'
 import { toForm } from '../components/reminders/reminderModel.js'
 import { effectiveTarget } from '../components/pqc/roadmap/PqcReminderButton.jsx'
@@ -50,6 +51,15 @@ describe('gün yardımcıları', () => {
     expect(addYears('2028-02-29', 1)).toBe('2029-02-28')
     expect(daysBetween('2026-12-31', '2027-01-01')).toBe(1)
     expect(daysBetween('x', '2027-01-01')).toBeNull()
+  })
+
+  it('sunucu günü varsa o, yoksa / bozuksa yerel İstanbul günü', () => {
+    const now = Date.UTC(2026, 11, 31, 22, 30)   // İstanbul'da 1 Ocak 2027
+    expect(serverToday('2026-12-31', now)).toBe('2026-12-31')
+    expect(serverToday(null, now)).toBe('2027-01-01')
+    expect(serverToday('31.12.2026', now)).toBe('2027-01-01')
+    expect(serverToday('2026-02-31', now)).toBe('2027-01-01')
+    expect(serverToday(20261231, now)).toBe('2027-01-01')
   })
 
   it('İstanbul günü UTC+3', () => {
@@ -140,6 +150,22 @@ describe('risk kabulü formu', () => {
     expect(exceptionState({}, null)).toBe('unknown')
   })
 
+  it('sorumlu: gizli (paylaşım / 7/24), atanmamış, silinmiş, pasif, adı okunamayan', () => {
+    const t = (k) => k
+    expect(exceptionOwnerState({ people_hidden: true, owner_name: null })).toEqual({ kind: 'hidden', status: null })
+    expect(exceptionOwnerText({ people_hidden: true }, t)).toBe('pqx.f.ownerHidden')
+    expect(exceptionOwnerState({ owner_assigned: false, owner_name: null, owner_active: null }).kind).toBe('none')
+    expect(exceptionOwnerText({ owner_assigned: false }, t)).toBe('pqx.f.ownerNone')
+    // kapsam dışı okuyana owner_user_id null döner — açık alan olmadan "atanmamış" sayılmaz
+    expect(exceptionOwnerState({ owner_user_id: null, owner_name: 'Ad' }).kind).toBe('named')
+    expect(exceptionOwnerText({ owner_assigned: true, owner_name: null, owner_deleted: true }, t))
+      .toBe('pqx.f.ownerUnnamed · pqx.f.ownerDeleted')
+    expect(exceptionOwnerText({ owner_assigned: true, owner_name: 'Ad', owner_active: false }, t))
+      .toBe('Ad · pqx.f.ownerInactive')
+    expect(exceptionOwnerText({ owner_assigned: true, owner_name: 'Ad', owner_active: true }, t)).toBe('Ad')
+    expect(exceptionOwnerState(null)).toEqual({ kind: 'unnamed', status: null })
+  })
+
   it('kabul düğmesi: genel yönetici her yerde, aksi hâlde kendi takımı (paylaşım değil)', () => {
     expect(canAcceptRisk(null, [], true)).toBe(true)
     expect(canAcceptRisk(null, [{ id: 1 }])).toBe(false)
@@ -166,11 +192,13 @@ describe('hatırlatma ön dolgusu', () => {
     expect(reminderPrefill({ domain: 'x', title: 't', targetDate: '2027-03-15', today: '2026-12-31', origin: 'javascript:x' }).url).toBe('')
   })
 
-  it('sahip: yazılabilir takım > kişisel > ilk yazılabilir takım', () => {
+  it('sahip: kaydın yazılabilir takımı > kişisel > yok (başka takıma asla düşmez)', () => {
     const teams = [{ id: 1, can_write: true }, { id: 2, can_write: false }]
     expect(reminderOwner(1, teams, true)).toEqual({ owner_type: 'TEAM', team_id: 1 })
     expect(reminderOwner(2, teams, true)).toEqual({ owner_type: 'USER', team_id: null })
-    expect(reminderOwner(2, teams, false)).toEqual({ owner_type: 'TEAM', team_id: 1 })
+    expect(reminderOwner(2, teams, false)).toBeNull()
+    expect(reminderOwner(null, teams, false)).toBeNull()
+    expect(reminderOwner(9, teams, false)).toBeNull()
     expect(reminderOwner(2, [{ id: 2, can_write: false }], false)).toBeNull()
   })
 

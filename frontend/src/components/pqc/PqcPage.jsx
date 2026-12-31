@@ -40,7 +40,7 @@ import PqcRoadmapCard from './roadmap/PqcRoadmapCard.jsx'
 import PqcAcceptedRiskCard from './roadmap/PqcAcceptedRiskCard.jsx'
 import PqcTeamPaceBadge from './roadmap/PqcTeamPaceBadge.jsx'
 import PqcReminderButton from './roadmap/PqcReminderButton.jsx'
-import { canAcceptRisk, istanbulToday, teamPaceOf } from './roadmap/pqcRoadmapModel.js'
+import { canAcceptRisk, serverToday, teamPaceOf } from './roadmap/pqcRoadmapModel.js'
 import {
   PaceCard, PriorityBubbleCard, ReasonImpactCard, TeamHeatmap, TeamScoreTrendCard, TileSpark, useSeriesRead,
 } from './charts/PqcCharts.jsx'
@@ -406,7 +406,8 @@ function PqcOverview({ switcher = null, canPlanRow = null, writeTeams = null, gl
           <MemoRenewalTrapCard data={data} lang={lang} t={t} />
           <MemoLifetimeCard data={data} lang={lang} t={t} />
           <MemoActionsCard data={viewData} lang={lang} t={t} scope={shownScope} onGo={go} canPlan={canPlan} onPlan={openPlan}
-            canAccept={canAccept} onAccept={openAccept} targetDate={data.target_date || null} />
+            canAccept={canAccept} onAccept={openAccept} targetDate={data.target_date || null}
+            today={typeof data?.timeline?.today === 'string' ? data.timeline.today : null} />
           <MemoSimulateCard data={data} scope={shownScope} lang={lang} />
         </>
       )}
@@ -425,7 +426,7 @@ function PqcOverview({ switcher = null, canPlanRow = null, writeTeams = null, gl
       )}
       {acceptRow && (
         <LazySection sectionKey="pqc-exception-accept" label={t('pqx.accept')} fallback={null}>
-          <PqcExceptionDialog target={acceptRow} today={istanbulToday()} onClose={closeAccept} onSaved={exceptionsChanged} />
+          <PqcExceptionDialog target={acceptRow} today={serverToday(data?.timeline?.today)} onClose={closeAccept} onSaved={exceptionsChanged} />
         </LazySection>
       )}
     </div>
@@ -961,7 +962,7 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
   )
 }
 
-function ActionsCard({ data, lang, t, scope, onGo, canPlan = () => false, onPlan, canAccept = NO_PLAN, onAccept, targetDate = null }) {
+function ActionsCard({ data, lang, t, scope, onGo, canPlan = () => false, onPlan, canAccept = NO_PLAN, onAccept, targetDate = null, today = null }) {
   // Sıra (paket G3): Seviye (sunucu `top`) | Öncelik (`top_by_priority`; eski sunucuda `top` istemcide sıralanır)
   const [sort, setSort] = useState(() => (readUrlParam('pqp_sort') === 'priority' ? 'priority' : 'level'))
   useUrlQuerySync({ pqp_sort: sort === 'priority' ? 'priority' : null }, { debounceMs: 0 })
@@ -1052,7 +1053,7 @@ function ActionsCard({ data, lang, t, scope, onGo, canPlan = () => false, onPlan
                     </Button>
                   )}
                   {r.level === 'CRITICAL' && (
-                    <PqcReminderButton domain={r.domain} teamId={r.team_id ?? null} targetDate={targetDate} compact />
+                    <PqcReminderButton domain={r.domain} teamId={r.team_id ?? null} targetDate={targetDate} today={today} compact />
                   )}
                 </div>
               </li>

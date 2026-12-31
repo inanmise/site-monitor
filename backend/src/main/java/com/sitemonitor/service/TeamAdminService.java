@@ -654,7 +654,11 @@ public class TeamAdminService {
             }
         }
         if (pqcVendors != null) moved.put("pqc_vendor_requests", pqcVendors.moveTeam(from, to));
-        if (pqcExceptions != null) moved.put("pqc_exceptions", pqcExceptions.moveTeam(from, to));
+        if (pqcExceptions != null) {
+            com.sitemonitor.service.crypto.PqcExceptionService.Moved px = pqcExceptions.moveTeam(from, to);
+            moved.put("pqc_exceptions", px.moved());
+            if (px.ownerCleared() > 0) moved.put("pqc_exceptions_owner_cleared", px.ownerCleared());
+        }
         if (alertForwards != null) {
             com.sitemonitor.service.forward.AlertForwardService.Moved fw = alertForwards.moveTeam(from, to);
             moved.put("alert_forwards", fw.moved());

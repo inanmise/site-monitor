@@ -64,9 +64,9 @@ class PqcExceptionServiceJpaTest {
         jdbc.update("DELETE FROM pqc_exceptions");
         inventoryRepo.deleteAll();
         userRepo.deleteAll();
-        jdbc.update("DELETE FROM teams WHERE id IN (911, 912)");
+        jdbc.update("DELETE FROM teams WHERE id IN (911, 912, 913)");
         jdbc.update("INSERT INTO teams(id, name, active) VALUES (911, 'Ödeme Sistemleri ve Dijital Kanallar Direktörlüğü', TRUE), "
-                + "(912, 'Kurumsal Ağ', TRUE)");
+                + "(912, 'Kurumsal Ağ', TRUE), (913, 'Üçüncü Takım', TRUE)");
         member = user("KD-MEMBER", "Ayşe Yılmaz (Ödeme Sistemleri / Kıdemli Uzman)", 911L, true);
         passive = user("KD-PASSIVE", "Pasif Kişi", 911L, false);
         outsider = user("KD-OUT", "Başka Takım", 912L, true);
@@ -241,7 +241,8 @@ class PqcExceptionServiceJpaTest {
         jdbc.update("DELETE FROM app_user_teams WHERE user_id = ?", member);
         jdbc.update("DELETE FROM app_users WHERE id = ?", member);
         assertThat(svc.snapshot().of("odeme.example.com").ownerActive()).isFalse();
-        assertThat(items(svc.list(null)).get(0)).containsEntry("owner_active", false).containsEntry("owner_deleted", true);
+        assertThat(items(svc.list(null)).get(0)).containsEntry("owner_active", false).containsEntry("owner_deleted", true)
+                .as("silinmiş kişi atanmamış sayılmaz").containsEntry("owner_assigned", true);
     }
 
     @Test
@@ -256,7 +257,7 @@ class PqcExceptionServiceJpaTest {
         assertThat(svc.deleteForInventory(a)).isEqualTo(1);
         assertThat(svc.get(a)).isNull();
 
-        assertThat(svc.moveTeam(911L, 912L)).isEqualTo(1);
+        assertThat(svc.moveTeam(911L, 912L)).isEqualTo(new PqcExceptionService.Moved(1, 0));
         assertThat(svc.countForTeam(912L)).isEqualTo(1);
 
         // b'nin kopyası 912'de ama envanter 911'de kaldı → 912 silinirken envantere eşitlenir, satır korunur
@@ -264,6 +265,89 @@ class PqcExceptionServiceJpaTest {
         assertThat(svc.countForTeam(911L)).isEqualTo(1);
         assertThat(svc.deleteForTeam(911L)).isEqualTo(1);
         assertThat(svc.get(b)).isNull();
+    }
+
+    @Test
+    @DisplayName("inceleme 2026-12-31: eşzamanlı ikinci oluşturma (benzersizlik ihlali) → 409 PQC_EXCEPTION_EXISTS + inventory_id")
+    void duplicateInsertIsExists() {
+        long id = inv("odeme.example.com", 911L, "CRITICAL");
+        PqcExceptionService.InventoryRef ref = svc.ref(id);
+        svc.save(ref, body("reason", "G", "owner_user_id", member, "end_date", "2027-06-30"), member, "Ali");
+        // Okuma anında istisna "yok" görünen ikinci yazıcı (yarış): INSERT benzersizlik kısıtına çarpar.
+        PqcExceptionService racer = new PqcExceptionService(jdbc, certs) {
+            @Override public Map<String, Object> get(long inventoryId) { return null; }
+        };
+        racer.setTransactionManager(tm);
+        racer.clock = () -> NOW;
+        assertThatThrownBy(() -> racer.save(ref, body("reason", "İkinci", "owner_user_id", member, "end_date", "2027-06-30"),
+                member, "Can")).isInstanceOfSatisfying(CodedConflictException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo("PQC_EXCEPTION_EXISTS");
+                    assertThat(e.getExtra()).containsEntry("inventory_id", id);
+                });
+        assertThat(svc.get(id)).containsEntry("reason", "G");
+    }
+
+    @Test
+    @DisplayName("inceleme 2026-12-31: kayıt satırı kilit altında yeniden okunur — takımı değiştiyse 409, silindiyse 409 INACTIVE")
+    void recordReadUnderLock() {
+        long id = inv("odeme.example.com", 911L, "CRITICAL");
+        PqcExceptionService.InventoryRef ref = svc.ref(id);
+        jdbc.update("UPDATE certificate_inventory SET team_id = 912 WHERE id = ?", id);
+        assertThatThrownBy(() -> svc.save(ref, body("reason", "G", "owner_user_id", member, "end_date", "2027-06-30"), member, "A"))
+                .isInstanceOfSatisfying(CodedConflictException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo("PQC_EXCEPTION_TEAM_CHANGED");
+                    assertThat(e.getExtra()).containsEntry("inventory_id", id);
+                });
+        assertThat(svc.get(id)).isNull();
+
+        long gone = inv("silinen.example.com", 911L, "CRITICAL");
+        PqcExceptionService.InventoryRef goneRef = svc.ref(gone);
+        jdbc.update("DELETE FROM certificate_inventory WHERE id = ?", gone);
+        assertThatThrownBy(() -> svc.save(goneRef, body("reason", "G", "owner_user_id", member, "end_date", "2027-06-30"),
+                member, "A")).isInstanceOfSatisfying(CodedConflictException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("PQC_EXCEPTION_INACTIVE"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_exceptions WHERE inventory_id = ?", Long.class, gone))
+                .as("yetim satır yazılmaz").isZero();
+    }
+
+    @Test
+    @DisplayName("inceleme 2026-12-31: takım silinirken takımsız kalan kaydın istisnası korunur (kopya takım NULL olur)")
+    void deleteForTeamKeepsTeamlessRecord() {
+        long id = inv("odeme.example.com", 911L, "CRITICAL");
+        svc.save(svc.ref(id), body("reason", "G", "owner_user_id", member, "end_date", "2027-06-30"), member, "A");
+        jdbc.update("UPDATE certificate_inventory SET team_id = NULL WHERE id = ?", id);
+        assertThat(svc.deleteForTeam(911L)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_exceptions WHERE inventory_id = ? AND team_id IS NULL",
+                Long.class, id)).isEqualTo(1);
+        // Kaydı hâlâ silinen takımda olan istisna gider.
+        long own = inv("kendi.example.com", 911L, "CRITICAL");
+        svc.save(svc.ref(own), body("reason", "G", "owner_user_id", member, "end_date", "2027-06-30"), member, "A");
+        assertThat(svc.deleteForTeam(911L)).isEqualTo(1);
+        assertThat(svc.get(own)).isNull();
+    }
+
+    @Test
+    @DisplayName("inceleme 2026-12-31: takım taşıma — iki takımın da üyesi olmayan sorumlu temizlenir, sürüm artar, sayısı döner")
+    void moveTeamClearsOwnerWhoLeft() {
+        long left = user("KD-LEFT", "Ayrılan Kişi", 911L, true);
+        long a = inv("a.example.com", 911L, "CRITICAL");
+        long b = inv("b.example.com", 911L, "CRITICAL");
+        long c = inv("c.example.com", 912L, "CRITICAL");
+        svc.save(svc.ref(a), body("reason", "G", "owner_user_id", member, "end_date", "2027-02-01"), member, "A");
+        svc.save(svc.ref(b), body("reason", "G", "owner_user_id", left, "end_date", "2027-02-01"), left, "A");
+        svc.save(svc.ref(c), body("reason", "G", "owner_user_id", outsider, "end_date", "2027-02-01"), outsider, "A");
+        // Sorumlu sonradan takımdan ayrıldı (birincil 913, ek üyelik yok).
+        jdbc.update("UPDATE app_users SET team_id = 913 WHERE id = ?", left);
+        jdbc.update("DELETE FROM app_user_teams WHERE user_id = ?", left);
+
+        assertThat(svc.moveTeam(911L, 912L)).isEqualTo(new PqcExceptionService.Moved(2, 1));
+        assertThat(svc.get(a)).containsEntry("owner_user_id", member).containsEntry("version", 1L);
+        assertThat(svc.get(b)).containsEntry("owner_user_id", null).containsEntry("version", 2L)
+                .containsEntry("owner_assigned", false).containsEntry("owner_deleted", false);
+        assertThat(svc.get(a)).containsEntry("owner_assigned", true);
+        assertThat(svc.snapshot().of("b.example.com").ownerActive()).as("atanmamış: etkinlik bilinmiyor değil, yok").isNull();
+        assertThat(svc.get(c)).as("hedefin kendi istisnasına dokunulmaz").containsEntry("owner_user_id", outsider);
+        assertThat(svc.countForTeam(912L)).isEqualTo(3);
     }
 
     @Test

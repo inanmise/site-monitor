@@ -29,13 +29,19 @@ function problemText(t, field, code) {
   return t(`pqx.v.${field}.${code}`)
 }
 
-/** Kayıt defterinden bir istisnayı yeniden okur (yoksa null; okunamazsa undefined). */
-async function readException(inventoryId) {
+/**
+ * Kayıt defterinden bir istisnayı yeniden okur → `{ state, item }`: `found` (item), `gone` (liste tam ve kayıt yok),
+ * `truncated` (liste {@code LIST_MAX} kayıtta kesildi ve kayıt ilk kısımda yok — silinmiş DENEMEZ, bilinmiyor),
+ * `failed` (okunamadı). Tek kayıt ucu yok; liste ucu kullanılır (K-D inceleme).
+ */
+export async function readException(inventoryId) {
   let res
-  try { res = await api.pqc.exceptions({ scope: 'all' }) } catch { return undefined }
-  if (!res?.success) return undefined
+  try { res = await api.pqc.exceptions({ scope: 'all' }) } catch { return { state: 'failed', item: null } }
+  if (!res?.success) return { state: 'failed', item: null }
   const items = Array.isArray(res.data?.items) ? res.data.items : []
-  return items.find((i) => String(i?.inventory_id) === String(inventoryId)) || null
+  const item = items.find((i) => String(i?.inventory_id) === String(inventoryId)) || null
+  if (item) return { state: 'found', item }
+  return { state: res.data?.truncated === true ? 'truncated' : 'gone', item: null }
 }
 
 /**
@@ -108,9 +114,9 @@ export default function PqcExceptionDialog({ target, today, onClose, onSaved }) 
     const fresh = await readException(base.inventory_id)
     if (!alive.current) return
     setBusy(false)
-    if (fresh) { applyItem(fresh); return }
-    if (fresh === null) { toast.info(t('pqx.gone')); onSaved?.(); onClose(); return }
-    toast.error(t('pqx.readFailedText'))
+    if (fresh.state === 'found') { applyItem(fresh.item); return }
+    if (fresh.state === 'gone') { toast.info(t('pqx.gone')); onSaved?.(); onClose(); return }
+    toast.error(t(fresh.state === 'truncated' ? 'pqx.readTruncatedText' : 'pqx.readFailedText'))
   }
 
   async function save(e) {
@@ -144,13 +150,14 @@ export default function PqcExceptionDialog({ target, today, onClose, onSaved }) 
     if (res?.code === 'CONCURRENT_MODIFICATION') { setConflict({ by: res.updated_by || null, at: res.updated_at || null }); return }
     if (!base && res?.code === 'PQC_EXCEPTION_EXISTS') {
       setBusy(true)
-      const found = res.inventory_id != null ? await readException(res.inventory_id) : undefined
+      const found = res.inventory_id != null ? await readException(res.inventory_id) : { state: 'failed', item: null }
       if (!alive.current) return
       setBusy(false)
-      if (found) { applyItem(found); setExistsNote(true); return }
-      toast.error(res.error || t('pqx.existsText'))
+      if (found.state === 'found') { applyItem(found.item); setExistsNote(true); return }
+      toast.error(found.state === 'truncated' ? t('pqx.existsTruncatedText') : (res.error || t('pqx.existsText')))
       return
     }
+    if (res?.code === 'PQC_EXCEPTION_TEAM_CHANGED') { toast.error(res.error || t('pqx.saveFailedText')); onSaved?.(); onClose(); return }
     if (res?.field && FIELDS.includes(res.field)) { setErrors({ [res.field]: res.error || t('pqx.saveFailedText') }); return }
     toast.error(res?.error || t('pqx.saveFailedText'))
   }

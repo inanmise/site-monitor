@@ -9,7 +9,8 @@ import { navigateTo } from '../../../utils/navigate.js'
 import LazySection from '../../ui/LazySection.jsx'
 import { useToast } from '../../ui/Toast.jsx'
 import { isUnsupported } from '../bulk/pqcBulkModel.js'
-import { istanbulToday, reminderOwner, reminderPrefill } from './pqcRoadmapModel.js'
+import { reminderOwner, reminderPrefill, serverToday } from './pqcRoadmapModel.js'
+import { invalidateReminderData, readReminderData } from './reminderDataCache.js'
 
 const ReminderDialog = lazy(() => import('../../reminders/ReminderDialog.jsx'))
 
@@ -27,11 +28,13 @@ export const REMINDER_READ_TIMEOUT_MS = 20_000
  * penceresini önceden doldurarak açar (başlık "<alan> — P-256 CA geçişi", bitiş = etkin hedef gün (prop verilmezse `/api/pqc/target`) − 30 gün, sahip = kaydın takımı
  * yazılabilirse takım yoksa kişisel, bağlantı = sertifika penceresi); kayıt mevcut `/api/reminders` ile yapılır — yeni uç
  * yok. Yalnız `reminders.manage` düzenleme yetkisiyle çizilir. Pencere açılmadan önce hatırlatma verisi (takımlar, sınırlar)
- * bir kez okunur (≤ 20 sn, iptal edilebilir); okunamazsa hata bildirimi, eski sunucu (404 / 405) "bu sürümde yok".
+ * okunur (≤ 20 sn); bu okuma tüm düğmelerce PAYLAŞILIR ve 60 sn saklanır ({@link readReminderData} — her tıklamada tam
+ * liste yeniden okunmaz; kayıt / silme / değişiklikte silinir). Okunamazsa hata bildirimi, eski sunucu (404 / 405) "bu
+ * sürümde yok". Bugün = `today` prop'u (özetin `timeline.today`), yoksa `/api/pqc/target` `today`, yoksa yerel İstanbul günü.
  *
  * <p>Test kancaları: `pqc-reminder-open` (+ `data-busy`).
  */
-export default function PqcReminderButton({ domain, teamId = null, targetDate = null, compact = false, className = '' }) {
+export default function PqcReminderButton({ domain, teamId = null, targetDate = null, today: today_ = null, compact = false, className = '' }) {
   const t = useT()
   const toast = useToast()
   const { canEdit } = usePermissions()
@@ -62,18 +65,19 @@ export default function PqcReminderButton({ domain, teamId = null, targetDate = 
     const targetRead = targetDate
       ? Promise.resolve(null)
       : api.pqc.target({ signal: ctl.signal }).catch(() => null)
-    let res
+    let read
     let targetRes = null
     try {
-      [res, targetRes] = await Promise.all([
-        api.reminders.list({ signal: ctl.signal }).catch(() => ({ success: false, status: 0 })),
+      [read, targetRes] = await Promise.all([
+        readReminderData((signal) => api.reminders.list({ signal }), { timeoutMs: REMINDER_READ_TIMEOUT_MS }),
         targetRead,
       ])
-    } catch { res = { success: false, status: 0 } }
+    } catch { read = { res: { success: false, status: 0 }, timedOut: false } }
     clearTimeout(timerRef.current)
     if (!aliveRef.current || abortRef.current !== ctl) return
     setBusy(false)
-    if (ctl.signal.aborted && res?.success !== true) {
+    const res = read?.res
+    if (read?.timedOut) {
       toast.error(t('pqc.rem.timeoutText'))
       return
     }
@@ -85,7 +89,7 @@ export default function PqcReminderButton({ domain, teamId = null, targetDate = 
     const data = res.data
     const owner = reminderOwner(teamId, data.teams, data.can_personal)
     if (!owner) { toast.error(t('pqc.rem.noOwnerText')); return }
-    const today = istanbulToday()
+    const today = serverToday(today_ ?? (targetRes?.success === true ? targetRes?.data?.today : null))
     const origin = typeof window !== 'undefined' && window.location ? window.location.origin : null
     const prefill = reminderPrefill({
       domain,
@@ -96,7 +100,7 @@ export default function PqcReminderButton({ domain, teamId = null, targetDate = 
       origin,
     })
     setDialog({ data, initial: { ...owner, prefill } })
-  }, [busy, domain, teamId, targetDate, t, toast])
+  }, [busy, domain, teamId, targetDate, today_, t, toast])
 
   if (!domain || !canEdit('reminders.manage')) return null
 
@@ -115,6 +119,7 @@ export default function PqcReminderButton({ domain, teamId = null, targetDate = 
             data={dialog.data}
             onClose={() => setDialog(null)}
             onSaved={(saved) => {
+              invalidateReminderData()
               // Pencere kendi "oluşturuldu" bildirimini verir; burada yalnız kayda gitme kısayolu (sonucu bilinmeyen
               // kayıtta `saved` null gelir — pencere kendi uyarısını gösterir, burada bir şey söylenmez)
               const id = saved?.id
@@ -123,8 +128,8 @@ export default function PqcReminderButton({ domain, teamId = null, targetDate = 
                 type: 'info', label: t('pqc.rem.view'), onAction: () => navigateTo('reminders', { rm_id: String(id) }),
               })
             }}
-            onDeleted={() => setDialog(null)}
-            onChanged={() => {}}
+            onDeleted={() => { invalidateReminderData(); setDialog(null) }}
+            onChanged={invalidateReminderData}
           />
         </LazySection>
       )}

@@ -50,6 +50,14 @@ export function istanbulToday(nowMs = Date.now()) {
   return dayOfMs(nowMs + 3 * 60 * 60 * 1000)
 }
 
+/**
+ * Sunucunun gönderdiği İstanbul bugünü (`timeline.today`, `/api/pqc/target` `today`) — geçerli YYYY-AA-GG değilse
+ * (eski sunucu, bozuk alan) yerel İstanbul günü. Tarayıcı saati yanlış olsa da sunucunun günü kullanılır.
+ */
+export function serverToday(day, nowMs = Date.now()) {
+  return typeof day === 'string' && dayMs(day) != null && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : istanbulToday(nowMs)
+}
+
 /** Güne gün ekle (geçersiz gün → null). */
 export function addDays(day, n) {
   const ms = dayMs(day)
@@ -217,6 +225,32 @@ export function exceptionState(item, today) {
 }
 
 /**
+ * K-D inceleme: istisna sorumlusunun durumu. Sunucu kişi bilgisini (sorumlu, gerekçe, değiştiren) yalnız kaydın
+ * takımına gösterir (`people_hidden`, paylaşım ya da 7/24 okuyucusu); takım taşımasında sorumlu temizlenebilir
+ * (atanmamış: liste ve özet satırında `owner_assigned` false). Atanmamış ya da gizli
+ * kişi "adı okunamayan kişi · pasif" diye gösterilmez.
+ */
+export function exceptionOwnerState(item) {
+  if (!item) return { kind: 'unnamed', status: null }
+  if (item.people_hidden === true) return { kind: 'hidden', status: null }
+  // Yalnız sunucunun açık alanı: owner_user_id kapsam dışı okuyana (silinmiş kişi dahil) null döner — "atanmamış" sayılmaz
+  if (item.owner_assigned === false) return { kind: 'none', status: null }
+  const status = item.owner_deleted === true ? 'deleted' : item.owner_active === false ? 'inactive' : null
+  return { kind: item.owner_name ? 'named' : 'unnamed', status }
+}
+
+/** Sorumlu metni ("Sorumlu: {0}" içine): ad (+ pasif / silinmiş), "atanmamış" ya da "yalnız kaydın takımına görünür". */
+export function exceptionOwnerText(item, t) {
+  const s = exceptionOwnerState(item)
+  if (s.kind === 'hidden') return t('pqx.f.ownerHidden')
+  if (s.kind === 'none') return t('pqx.f.ownerNone')
+  const name = item.owner_name || t('pqx.f.ownerUnnamed')
+  if (s.status === 'deleted') return `${name} · ${t('pqx.f.ownerDeleted')}`
+  if (s.status === 'inactive') return `${name} · ${t('pqx.f.ownerInactive')}`
+  return name
+}
+
+/**
  * Kritik sertifikadan hatırlatma ön dolgusu: başlık (çağıran çevirir, {@code title}), bitiş = hedef gün − 30 gün (bugünden
  * önce değil), bağlantı = sertifika penceresi. Hedef gün okunamazsa Chrome kural günü.
  */
@@ -231,15 +265,15 @@ export function reminderPrefill({ domain, title, notes = null, targetDate, today
 
 /**
  * Hatırlatmanın sahibi: kaydın takımı yazılabilirse TAKIM, yoksa kişisel. {@code teams} = `/api/reminders` yanıtının
- * takım listesi (`can_write`).
+ * takım listesi (`can_write`). Kaydın kendi takımı dışında bir takım ASLA seçilmez (başka takımın hatırlatması
+ * olurdu); ikisi de olmuyorsa null — çağıran "oluşturamazsınız" der.
  */
 export function reminderOwner(teamId, teams, canPersonal) {
   const writable = Array.isArray(teams) && teamId != null
     && teams.some((t) => String(t?.id) === String(teamId) && t?.can_write !== false)
   if (writable) return { owner_type: 'TEAM', team_id: teamId }
   if (canPersonal !== false) return { owner_type: 'USER', team_id: null }
-  const first = Array.isArray(teams) ? teams.find((t) => t?.can_write !== false) : null
-  return first ? { owner_type: 'TEAM', team_id: first.id } : null
+  return null
 }
 
 /**

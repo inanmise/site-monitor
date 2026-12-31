@@ -150,6 +150,55 @@ class PqcExceptionControllerTest {
         verify(exceptions, times(3)).list(isNull());
     }
 
+    private static Map<String, Object> peopleRow(long inv, long team) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("inventory_id", inv);
+        m.put("team_id", team);
+        m.put("domain", inv + ".example.com");
+        m.put("reason", "Gizli gerekçe metni");
+        m.put("owner_user_id", 5L);
+        m.put("owner_name", "Sorumlu Kişi");
+        m.put("owner_active", true);
+        m.put("owner_deleted", false);
+        m.put("owner_assigned", true);
+        m.put("created_by_name", "Yazan Kişi");
+        m.put("updated_by_name", "Güncelleyen Kişi");
+        m.put("end_date", "2027-06-30");
+        return m;
+    }
+
+    @Test
+    @DisplayName("liste (K-D inceleme #8): paylaşım ya da 7/24 ile okunan satırda sorumlu, gerekçe ve yazan adı gizli; kendi takımında açık")
+    void listMasksPeopleForGrantAndNoc() throws Exception {
+        when(exceptions.list(any())).thenAnswer(inv -> {
+            List<Map<String, Object>> items = new ArrayList<>(List.of(peopleRow(41L, 4L), peopleRow(99L, 9L)));
+            return new LinkedHashMap<>(Map.of("items", items, "counts", Map.of("total", 2)));
+        });
+        MockHttpSession grant = session("USER", List.of(4L), List.of(4L), List.of(), List.of(9L), null, false, "view");
+        mvc.perform(get("/api/pqc/exceptions").session(grant)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].owner_name").value("Sorumlu Kişi"))
+                .andExpect(jsonPath("$.data.items[0].reason").value("Gizli gerekçe metni"))
+                .andExpect(jsonPath("$.data.items[0].people_hidden").doesNotExist())
+                .andExpect(jsonPath("$.data.items[1].people_hidden").value(true))
+                .andExpect(jsonPath("$.data.items[1].owner_name").doesNotExist())
+                .andExpect(jsonPath("$.data.items[1].owner_user_id").doesNotExist())
+                .andExpect(jsonPath("$.data.items[1].owner_assigned").doesNotExist())
+                .andExpect(jsonPath("$.data.items[0].owner_assigned").value(true))
+                .andExpect(jsonPath("$.data.items[1].reason").doesNotExist())
+                .andExpect(jsonPath("$.data.items[1].created_by_name").doesNotExist())
+                .andExpect(jsonPath("$.data.items[1].updated_by_name").doesNotExist())
+                .andExpect(jsonPath("$.data.items[1].end_date").value("2027-06-30"));
+        MockHttpSession noc = session("USER", List.of(4L), List.of(4L), List.of(), null, null, true, "view");
+        mvc.perform(get("/api/pqc/exceptions").session(noc)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].owner_name").value("Sorumlu Kişi"))
+                .andExpect(jsonPath("$.data.items[1].people_hidden").value(true))
+                .andExpect(jsonPath("$.data.items[1].reason").doesNotExist());
+        MockHttpSession audit = session("AUDIT", null, List.of(), null, null, null, false, "view");
+        mvc.perform(get("/api/pqc/exceptions").session(audit)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[1].owner_name").value("Sorumlu Kişi"))
+                .andExpect(jsonPath("$.data.items[1].people_hidden").doesNotExist());
+    }
+
     @Test
     @DisplayName("oluştur: üye kendi kaydını yazar (sürüm 0, sorumlu kimliği çözülür), denetimde gerekçe metni yok, özet temizlenir")
     void createAsMember() throws Exception {
