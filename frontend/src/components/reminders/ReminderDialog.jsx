@@ -52,7 +52,8 @@ export function stampText(v, lang = 'tr') {
  * görevi ikinci kez eklemez. Sonucu bilinmeyen YENİ kayıt pencereyi kapatır, listeyi yeniler ve "yeniden oluşturmadan önce listeyi kontrol edin"
  * der — ikinci "Kaydet" çift kayıt açmaz. 503 LOCK_CONFLICT: pencere açık, "birkaç saniye sonra yeniden kaydedin".
  *
- * Props: `open`, `reminderId` (null = yeni), `initial` (yeni kayıt varsayılanları: owner_type, team_id, list_id, flagged),
+ * Props: `open`, `reminderId` (null = yeni), `initial` (yeni kayıt varsayılanları: owner_type, team_id, list_id, flagged;
+ * isteğe bağlı `prefill` {title, notes, url, due_date} — başka bir sayfadan önceden doldurulan yeni kayıt, ör. kuantum KRİTİK sertifika),
  * `data` (sayfanın son okuması: lists, teams, can_personal, limits, settings, items), `onClose()`, `onSaved(reminder)`,
  * `onDeleted(id)`, `onChanged()` (görsel ekleme / silme — liste sayaçları için).
  */
@@ -103,6 +104,8 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
       list_id: initial?.list_id ?? null,
       flagged: initial?.flagged === true,
       send_time: sendTime,
+      // Kuantum paket K-D: başka bir ekrandan önceden doldurulan başlık / not / bağlantı / gün (yalnız yeni kayıt)
+      prefill: initial?.prefill && typeof initial.prefill === 'object' ? initial.prefill : null,
     }
   }, [initial, canPersonal, writableTeams, sendTime])
 

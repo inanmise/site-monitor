@@ -2859,7 +2859,7 @@ export default function App() {
             {tab === 'channelreports' && <TechErrorReportsPage />}
             {tab === 'reminders' && <RemindersPage />}
             {tab === 'yearreview' && systemRole === 'ADMIN' && <YearReviewPage globalAdmin={globalAdmin} />}
-            {tab === 'quantum' && <PqcPage writeTeams={writeTeams}
+            {tab === 'quantum' && <PqcPage writeTeams={writeTeams} globalAdmin={globalAdmin}
             canPlanRow={(row) => canPlanCert({ team_id: row?.team_id, domain: row?.domain })} />}
             {tab === 'oncallroutines' && <OnCallRoutinesPage meName={displayNameOf(profile, user)} managerPanel={systemRole === 'ADMIN' || systemRole === 'AUDIT'} />}
             {tab === 'http'     && <HttpMonitorPage systemRole={systemRole} teamId={teamId} teamName={teamName} myTeams={writeTeams} globalAdmin={globalAdmin} />}

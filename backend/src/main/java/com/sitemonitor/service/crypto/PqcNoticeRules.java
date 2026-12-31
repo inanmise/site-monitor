@@ -42,6 +42,12 @@ public final class PqcNoticeRules {
         return ChronoUnit.DAYS.between(today, PqcOverviewService.DEADLINE);
     }
 
+    /** Verilen hedef güne kalan gün (İstanbul takvim günü; paket K-D iç hedef tarihi). */
+    public static long daysLeft(Instant now, LocalDate target) {
+        LocalDate today = now.atZone(ORG_ZONE).toLocalDate();
+        return ChronoUnit.DAYS.between(today, target == null ? PqcOverviewService.DEADLINE : target);
+    }
+
     /**
      * Eşik CSV'sini katı okur (kayıt doğrulaması): her parça 1–365 tam sayı, en az bir, en çok {@link #MAX_THRESHOLDS}.
      * Geçersizse {@code null}. Boş / yalnız boşluk → {@code null}.

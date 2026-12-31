@@ -8,6 +8,7 @@ import { Button } from '@/components/shadcn/button'
 import HeartbeatExamples, { CodeBlock } from './HeartbeatExamples.jsx'
 import HeartbeatGuideButton from './HeartbeatGuideButton.jsx'
 import { HeartbeatKeyRevealSection, revealKeyIdentity, useHeartbeatKeyReveal } from './HeartbeatKeyReveal.jsx'
+import HeartbeatRejections from './HeartbeatRejections.jsx'
 import HeartbeatSendMethods from './HeartbeatSendMethods.jsx'
 import { absolutePingUrl, errorTextKey, isOldServer, overlapActive } from './heartbeatModel.js'
 
@@ -24,7 +25,8 @@ const H = 'm-0 text-sm font-semibold'
  * Yenileme düğmesi yalnız `can_rotate_key` (izlemenin kendi takımı).
  *
  * Test kancaları: `hbm-conn`, `hbm-conn-url`, `hbm-conn-key` (+ `data-has-key`), `hbm-conn-rotate`, `hbm-conn-prev`,
- * `hbm-conn-revoke`, `hbm-conn-sources`, `hbm-conn-grant-note`, `hbm-conn-guide`, `hbm-conn-methods`.
+ * `hbm-conn-revoke`, `hbm-conn-sources`, `hbm-conn-grant-note`, `hbm-conn-guide`, `hbm-conn-methods`, son reddedilen
+ * istekler kartı `hbm-conn-rejections` (H1 A3, `HeartbeatRejections`).
  */
 export default function HeartbeatConnectionTab({ monitor: m, onRotate, onChanged }) {
   const t = useT()
@@ -134,6 +136,8 @@ export default function HeartbeatConnectionTab({ monitor: m, onRotate, onChanged
           </>
         ) : <p className="m-0 text-xs text-muted-foreground">{t('hbm.conn.sourcesAny')}</p>}
       </section>
+
+      {m?.id != null && <HeartbeatRejections key={m.id} monitorId={m.id} />}
 
       <section className={SECTION} data-slot="hbm-conn-methods">
         <h3 className={H}>{t('hbm.methods.title')}</h3>

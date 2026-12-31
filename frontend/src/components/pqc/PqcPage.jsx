@@ -1,5 +1,5 @@
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Atom, RefreshCw, ShieldAlert, CalendarClock, KeyRound, Link2, Layers, ListChecks, ArrowRight, Wrench, Building2, TrendingUp } from 'lucide-react'
+import { Atom, RefreshCw, ShieldAlert, CalendarClock, KeyRound, Link2, Layers, ListChecks, ArrowRight, Wrench, Building2, TrendingUp, ShieldCheck } from 'lucide-react'
 import { api } from '../../api/client'
 import { useLanguage, useT } from '../../i18n/index.jsx'
 import { navigateTo } from '../../utils/navigate.js'
@@ -13,6 +13,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Skeleton } from '@/components/shadcn/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table'
 import { cn } from '@/lib/utils'
+import { usePermissions } from '../../contexts/PermissionsProvider.jsx'
+import { useGlobalAdmin } from '../admin/useGlobalAdmin.js'
+import { BADGE_WRAP } from '../ui/badgeWrap.js'
 import PageHeader from '../ui/PageHeader.jsx'
 import SegmentedControl from '../ui/SegmentedControl.jsx'
 import { readUrlParam, useUrlQuerySync } from '../../hooks/useUrlQuerySync.js'
@@ -32,6 +35,12 @@ import PqcWeeklyButton from './weekly/PqcWeeklyButton.jsx'
 import LevelChangesCard from './levelChanges/LevelChangesCard.jsx'
 import { LifetimeCard, RenewalRowBadges, RenewalTrapCard } from './PqcRenewalCards.jsx'
 import { LC_DOMAIN_KEY } from './levelChanges/levelChangesModel.js'
+// Paket K-D: yol haritası, kabul edilmiş risk, takım hızı, kritik satırdan hatırlatma
+import PqcRoadmapCard from './roadmap/PqcRoadmapCard.jsx'
+import PqcAcceptedRiskCard from './roadmap/PqcAcceptedRiskCard.jsx'
+import PqcTeamPaceBadge from './roadmap/PqcTeamPaceBadge.jsx'
+import PqcReminderButton from './roadmap/PqcReminderButton.jsx'
+import { canAcceptRisk, serverToday, teamPaceOf } from './roadmap/pqcRoadmapModel.js'
 import {
   PaceCard, PriorityBubbleCard, ReasonImpactCard, TeamHeatmap, TeamScoreTrendCard, TileSpark, useSeriesRead,
 } from './charts/PqcCharts.jsx'
@@ -53,13 +62,16 @@ const PqcCompatView = lazy(() => import('./compat/PqcCompatView.jsx'))
 // Yenileme planı penceresi ve takım eğilimi (paket F2) yalnız açılınca iner
 const RenewalPlanModal = lazy(() => import('../RenewalPlanModal.jsx'))
 const PqcTeamTrendDialog = lazy(() => import('./PqcTeamTrendDialog.jsx'))
+// Paket K-D: istisna kayıt defteri ve risk kabulü formu yalnız açılınca iner
+const PqcExceptionRegister = lazy(() => import('./roadmap/PqcExceptionRegister.jsx'))
+const PqcExceptionDialog = lazy(() => import('./roadmap/PqcExceptionDialog.jsx'))
 
 /**
  * Kuantum Geçişi sekmesi (paket D + B): görünüm anahtarı `pqp_view` = overview (analiz) | bulk (toplu tarama) |
  * watch (tedarikçi listesi) | vendors (tedarikçi takibi, paket G2) | compat (eski istemci uyumluluğu, paket G2). Görünümler
  * ayrı (tembel) parçalardır.
  */
-export default function PqcPage({ writeTeams = null, canPlanRow = null }) {
+export default function PqcPage({ writeTeams = null, canPlanRow = null, globalAdmin: globalAdminProp = null }) {
   const t = useT()
   const [view, setView] = useState(() => normalizeView(readUrlParam('pqp_view')))
   const [prefill, setPrefill] = useState(null)
@@ -78,7 +90,7 @@ export default function PqcPage({ writeTeams = null, canPlanRow = null }) {
         options={PQP_VIEWS.map((v) => ({ value: v, label: t(`pqb.view.${v}`) }))} />
     </div>
   )
-  if (view === 'overview') return <PqcOverview switcher={switcher} canPlanRow={canPlanRow} />
+  if (view === 'overview') return <PqcOverview switcher={switcher} canPlanRow={canPlanRow} writeTeams={writeTeams} globalAdmin={globalAdminProp} />
   const fallback = <div className="grid gap-3" aria-busy="true"><Skeleton className="h-36 w-full" /></div>
   // Alt görünümler tembel parça: hata sınırı görünüm başına (paket H) — bir parça yüklenemezse sayfanın geri kalanı ve
   // öbür görünümler çalışır; bayat paket ErrorBoundary'nin bilinen yolundan (bir kez yenileme) geçer
@@ -150,6 +162,7 @@ const MemoPaceCard = memo(PaceCard)
 const MemoReasonImpactCard = memo(ReasonImpactCard)
 const MemoPriorityBubbleCard = memo(PriorityBubbleCard)
 const MemoTeamScoreTrendCard = memo(TeamScoreTrendCard)
+const MemoAcceptedRiskCard = memo(PqcAcceptedRiskCard)
 
 /**
  * Kuantum Geçişi analiz sayfası (paket D, 2026-12-11; `?tab=quantum`). Chrome'un 15 Mart 2027 P-256 CA kuralına
@@ -162,7 +175,7 @@ const MemoTeamScoreTrendCard = memo(TeamScoreTrendCard)
  * kalır, üstte "istenen görünüm okunamadı" bandı + yeniden dene; "Tüm takımlar" anahtarı son bilinen `visible_to_all`
  * ile kalır (bir okuma hatası onu gizlemez). Sunucu kapsamı düşürürse (izin yok) yeni istek atılmaz — anahtar yanıtı izler.
  */
-function PqcOverview({ switcher = null, canPlanRow = null }) {
+function PqcOverview({ switcher = null, canPlanRow = null, writeTeams = null, globalAdmin: globalAdminProp = null }) {
   const t = useT()
   const { lang } = useLanguage()
   const [scope, setScope] = useState('mine')          // anahtarın gösterdiği kapsam
@@ -180,6 +193,14 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
   // değeri dönünce ya da 2 dk sonra düşer. `planRow` = açık plan penceresinin satırı.
   const [overrides, setOverrides] = useState({})
   const [planRow, setPlanRow] = useState(null)
+  // Paket K-D: istisna kayıt defteri ve eylem listesinden risk kabulü (yazma = sunucunun kuralı: genel yönetici, takımı
+  // yöneten ya da takım üyesi — paylaşım ve 7/24 asla; düğme yalnız sunucu kabul edecekse çizilir)
+  const [registerOpen, setRegisterOpen] = useState(false)
+  const [acceptRow, setAcceptRow] = useState(null)
+  const { canEdit, scope: permScope } = usePermissions()
+  const globalAdmin = useGlobalAdmin(globalAdminProp)
+  const canWriteInventory = canEdit('inventory.crud')
+  const manageTeamIds = permScope?.manage_team_ids
 
   const load = useCallback(async ({ fresh = false, sc } = {}) => {
     const target = normalizeScope(sc ?? scopeRef.current)
@@ -271,6 +292,15 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
     domain: r.domain, renewal_planned_at: r.renewal_planned_at || '', renewal_planned_note: r.renewal_planned_note || '',
     expiry_key: expiryKey(r),
   }), [])
+  const canAccept = useCallback((r) => canWriteInventory && r?.level !== 'READY'
+    && canAcceptRisk(r?.team_id, writeTeams, globalAdmin, manageTeamIds), [canWriteInventory, writeTeams, globalAdmin, manageTeamIds])
+  const openAccept = useCallback((r) => setAcceptRow({
+    domain: r.domain, teamId: r.team_id ?? null, teamName: r.team_name || null, level: r.level,
+  }), [])
+  const exceptionsChanged = useCallback(() => { load({ fresh: true }) }, [load])
+  const openRegister = useCallback(() => setRegisterOpen(true), [])
+  const closeRegister = useCallback(() => setRegisterOpen(false), [])
+  const closeAccept = useCallback(() => setAcceptRow(null), [])
   const planDone = (domain, d) => {
     const at = d && typeof d.renewal_planned_at === 'string' && d.renewal_planned_at ? d.renewal_planned_at.slice(0, 10) : null
     setOverrides((o) => ({ ...o, [domain]: { at, note: at ? (d?.renewal_planned_note || null) : null, ts: Date.now() } }))
@@ -344,6 +374,8 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
       <MemoHero data={data} verdict={v} lang={lang} t={t} />
       <CatalogNote catalog={data.catalog} lang={lang} />
       <MemoLevelTiles data={data} lang={lang} t={t} onGo={goLevel} trends={trends} />
+      <PqcRoadmapCard data={data} lang={lang} t={t} />
+      <MemoAcceptedRiskCard data={data} lang={lang} t={t} onOpenRegister={openRegister} />
       {total === 0 ? (
         <StatusBlock tone="neutral" icon={Atom} title={t('pqp.emptyTitle')} description={t('pqp.emptyBody')} />
       ) : (
@@ -373,7 +405,9 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
           <MemoPrivatePkiCard data={data} lang={lang} t={t} />
           <MemoRenewalTrapCard data={data} lang={lang} t={t} />
           <MemoLifetimeCard data={data} lang={lang} t={t} />
-          <MemoActionsCard data={viewData} lang={lang} t={t} scope={shownScope} onGo={go} canPlan={canPlan} onPlan={openPlan} />
+          <MemoActionsCard data={viewData} lang={lang} t={t} scope={shownScope} onGo={go} canPlan={canPlan} onPlan={openPlan}
+            canAccept={canAccept} onAccept={openAccept} targetDate={data.target_date || null}
+            today={typeof data?.timeline?.today === 'string' ? data.timeline.today : null} />
           <MemoSimulateCard data={data} scope={shownScope} lang={lang} />
         </>
       )}
@@ -385,13 +419,27 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
             onSaved={(d) => planDone(planRow.domain, d)} onCleared={(d) => planDone(planRow.domain, d)} />
         </Suspense>
       )}
+      {registerOpen && (
+        <LazySection sectionKey="pqc-exception-register" label={t('pqx.reg.title')} fallback={null}>
+          <PqcExceptionRegister open onClose={closeRegister} onChanged={exceptionsChanged} />
+        </LazySection>
+      )}
+      {acceptRow && (
+        <LazySection sectionKey="pqc-exception-accept" label={t('pqx.accept')} fallback={null}>
+          <PqcExceptionDialog target={acceptRow} today={serverToday(data?.timeline?.today)} onClose={closeAccept} onSaved={exceptionsChanged} />
+        </LazySection>
+      )}
     </div>
   )
 }
 
 function Hero({ data, verdict: v, lang, t }) {
   const days = num(data.days_left)
-  const tone = countdownTone(days)
+  // Paket K-D: iç hedef gün tanımlıysa büyük geri sayım ona göre (negatif = geçti); Chrome günü alt satırda kalır
+  const internal = typeof data.internal_target_date === 'string' && data.internal_target_date ? data.internal_target_date : null
+  const targetDays = internal ? num(data.target_days_left) : null
+  const big = internal ? targetDays : days
+  const tone = countdownTone(big)
   const segs = barSegments(data)
   return (
     <Card data-slot="pqp-hero" data-tone={tone} data-verdict={v} className={cn('min-w-0', HERO_TONE[tone])}>
@@ -400,10 +448,21 @@ function Hero({ data, verdict: v, lang, t }) {
           <div className="flex items-center gap-3">
             <CalendarClock className="size-8 shrink-0 text-muted-foreground" aria-hidden="true" />
             <div>
-              <div data-slot="pqp-days" className="text-3xl font-semibold tabular-nums">
-                {days == null ? '—' : days > 0 ? t('pqp.daysLeft', fmtNum(days, lang)) : days === 0 ? t('pqp.today') : t('pqp.passed', fmtNum(-days, lang))}
+              <div data-slot="pqp-days" data-target={internal ? 'internal' : 'chrome'} className="text-3xl font-semibold tabular-nums">
+                {internal
+                  ? (targetDays == null ? '—' : targetDays > 0 ? t('pqp.targetDaysLeft', fmtNum(targetDays, lang))
+                    : targetDays === 0 ? t('pqp.targetToday') : t('pqp.targetPassed', fmtNum(-targetDays, lang)))
+                  : (days == null ? '—' : days > 0 ? t('pqp.daysLeft', fmtNum(days, lang)) : days === 0 ? t('pqp.today') : t('pqp.passed', fmtNum(-days, lang)))}
               </div>
-              <div className="text-sm text-muted-foreground">{t('pqp.deadline', fmtDate(data.deadline, lang))}</div>
+              {internal && (
+                <div data-slot="pqp-target-date" className="text-sm font-medium">{t('pqp.targetDeadline', fmtDate(internal, lang))}</div>
+              )}
+              <div className="text-sm text-muted-foreground">
+                {t('pqp.deadline', fmtDate(data.deadline, lang))}
+                {internal && days != null && (
+                  <span data-slot="pqp-chrome-days"> · {days > 0 ? t('pqp.daysLeft', fmtNum(days, lang)) : days === 0 ? t('pqp.today') : t('pqp.passed', fmtNum(-days, lang))}</span>
+                )}
+              </div>
             </div>
           </div>
           <p data-slot="pqp-verdict" className="min-w-0 flex-1 basis-64 text-sm [overflow-wrap:anywhere]">
@@ -758,6 +817,17 @@ function ScoreButton({ r, name, target, lang, t, onOpen, className }) {
   )
 }
 
+/** Paket K-D: takımın bitmemiş istisnası olan sertifika sayısı (sunucu `accepted`; yoksa / 0 → çizilmez). */
+function TeamAcceptedNote({ row, lang, t }) {
+  const n = num(row?.accepted)
+  if (!n) return null
+  return (
+    <p data-slot="pqp-team-accepted" className="m-0 mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+      {t('pqx.teamAccepted', fmtNum(n, lang))}
+    </p>
+  )
+}
+
 function TeamsCard({ data, lang, t, scope, onGo }) {
   const [ref, width] = useElementWidth()
   const rows = Array.isArray(data.by_team) ? data.by_team : []
@@ -832,8 +902,12 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
               {pager.pageItems.map((r) => (
                 <TableRow key={r.team_id ?? 'none'} data-slot="pqp-team" data-team={r.team_id ?? ''}>
                   <TableCell className="whitespace-normal">
-                    <Button variant="link" className="h-auto min-h-9 min-w-0 shrink pointer-coarse:min-h-10 justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]"
-                      data-slot="pqp-team-link" onClick={() => link(r)}>{name(r)}</Button>
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <Button variant="link" className="h-auto min-h-9 min-w-0 shrink pointer-coarse:min-h-10 justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]"
+                        data-slot="pqp-team-link" onClick={() => link(r)}>{name(r)}</Button>
+                      <PqcTeamPaceBadge pace={teamPaceOf(data.team_pace, r.team_id)} teamName={name(r)} lang={lang} t={t} />
+                    </div>
+                    <TeamAcceptedNote row={r} lang={lang} t={t} />
                   </TableCell>
                   {TEAM_LEVELS.map((l) => (
                     <TableCell key={l} className={cn('text-right tabular-nums', !(r.levels?.[l]) && 'text-muted-foreground')}>
@@ -861,6 +935,12 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
                   <span className="shrink-0 pt-2 text-sm tabular-nums text-muted-foreground">{fmtNum(r.total, lang)}</span>
                 </div>
                 <LevelMini levels={r.levels} lang={lang} t={t} />
+                {teamPaceOf(data.team_pace, r.team_id) && (
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <PqcTeamPaceBadge pace={teamPaceOf(data.team_pace, r.team_id)} teamName={name(r)} lang={lang} t={t} />
+                  </div>
+                )}
+                <TeamAcceptedNote row={r} lang={lang} t={t} />
                 {scored && (
                   <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <span>{t('pqp.score.col')}:</span>
@@ -882,7 +962,7 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
   )
 }
 
-function ActionsCard({ data, lang, t, scope, onGo, canPlan = () => false, onPlan }) {
+function ActionsCard({ data, lang, t, scope, onGo, canPlan = () => false, onPlan, canAccept = NO_PLAN, onAccept, targetDate = null, today = null }) {
   // Sıra (paket G3): Seviye (sunucu `top`) | Öncelik (`top_by_priority`; eski sunucuda `top` istemcide sıralanır)
   const [sort, setSort] = useState(() => (readUrlParam('pqp_sort') === 'priority' ? 'priority' : 'level'))
   useUrlQuerySync({ pqp_sort: sort === 'priority' ? 'priority' : null }, { debounceMs: 0 })
@@ -940,12 +1020,20 @@ function ActionsCard({ data, lang, t, scope, onGo, canPlan = () => false, onPlan
                   )}
                   <PriorityBadges row={r} t={t} lang={lang} />
                   <RenewalRowBadges row={r} t={t} lang={lang} />
+                  {r.exception?.expired === true && (
+                    <div className="flex min-w-0 flex-wrap">
+                      <Badge variant="outline" data-slot="pqp-action-exception-expired"
+                        className={cn(BADGE_WRAP, 'border-warning/40 text-warning')}>
+                        {t('pqx.expiredBadge', fmtDate(r.exception.end_date, lang))}
+                      </Badge>
+                    </div>
+                  )}
                   {planSupported && known && (
                     <PqcPlanBlock variant="row" plan={planOf(r, known)} level={r.level} canPlan={canPlan(r)}
                       onPlan={() => onPlan?.(r)} domain={r.domain} />
                   )}
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <div className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2">
                   <PqcBadge cert={{ pqc_level: r.level, pqc_reasons: r.reasons }} rowLabel={r.domain}
                     onOpenDetail={() => navigateTo('dashboard', { domain: r.domain, open: 'cert' })} />
                   {fixIn && (
@@ -955,6 +1043,17 @@ function ActionsCard({ data, lang, t, scope, onGo, canPlan = () => false, onPlan
                       onClick={() => setFix({ input: fixIn, row: r })}>
                       <Wrench aria-hidden="true" />{t('pqc.fix.open')}
                     </Button>
+                  )}
+                  {onAccept && canAccept(r) && (
+                    <Button type="button" variant="outline" size="sm" data-slot="pqp-action-accept"
+                      aria-label={t('pqx.acceptFor', r.domain)}
+                      className="h-auto min-h-8 whitespace-normal pointer-coarse:min-h-10"
+                      onClick={() => onAccept(r)}>
+                      <ShieldCheck aria-hidden="true" />{t('pqx.accept')}
+                    </Button>
+                  )}
+                  {r.level === 'CRITICAL' && (
+                    <PqcReminderButton domain={r.domain} teamId={r.team_id ?? null} targetDate={targetDate} today={today} compact />
                   )}
                 </div>
               </li>

@@ -563,7 +563,7 @@ export default function CertificateModal({ domain, alertLevel, onClose, initialD
               chainView={sslChainView} onChainViewChange={setSslChainView}
               networkHierarchyDomain={!previewMode && !isManual && sslForDomain ? domain : null} pqcGuide
               pqcPlan={previewMode ? null : pqcPlan}
-              pqcHistory={previewMode || isManual ? null : { domain, onLeave: onClose }} />
+              pqcHistory={previewMode || isManual ? null : { domain, onLeave: onClose, teamId: d?.team_id ?? null }} />
           ) : sslError != null ? (
             <StatusBlock tone="danger" icon={ShieldX} title={t(isManual ? 'sslv.m.loadFailed' : 'sslv.loadFailed')} description={sslError || t('sslv.loadFailedHint')}
               actions={(

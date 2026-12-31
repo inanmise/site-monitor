@@ -520,6 +520,7 @@ public final class MonitorCsvSpec {
         plannedSchedule(l);
         l.add(col("grace_seconds", "grace_seconds", Kind.INT, prop("graceSeconds")));
         l.add(col("max_runtime_seconds", "max_runtime_seconds", Kind.INT, prop("maxRuntimeSeconds")));
+        l.add(col("min_runtime_seconds", "min_runtime_seconds", Kind.INT, prop("minRuntimeSeconds")));
         l.add(col("allowed_sources", "allowed_sources", Kind.JSON,
                 e -> jsonList(((HeartbeatMonitor) e).getAllowedSourcesJson())));
         l.add(new Column("alert_level", "alert_level", Kind.TEXT, prop("alertLevel"), "WARNING", true));

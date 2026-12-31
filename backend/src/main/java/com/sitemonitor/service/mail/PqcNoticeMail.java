@@ -7,6 +7,7 @@ import com.sitemonitor.service.mail.MailKit.Col;
 import com.sitemonitor.service.mail.MailKit.Stat;
 import com.sitemonitor.service.mail.MailTokens.Tone;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -37,7 +38,23 @@ public final class PqcNoticeMail {
     // ── Geri sayım ──────────────────────────────────────────────────────
 
     public static String countdownSubject(String teamName, long daysLeft, int certCount, boolean en) {
+        return countdownSubject(teamName, daysLeft, certCount, en, null);
+    }
+
+    /**
+     * Paket K-D (2026-12-24): {@code internalTarget} doluysa geri sayım kurumun İÇ HEDEF tarihine sayılır ve metin
+     * bunu söyler ("iç hedef tarihine N gün"); null = Chrome kural günü (eski metin birebir).
+     */
+    public static String countdownSubject(String teamName, long daysLeft, int certCount, boolean en, LocalDate internalTarget) {
         String team = blank(teamName) ? "" : " · " + teamName;
+        if (internalTarget != null) {
+            return en
+                    ? "[Site Monitor] Quantum transition: " + daysLeft + (daysLeft == 1 ? " day" : " days")
+                            + " to the internal target · " + certCount
+                            + (certCount == 1 ? " critical certificate" : " critical certificates") + team
+                    : "[Site Monitor] Kuantum geçişi: iç hedef tarihine " + daysLeft + " gün · " + certCount
+                            + " kritik sertifika" + team;
+        }
         return en
                 ? "[Site Monitor] Quantum transition: " + daysLeft + (daysLeft == 1 ? " day" : " days")
                         + " to the Chrome rule · " + certCount
@@ -47,11 +64,20 @@ public final class PqcNoticeMail {
 
     public static MailDoc.Mail countdown(String teamName, long daysLeft, int threshold, List<Row> rows, int total,
                                          String appUrl, boolean en) {
+        return countdown(teamName, daysLeft, threshold, rows, total, appUrl, en, null);
+    }
+
+    /** {@code internalTarget} doluysa kalan gün iç hedefe sayılır; Chrome tarihi de metinde kalır. */
+    public static MailDoc.Mail countdown(String teamName, long daysLeft, int threshold, List<Row> rows, int total,
+                                         String appUrl, boolean en, LocalDate internalTarget) {
         List<Row> shown = rows == null ? List.of() : rows.subList(0, Math.min(rows.size(), MAX_ROWS));
         int all = Math.max(total, shown.size());
         Tone tone = daysLeft <= 30 ? Tone.DESTRUCTIVE : Tone.WARNING;
-        MailDoc d = MailDoc.create(countdownSubject(teamName, daysLeft, all, en))
-                .preheader(en
+        MailDoc d = MailDoc.create(countdownSubject(teamName, daysLeft, all, en, internalTarget))
+                .preheader(internalTarget != null
+                        ? (en ? daysLeft + " days left until your organisation's internal target date · " + all + " critical"
+                              : "Kurumun iç hedef tarihine " + daysLeft + " gün kaldı · " + all + " kritik sertifika")
+                        : en
                         ? daysLeft + " days left until Chrome distrusts P-256 CA chains · " + all + " critical"
                         : "Chrome'un P-256 CA zincirlerine güvenmemesine " + daysLeft + " gün kaldı · " + all + " kritik sertifika")
                 .kicker(en ? "Quantum transition" : "Kuantum geçişi");
@@ -65,6 +91,13 @@ public final class PqcNoticeMail {
                    : "15 Mart 2027'den itibaren Chrome, CA anahtarı ECDSA P-256 olan herkese açık sertifika zincirlerine "
                         + "(Chrome Root Store) güvenmiyor. Aşağıdaki sertifikalar böyle bir zincirde; tarihten önce zinciri "
                         + "P-256 kullanmayan bir CA ile yenileyin.");
+        if (internalTarget != null) {
+            String day = internalTarget.toString();
+            d.note(en ? "Your organisation set an internal target date of " + day + ", earlier than Chrome's 15 March 2027. "
+                            + "The countdown counts to the internal target."
+                      : "Kurumunuz Chrome'un 15 Mart 2027 tarihinden önce bir iç hedef tarihi belirledi: " + day
+                            + ". Geri sayım bu iç hedefe göre yapılır.");
+        }
         d.stats(List.of(new Stat(en ? "Days left" : "Kalan gün", String.valueOf(daysLeft), tone.strong, null),
                 new Stat(en ? "Critical certificates" : "Kritik sertifika", String.valueOf(all), Tone.DESTRUCTIVE.strong, null)));
         d.table(columns(en, false), cells(shown, appUrl, en, false));
@@ -90,6 +123,17 @@ public final class PqcNoticeMail {
 
     /** Geri sayım push metni (bağlantısız). */
     public static String countdownPush(long daysLeft, int certCount, boolean en) {
+        return countdownPush(daysLeft, certCount, en, null);
+    }
+
+    /** {@code internalTarget} doluysa push iç hedefe kalan günü söyler. */
+    public static String countdownPush(long daysLeft, int certCount, boolean en, LocalDate internalTarget) {
+        if (internalTarget != null) {
+            return en
+                    ? daysLeft + (daysLeft == 1 ? " day" : " days") + " to the internal target: " + certCount
+                            + (certCount == 1 ? " certificate is critical" : " certificates are critical")
+                    : "İç hedef tarihine " + daysLeft + " gün: " + certCount + " sertifika kritik";
+        }
         return en
                 ? daysLeft + (daysLeft == 1 ? " day" : " days") + " to the Chrome P-256 rule: " + certCount
                         + (certCount == 1 ? " certificate is critical" : " certificates are critical")

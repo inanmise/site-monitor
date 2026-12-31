@@ -1421,6 +1421,18 @@ export const api = {
       request(scope === 'all' ? '/pqc/vendors?scope=all' : '/pqc/vendors', { withStatus: true, timeoutMs: 20000, ...opts }),
     vendorSave: (inventoryId, body) => request(`/pqc/vendors/${encodeURIComponent(inventoryId)}`,
       { method: 'PUT', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 20000 }),
+    // Paket K-D (2026-12-24): etkin hedef gün (iç hedef yoksa Chrome kural günü). Eski pod 404 / 405 döner.
+    target: (opts = {}) => request('/pqc/target', { withStatus: true, timeoutMs: 15000, ...opts }),
+    // Paket K-D (2026-12-24): kabul edilmiş risk / istisna kaydı. Eski pod 404 / 405 döner ("bu sürümde yok").
+    exceptions: ({ scope = 'mine' } = {}, opts = {}) =>
+      request(scope === 'all' ? '/pqc/exceptions?scope=all' : '/pqc/exceptions', { withStatus: true, timeoutMs: 20000, ...opts }),
+    exceptionCreate: (body) => request('/pqc/exceptions',
+      { method: 'POST', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 20000 }),
+    exceptionSave: (inventoryId, body) => request(`/pqc/exceptions/${encodeURIComponent(inventoryId)}`,
+      { method: 'PUT', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 20000 }),
+    exceptionDelete: (inventoryId, version) =>
+      request(`/pqc/exceptions/${encodeURIComponent(inventoryId)}?version=${encodeURIComponent(version ?? '')}`,
+        { method: 'DELETE', withStatus: true, timeoutMs: 20000 }),
   },
   cryptoInventory: {
     get: (fresh = false) => request(fresh === true ? '/crypto-inventory?fresh=1' : '/crypto-inventory'),
@@ -3901,11 +3913,14 @@ export const api = {
     heartbeatSchedulePreview: (schedule, { signal } = {}) => request('/monitoring/heartbeat/schedule-preview', {
       method: 'POST', body: JSON.stringify(schedule), withStatus: true, timeoutMs: 20_000, ...(signal ? { signal } : {}),
     }),
-    getHeartbeatHistory: (id, q = {}) => {
+    // { signal, timeoutMs } (H1, 2026-12-25): ilk sinyal bekleyicisi her yoklamayı iptal edebilsin / sınırlayabilsin
+    getHeartbeatHistory: (id, q = {}, { signal, timeoutMs } = {}) => {
       const qs = new URLSearchParams(
         Object.fromEntries(Object.entries(q || {}).filter(([, v]) => v != null && v !== '')),
       ).toString()
-      return request(`/monitoring/heartbeat/${id}/history${qs ? `?${qs}` : ''}`, { withStatus: true })
+      return request(`/monitoring/heartbeat/${id}/history${qs ? `?${qs}` : ''}`, {
+        withStatus: true, ...(signal ? { signal } : {}), ...(timeoutMs ? { timeoutMs } : {}),
+      })
     },
     getHeartbeatSeries: (id, { from, to, days, metric } = {}) => {
       const qs = new URLSearchParams(
@@ -3915,6 +3930,11 @@ export const api = {
     },
     // Beklenen anlar ve sonuçları (zamanında / geç / kaçırıldı / başarısız / sürüyor / bekleniyor) — 1 / 7 / 30 gün
     getHeartbeatTimeline: (id, days = 7) => request(`/monitoring/heartbeat/${id}/timeline?days=${encodeURIComponent(days)}`, { withStatus: true }),
+    // Son reddedilen istekler (H1 A3, 2026-12-25): { items[{id, at, reason, signal, source_ip?, user_agent?}], keep, reasons }.
+    // IP / UA kimlik izidir — yalnız genel yönetici + AUDIT görür (sunucu maskeler). 404 / 405 eski pod = "bu sürümde yok".
+    getHeartbeatRejections: (id, { signal } = {}) => request(`/monitoring/heartbeat/${id}/rejections`, {
+      withStatus: true, timeoutMs: 20_000, ...(signal ? { signal } : {}),
+    }),
 
     // Senaryo İzleme (Scripted Check / k6) — 10. tür
     getScriptedMonitors:   () => request('/monitoring/scripted'),

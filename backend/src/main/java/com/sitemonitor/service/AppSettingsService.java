@@ -492,6 +492,18 @@ public class AppSettingsService {
                         "The team readiness target must be a whole number between 0 and 100."));
             }
         }
+        // Kuantum geçişi iç hedef tarihi (2026-12-24, paket K-D): gerçek gün, bugünden en çok 1 yıl geride, Chrome gününden sonra değil.
+        if (com.sitemonitor.service.crypto.PqcTarget.KEY.equals(s.key())) {
+            String why = com.sitemonitor.service.crypto.PqcTarget.problem(val,
+                    java.time.LocalDate.now(java.time.ZoneId.of("Europe/Istanbul")));
+            if (why != null) {
+                throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("pqc_internal_target_date", Msg.t(
+                        "İç hedef tarihi YYYY-AA-GG biçiminde gerçek bir gün olmalı; bugünden en çok bir yıl önce ve "
+                                + "15 Mart 2027'den (Chrome kuralı) sonra olamaz. Boş bırakırsanız Chrome günü kullanılır.",
+                        "The internal target date must be a real day in YYYY-MM-DD format, at most one year in the past "
+                                + "and not after 15 March 2027 (the Chrome rule). Leave it blank to use the Chrome date."));
+            }
+        }
         // Ara sertifika bitiş bildirimi eşiği (2026-12-03, S1 madde 12): 1–365 gün.
         if (com.sitemonitor.service.certexpiry.IntermediateExpiryNotifier.KEY_DAYS.equals(s.key())) {
             Integer v = null;

@@ -8,8 +8,8 @@ import { Textarea } from '@/components/shadcn/textarea'
 import { FormField, FormSection } from '../monitoring/MonitorForm.jsx'
 import { durationText as secondsText } from '../dbquery/scheduleModel.js'
 import {
-  GRACE_MAX, GRACE_MIN, GRACE_PRESETS, MAX_SOURCES, PURPOSE_MAX, RUNTIME_MAX, RUNTIME_MIN, graceProblem, isGracePreset,
-  parseSources, runtimeProblem, sourcesProblem,
+  GRACE_MAX, GRACE_MIN, GRACE_PRESETS, MAX_SOURCES, MIN_RUNTIME_MAX, MIN_RUNTIME_MIN, PURPOSE_MAX, RUNTIME_MAX, RUNTIME_MIN,
+  graceProblem, isGracePreset, minRuntimeProblem, parseSources, runtimeProblem, sourcesProblem,
 } from './heartbeatModel.js'
 
 /** Dakika ↔ saniye (en uzun çalışma süresi formda dakikayla girilir). */
@@ -18,16 +18,21 @@ export const secondsToMinutes = (sec) => (Number.isFinite(Number(sec)) && Number
 
 /**
  * Formun istemci doğrulaması (sunucunun kuralları — sunucu yine karar verir): tolerans 30 sn – 24 sa, en uzun çalışma
- * süresi açıkken 1 dk – 24 sa, izinli kaynaklar ≤ 20 ve her biri IPv4 / IPv6 / CIDR, amaç ≤ 2000. Dönüş `fe.check`'e
+ * süresi açıkken 1 dk – 24 sa, en kısa çalışma süresi açıkken 1 sn – 24 sa ve en uzundan kısa, izinli kaynaklar ≤ 20 ve her biri IPv4 / IPv6 / CIDR, amaç ≤ 2000. Dönüş `fe.check`'e
  * verilen `{ anahtar: metin | false }` nesnesi.
  */
 export function heartbeatFieldProblems(form, t) {
   const g = graceProblem(form.graceSeconds)
   const rt = runtimeProblem(form.runtimeEnabled, minutesToSeconds(form.runtimeMinutes))
   const src = sourcesProblem(parseSources(form.allowedSources))
+  const maxSec = form.runtimeEnabled && !rt ? minutesToSeconds(form.runtimeMinutes) : null
+  const mn = minRuntimeProblem(form.minRuntimeEnabled, form.minRuntimeSeconds === '' ? '' : form.minRuntimeSeconds, maxSec)
   return {
     grace_seconds: g && t('hbm.form.graceRange', secondsText(GRACE_MIN, t), secondsText(GRACE_MAX, t)),
     max_runtime_seconds: rt && t('hbm.form.runtimeRange', secondsText(RUNTIME_MIN, t), secondsText(RUNTIME_MAX, t)),
+    min_runtime_seconds: mn && (mn === 'not_below_max'
+      ? t('hbm.form.minRuntimeBelowMax')
+      : t('hbm.form.minRuntimeRange', secondsText(MIN_RUNTIME_MIN, t), secondsText(MIN_RUNTIME_MAX, t))),
     allowed_sources: src && (src.code === 'too_many' ? t('hbm.form.sourcesTooMany', MAX_SOURCES) : t('hbm.form.sourceInvalid', src.entry)),
     purpose: (form.purpose || '').trim().length > PURPOSE_MAX && t('hbm.form.purposeTooLong', PURPOSE_MAX),
   }
@@ -99,6 +104,26 @@ export function GraceRuntimeSection({ form, setForm, fe, disabled = false }) {
             </FormField>
           )}
           <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{t('hbm.form.runtimeHint')}</p>
+        </div>
+
+        {/* "Çok kısa bitti" (varsayılan KAPALI): yalnız iş /start da gönderiyorsa ölçülebilir — START yoksa olağan başarı. */}
+        <div className="flex min-w-0 flex-col gap-2" data-field="min_runtime_seconds" data-slot="hbm-min-runtime">
+          <div className="flex min-w-0 items-center gap-2">
+            <Switch id="hbm-min-runtime-switch" checked={!!form.minRuntimeEnabled} disabled={disabled}
+              onCheckedChange={(v) => { setForm((f) => ({ ...f, minRuntimeEnabled: v, minRuntimeSeconds: v && (f.minRuntimeSeconds === '' || f.minRuntimeSeconds == null) ? 30 : f.minRuntimeSeconds })); fe.clear('min_runtime_seconds') }} />
+            <Label htmlFor="hbm-min-runtime-switch" className="cursor-pointer text-sm font-semibold [overflow-wrap:anywhere]">{t('hbm.form.minRuntime')}</Label>
+          </div>
+          {form.minRuntimeEnabled && (
+            <FormField label={t('hbm.form.minRuntimeSeconds')} {...fe.fieldProps('min_runtime_seconds')}>
+              {({ id, describedBy }) => (
+                <Input id={id} aria-describedby={describedBy} type="number" inputMode="numeric" min={MIN_RUNTIME_MIN} max={MIN_RUNTIME_MAX}
+                  disabled={disabled} value={form.minRuntimeSeconds ?? ''}
+                  onChange={(e) => { setForm((f) => ({ ...f, minRuntimeSeconds: e.target.value === '' ? '' : Number(e.target.value) })); fe.clear('min_runtime_seconds') }} />
+              )}
+            </FormField>
+          )}
+          {!form.minRuntimeEnabled && fe.errors?.min_runtime_seconds && <p role="alert" className="m-0 text-xs text-destructive">{fe.errors.min_runtime_seconds}</p>}
+          <p data-slot="hbm-min-runtime-hint" className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{t('hbm.form.minRuntimeHint')}</p>
         </div>
       </div>
     </FormSection>
