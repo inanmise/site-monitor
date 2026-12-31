@@ -1,9 +1,58 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-31T00:44:13Z",
+  "generatedAt": "2026-12-31T05:03:27Z",
   "repo": "inanmise/site-monitor",
-  "count": 953,
+  "count": 954,
   "releases": [
+    {
+      "version": "20.283.0",
+      "tag": "v20.283.0",
+      "releasedAt": "2026-12-31T05:03:20Z",
+      "commit": "a5c36c537b36351dda0dcd061863c37cf40c3ec9",
+      "prevVersion": "20.282.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 2,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "panom",
+          "breaking": false,
+          "sha": "fa24c78c",
+          "subject": "TV alarm şeridi kendi yoklamasını tutar; posta ayarı kaydında meşgul bayrağı finally'de"
+        },
+        {
+          "type": "fix",
+          "scope": "panom",
+          "breaking": false,
+          "sha": "5b96eaa3",
+          "subject": "sabah özeti inceleme düzeltmeleri — kuyruk sonucu günlükten, bayat iz tekrarlanmaz, bakım bekler, pasif tek iz"
+        },
+        {
+          "type": "feat",
+          "scope": "panom",
+          "breaking": false,
+          "sha": "79884d6c",
+          "subject": "sabah özeti e-posta aboneliği"
+        },
+        {
+          "type": "feat",
+          "scope": "panom",
+          "breaking": false,
+          "sha": "59e48db3",
+          "subject": "TV yeni kritik alarm şeridi + ses, pano PDF/PNG anlık görüntüsü"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.282.0",
       "tag": "v20.282.0",
