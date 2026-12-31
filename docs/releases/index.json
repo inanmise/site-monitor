@@ -1,9 +1,65 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-31T05:03:27Z",
+  "generatedAt": "2026-12-31T05:39:20Z",
   "repo": "inanmise/site-monitor",
-  "count": 954,
+  "count": 955,
   "releases": [
+    {
+      "version": "20.283.1",
+      "tag": "v20.283.1",
+      "releasedAt": "2026-12-31T05:39:13Z",
+      "commit": "0390a31b37c8f642d0c11ae32d079270e07d3cef",
+      "prevVersion": "20.283.0",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 4
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "probe",
+          "breaking": false,
+          "sha": "940eee83",
+          "subject": "kesilmiş iş parçacığı süreç başlatmaz + bağımlılık güncellemeleri"
+        },
+        {
+          "type": "build",
+          "scope": "deps",
+          "breaking": false,
+          "sha": "4e203a7a",
+          "subject": "Bump the npm-minor-patch group in /frontend with 6 updates"
+        },
+        {
+          "type": "build",
+          "scope": "deps",
+          "breaking": false,
+          "sha": "25304df9",
+          "subject": "Bump docker/setup-buildx-action from 4.3.0 to 4.4.1"
+        },
+        {
+          "type": "build",
+          "scope": "deps",
+          "breaking": false,
+          "sha": "2a9493c3",
+          "subject": "Bump softprops/action-gh-release from 3.0.5 to 3.1.0"
+        },
+        {
+          "type": "build",
+          "scope": "deps",
+          "breaking": false,
+          "sha": "10827aed",
+          "subject": "Bump node from 26.15.0-alpine3.24 to 26.15.1-alpine3.24"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.283.0",
       "tag": "v20.283.0",

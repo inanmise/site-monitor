@@ -139,6 +139,9 @@ public final class ProcessProbe {
     public static Result run(List<String> args, java.util.Map<String, String> env, java.io.File cwd,
                              int timeoutSeconds, boolean gracefulTerm, int maxOutputBytes,
                              boolean isolatedEnv, StartHook onStart) {
+        // Kesilmiş bir iş parçacığı süreç BAŞLATMAZ: çocuk süreç waitFor'dan önce biterse waitFor kesinti
+        // işaretine bakmadan döner ve kesinti sessizce kaybolurdu (yarış; ScriptedEngineSecurityTest).
+        if (Thread.currentThread().isInterrupted()) return new Result("kesintiye uğradı", -1, true, true);
         Process proc = null;
         try {
             ProcessBuilder pb = new ProcessBuilder(args);
@@ -221,6 +224,9 @@ public final class ProcessProbe {
      * Araçların ihtiyacı {@link #ENV_ALLOWLIST} ile sınırlıdır (PATH, yerel ayar, Windows sistem değişkenleri).
      */
     public static Result run(List<String> args, String stdin, int timeoutSeconds) {
+        // Kesilmiş bir iş parçacığı süreç BAŞLATMAZ: çocuk süreç waitFor'dan önce biterse waitFor kesinti
+        // işaretine bakmadan döner ve kesinti sessizce kaybolurdu (yarış; ScriptedEngineSecurityTest).
+        if (Thread.currentThread().isInterrupted()) return new Result("kesintiye uğradı", -1, true, true);
         Process proc = null;
         try {
             ProcessBuilder pb = new ProcessBuilder(args);
