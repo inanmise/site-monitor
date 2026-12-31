@@ -99,13 +99,15 @@ public final class DbQuerySqlGuard {
              * MySQL / MariaDB çalıştırılabilir yorumu ({@code /*!…*}{@code /}, {@code /*M!…*}{@code /}) ya da iyileştirici
              * ipucu ({@code /*+…*}{@code /}) — sunucu bunların içini SQL olarak ÇALIŞTIRIR (V-B, 2026-12-24).
              */
-            SQL_EXECUTABLE_COMMENT = "SQL_EXECUTABLE_COMMENT";
+            SQL_EXECUTABLE_COMMENT = "SQL_EXECUTABLE_COMMENT",
+            /** Sorguda bilinmeyen bir zaman yer tutucusu ({@code :ad}) var ya da çok fazla yer tutucu var (V-C, 2026-12-31). */
+            SQL_UNKNOWN_PLACEHOLDER = "SQL_UNKNOWN_PLACEHOLDER";
 
     /** Tüm kodlar (ön yüz çeviri anahtarları {@code dbq.guard.<CODE>} bununla eşleşir). */
     public static final List<String> CODES = List.of(SQL_EMPTY, SQL_TOO_LONG, SQL_CONTROL_CHAR, SQL_UNTERMINATED,
             SQL_MULTIPLE_STATEMENTS, SQL_NOT_SELECT, SQL_FORBIDDEN_KEYWORD, SQL_LOCKING_CLAUSE, SQL_INTO,
             SQL_FORBIDDEN_FUNCTION, SQL_LOCK_HINT, SQL_MSSQL_NOLOCK_REQUIRED, SQL_UNPARSABLE, SQL_REMOTE_OBJECT,
-            SQL_EXECUTABLE_COMMENT);
+            SQL_EXECUTABLE_COMMENT, SQL_UNKNOWN_PLACEHOLDER);
 
     /** {@code SQL_UNPARSABLE} belirteci: ayrıştırma zaman / izin sınırına takıldı (sorgu kötü değil — "şimdilik atla"). */
     public static final String TOKEN_TIMEOUT = "TIMEOUT";
@@ -274,12 +276,21 @@ public final class DbQuerySqlGuard {
         DbType t = type == null ? DbType.POSTGRESQL : type;
         if (sql == null || sql.isBlank()) return single(SQL_EMPTY, null, msgEmpty(), null, null);
         if (sql.length() > MAX_SQL_CHARS) return single(SQL_TOO_LONG, null, msgTooLong(sql.length()), null, null);
+        // V-C: zaman yer tutucuları — bilinmeyen ad reddedilir; bilinenler AYNI uzunlukta bir sabitle değişir (konumlar
+        // korunur). Yer tutucusuz metin aynen denetlenir.
+        DbQueryPlaceholders.Scan ph = DbQueryPlaceholders.scan(sql, t);
+        if (ph.hasUnknown()) {
+            SqlLexer.Lexed lx = SqlLexer.lex(sql, t);
+            int pos = Math.max(0, ph.unknownPos());
+            return single(SQL_UNKNOWN_PLACEHOLDER, ":" + ph.unknownName(),
+                    msgUnknownPlaceholder(ph.unknownName(), lx.line(pos), lx.column(pos)), lx.line(pos), lx.column(pos));
+        }
         String key = t.name() + '|' + Msg.lang() + '|' + sha256(sql);
         synchronized (CACHE) {
             Result hit = CACHE.get(key);
             if (hit != null) return hit;
         }
-        Result r = new Run(sql, t).execute();
+        Result r = new Run(DbQueryPlaceholders.forGuard(sql, ph), t).execute();
         if (!isTimeout(r)) {
             synchronized (CACHE) { CACHE.put(key, r); }
         }
@@ -1213,6 +1224,21 @@ public final class DbQuerySqlGuard {
 
     static String position(int line, int col) {
         return Msg.t(" (satır " + line + ", sütun " + col + ")", " (line " + line + ", column " + col + ")");
+    }
+
+    private static String msgUnknownPlaceholder(String name, int line, int col) {
+        boolean known = name != null && DbQueryPlaceholders.NAMES.contains(name.toLowerCase(java.util.Locale.ROOT));
+        String at = Msg.t(" (satır " + line + ", sütun " + col + ")", " (line " + line + ", column " + col + ")");
+        if (known) {
+            return Msg.t("Sorguda çok fazla yer tutucu var" + at + " · En çok " + DbQueryPlaceholders.MAX_OCCURRENCES
+                            + " yer tutucu kullanılabilir · Sorguyu sadeleştirin.",
+                    "The query has too many placeholders" + at + " · At most " + DbQueryPlaceholders.MAX_OCCURRENCES
+                            + " placeholders can be used · Simplify the query.");
+        }
+        return Msg.t("Bilinmeyen yer tutucu :" + name + at + " · Yalnız :last_run, :last_ok_run, :today_start, :now ve "
+                        + ":window_start kullanılabilir · Adı düzeltin ya da iki noktayı kaldırın.",
+                "Unknown placeholder :" + name + at + " · Only :last_run, :last_ok_run, :today_start, :now and "
+                        + ":window_start can be used · Fix the name or remove the colon.");
     }
 
     private static String msgEmpty() {

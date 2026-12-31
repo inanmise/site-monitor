@@ -13,7 +13,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Öğrenen bant (dinamik taban çizgisi) SLOW kalemi — HTTP dışındaki 6 türün ({@code keyword/port/ping/pagespeed/scripted/dns})
+ * Öğrenen bant (dinamik taban çizgisi) SLOW kalemi — HTTP dışındaki 7 türün ({@code keyword/port/ping/pagespeed/scripted/dns/dbquery})
  * SchedulerService builder'larına bağlanması (2026-11-12). Her türün {@code <tür>BaselineSlowItem} sarmalayıcısı, enjekte
  * edilmiş {@code baseline_*} anahtarlarını doğru SweepItem'a (yavaş = up:false / bant içi = up:true / kuruluyor = null)
  * çevirir; detay KARARLI ({@code SLOW_DETAIL}) ve alarm tipi doğru türün SLOW'u olur. HTTP {@link BaselineHttpSweepTest}'te,
@@ -141,5 +141,66 @@ class BaselineTypesSweepTest {
     void dns() {
         assertSlowTriplet("dnsBaselineSlowItem", R33SweepHarness.dns(1, "ornek.test", "A", false),
                 EscalationService.TYPE_DNS_SLOW, "ornek.test");
+    }
+
+    /** V-C (2026-12-31): sorgu süresi (8. tür {@code dbquery}) — kalem ortak kurucuda (eşik / FAIL kalemleriyle birlikte). */
+    private List<MonitoringOutageService.SweepItem> dbqSlow(com.sitemonitor.model.DbQueryMonitor m, Map<String, Object> r) {
+        List<MonitoringOutageService.SweepItem> fail = new java.util.ArrayList<>();
+        List<MonitoringOutageService.SweepItem> threshold = new java.util.ArrayList<>();
+        List<MonitoringOutageService.SweepItem> slow = new java.util.ArrayList<>();
+        ReflectionTestUtils.invokeMethod(h.scheduler, "addDbQuerySweepItems", m, r, fail, threshold, slow, true);
+        assertThat(fail).as("sorgu çalıştı → FAIL kalemi up").singleElement()
+                .satisfies(f -> assertThat(f.up()).isTrue());
+        return slow;
+    }
+
+    private static Map<String, Object> dbqRaw(long ms, Boolean evaluated, String level) {
+        Map<String, Object> r = ctx(ms, evaluated, level);
+        r.put("status", "OK");
+        r.put("duration_ms", ms);
+        r.put("checked_at", "2026-12-31T06:00:00");
+        r.put("check_id", 5L);
+        return r;
+    }
+
+    @Test
+    @DisplayName("dbquery: bant dışı → DBQUERY_SLOW down (anahtar = izleme adı), bant içi → up, kuruluyor → kalem yok")
+    void dbquery() {
+        com.sitemonitor.model.DbQueryMonitor m = new com.sitemonitor.model.DbQueryMonitor();
+        m.setId(41L);
+        m.setName("Bekleyen sipariş sorgusu");
+        m.setSlowQueryMs(200);   // sabit eşik de açık — bant AÇIKKEN yok sayılır
+
+        var slow = dbqSlow(m, dbqRaw(500, true, "critical"));
+        assertThat(slow).singleElement().satisfies(i -> {
+            assertThat(i.alertType()).isEqualTo(EscalationService.TYPE_DBQUERY_SLOW);
+            assertThat(i.domain()).isEqualTo("Bekleyen sipariş sorgusu");
+            assertThat(i.detail()).isEqualTo(BaselineService.SLOW_DETAIL);
+            assertThat(i.up()).isFalse();
+        });
+        assertThat(dbqSlow(m, dbqRaw(101, true, "none"))).singleElement()
+                .satisfies(i -> assertThat(i.up()).isTrue());
+        // Bant kuruluyorken 500 ms sabit eşiği (200) aşsa da sabit yola DÜŞMEZ (D-7) — kalem yok.
+        assertThat(dbqSlow(m, dbqRaw(500, false, null))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("dbquery: taban KAPALI (CTX_ON yok) → sabit eşik yolu birebir (500 ms ≥ 200 ms → down, detay \"500 ms\")")
+    void dbqueryBaselineOffKeepsFixedPath() {
+        com.sitemonitor.model.DbQueryMonitor m = new com.sitemonitor.model.DbQueryMonitor();
+        m.setId(42L);
+        m.setName("Sabit eşikli sorgu");
+        m.setSlowQueryMs(200);
+        Map<String, Object> r = new LinkedHashMap<>();
+        r.put("status", "OK");
+        r.put("duration_ms", 500L);
+        r.put("checked_at", "2026-12-31T06:00:00");
+        var slow = dbqSlow(m, r);
+        assertThat(slow).singleElement().satisfies(i -> {
+            assertThat(i.alertType()).isEqualTo(EscalationService.TYPE_DBQUERY_SLOW);
+            assertThat(i.detail()).isEqualTo("500 ms");
+            assertThat(i.up()).isFalse();
+            assertThat(i.ctxExtra()).doesNotContainKey("baseline");
+        });
     }
 }

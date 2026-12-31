@@ -90,6 +90,11 @@ public class DbQueryCheck {
     @Column(name = "sql_hash", length = 16)
     private String sqlHash;
 
+    /** V-C: çalıştırmanın kullandığı {@code :now} (epoch ms) — yalnız SQL zaman yer tutucusu içeriyorsa yazılır; bir sonraki
+     *  çalıştırmanın {@code :last_run} / {@code :last_ok_run} değeri buradan okunur (null = yer tutucusuz / eski satır). */
+    @Column(name = "window_end_ms")
+    private Long windowEndMs;
+
     /** Maskeli hata metni (≤ 500) — parola / bağlantı dizesi asla yazılmaz. */
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;

@@ -73,6 +73,7 @@ class DbQueryMonitorSchemaPatchTest {
     void r177ColumnsAddedIdempotently() {
         JdbcTemplate jdbc = mp.jdbc();
         jdbc.execute("CREATE TABLE IF NOT EXISTS db_connection_profiles (id BIGINT PRIMARY KEY, name VARCHAR(255))");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS dbquery_checks (id BIGINT PRIMARY KEY, monitor_id BIGINT)");
         jdbc.update("INSERT INTO dbquery_monitors (id, name) VALUES (7, 'Eski izleme')");
         jdbc.update("INSERT INTO db_connection_profiles (id, name) VALUES (3, 'Eski bağlantı')");
         DbQueryMonitorSchemaPatch patch = new DbQueryMonitorSchemaPatch(jdbc);
@@ -82,6 +83,8 @@ class DbQueryMonitorSchemaPatchTest {
                 .containsEntry("MAIL_COLUMNS_MODE", null).containsEntry("UNKNOWN_RUNS", null);
         assertThat(jdbc.queryForMap("SELECT oracle_tcps, last_privileges_json FROM db_connection_profiles WHERE id = 3"))
                 .containsEntry("ORACLE_TCPS", null).containsEntry("LAST_PRIVILEGES_JSON", null);
+        jdbc.update("INSERT INTO dbquery_checks (id, monitor_id) VALUES (1, 7)");
+        assertThat(jdbc.queryForMap("SELECT window_end_ms FROM dbquery_checks WHERE id = 1")).containsEntry("WINDOW_END_MS", null);
         jdbc.update("UPDATE dbquery_monitors SET unknown_runs = COALESCE(unknown_runs, 0) + 1 WHERE id = 7");
         assertThat(jdbc.queryForObject("SELECT unknown_runs FROM dbquery_monitors WHERE id = 7", Integer.class)).isEqualTo(1);
     }

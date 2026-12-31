@@ -74,6 +74,7 @@ export default function DbQueryTestPanel({ result, plan = null, onColumnAction =
                 {result.metric_value != null && <span>{t('dbq.test.value', metricValueText(result.metric_value))}</span>}
                 {result.slow && <span className="font-semibold">{t('dbq.test.slow')}</span>}
               </span>
+              <QueryWindow window={result.query_window} t={t} />
               {result.row_count_capped && <span className="text-xs">{t('dbq.test.capped')}</span>}
               {unevaluated && <span data-slot="dbq-test-unevaluated" className="text-xs">{t('dbq.test.unevaluatedHint')}</span>}
               {result.status === 'FAIL' && (
@@ -242,4 +243,33 @@ function planTitleKey(plan) {
   if (plan.verdict === 'WARN') return 'dbq.test.planWarn'
   if (plan.verdict === 'BLOCK') return 'dbq.test.planBlock'
   return 'dbq.test.planUnknown'
+}
+
+/** Pencere satırlarının sırası — okunuş sırası (başlangıçtan bitişe); sunucudan gelen bilinmeyen ad sona eklenir. */
+const WINDOW_ORDER = ['last_run', 'last_ok_run', 'window_start', 'today_start', 'now']
+
+/** "Sorgu penceresi" (V-C) — sorgunun kullandığı zaman yer tutucularının bu çalıştırmadaki değerleri. */
+export function queryWindowRows(window) {
+  if (!window || typeof window !== 'object' || Array.isArray(window)) return []
+  const keys = Object.keys(window).filter((k) => typeof window[k] === 'string' && window[k])
+  keys.sort((a, b) => {
+    const ia = WINDOW_ORDER.indexOf(a), ib = WINDOW_ORDER.indexOf(b)
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
+  })
+  return keys.map((k) => [k, window[k]])
+}
+
+function QueryWindow({ window, t }) {
+  const rows = queryWindowRows(window)
+  if (rows.length === 0) return null
+  return (
+    <span data-slot="dbq-test-window" className="flex min-w-0 flex-col gap-0.5 text-xs">
+      <span className="font-semibold">{t('dbq.test.window')}</span>
+      {rows.map(([k, v]) => (
+        <span key={k} data-key={k} className="tabular-nums [overflow-wrap:anywhere]">
+          <code className="font-mono">:{k}</code> = {v}
+        </span>
+      ))}
+    </span>
+  )
 }

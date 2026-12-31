@@ -51,6 +51,17 @@ public interface DbQueryCheckRepository extends JpaRepository<DbQueryCheck, Long
                                                  @Param("beforeId") Long beforeId);
 
     /**
+     * Çapadan ÖNCEKİ en yeni zamanlanmış satır (sorgusu çalışmış ya da çalışamamış) — V-C {@code :last_run} yer tutucusu
+     * teyit / kurtarma yeniden kontrolünde zincir boyunca sabit kalsın. Kural {@link #findScheduledOkBefore} ile aynı.
+     */
+    @Query("SELECT c FROM DbQueryCheck c WHERE c.monitorId IN (:id, :id) "
+         + "AND (c.manual IS NULL OR c.manual = false) AND (c.recheck IS NULL OR c.recheck = false) "
+         + "AND (c.checkedAt < :at OR (c.checkedAt = :at AND c.id < :beforeId)) "
+         + "ORDER BY c.monitorId DESC, c.checkedAt DESC, c.id DESC LIMIT 1")
+    Optional<DbQueryCheck> findScheduledBefore(@Param("id") Long monitorId, @Param("at") String at,
+                                               @Param("beforeId") Long beforeId);
+
+    /**
      * Mevsimsel değişim tabanı adayları (r177): {@code [from, to]} aralığındaki zamanlanmış ve sorgusu çalışmış satırlar (en çok
      * 50, zamana göre) — elle ve yeniden kontrol satırları bant dışıdır.
      */
