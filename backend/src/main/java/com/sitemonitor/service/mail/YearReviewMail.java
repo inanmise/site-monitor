@@ -8,6 +8,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.NumberFormat;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,7 +45,7 @@ public final class YearReviewMail {
     @SuppressWarnings("unchecked")
     public static MailDoc.Mail build(Map<String, Object> data, String lang, String baseUrl) {
         boolean en = en(lang);
-        int year = data.get("year") instanceof Number n ? n.intValue() : LocalDate.now().getYear();
+        int year = data.get("year") instanceof Number n ? n.intValue() : LocalDate.now(ZoneId.of("Europe/Istanbul")).getYear();
         Map<String, Object> texts = map(data.get("texts"));
         Map<String, Object> sections = map(data.get("sections"));
         String intro = str(texts == null ? null : texts.get("intro"));
