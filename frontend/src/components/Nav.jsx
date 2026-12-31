@@ -15,7 +15,7 @@ import {
   ScrollText, Logs, UserCheck, Fingerprint, FilePenLine,
   Settings2, Building2, HeartPulse, KeyRound, Database, MessageSquareWarning,
   LifeBuoy, Search, Users, Radar, CloudLightning, SignalHigh, ClipboardCheck, Presentation, FileWarning,
-  RadioTower, Earth, AppWindow, DatabaseZap, ListTodo, Timer, AlarmClock
+  RadioTower, Earth, AppWindow, DatabaseZap, ListTodo, Timer, AlarmClock, CalendarHeart
 } from 'lucide-react'
 import IssueReportModal from './IssueReportModal.jsx'
 import ModalShell from './ui/ModalShell.jsx'
@@ -183,6 +183,8 @@ function Nav({ activeTab, onTabChange, username, teamName, myTeams = [], systemR
         { id: 'oncallroutines',   Icon: ListTodo,        labelKey: 'nav.oncallRoutines',  show: routinesVisible, badge: routineBadge },
         // Hatırlatmalar (2026-12-11): takım ve kişisel hatırlatmalar (bitiş tarihi, tekrar, öncü gün) — `reminders.read` izni
         { id: 'reminders',        Icon: AlarmClock,      labelKey: 'nav.reminders',       show: canView('reminders.read') },
+        // Yıl Özeti (2026-12-31): yılın kurum geneli özeti — yalnız ADMIN rolü (genel + takım kapsamlı müdür), `year_review.read`
+        { id: 'yearreview',       Icon: CalendarHeart,   labelKey: 'nav.yearReview',      show: systemRole === 'ADMIN' && canView('year_review.read') },
       ],
     },
     {

@@ -146,6 +146,7 @@ const TechErrorReportsPage = lazy(() => import('./components/techerror/TechError
 // Nöbet Rutinleri (2026-11-26): takımın nöbetçi kontrol listesi — tembel parça
 const OnCallRoutinesPage = lazy(() => import('./components/oncallroutine/OnCallRoutinesPage'))
 const RemindersPage = lazy(() => import('./components/reminders/RemindersPage'))
+const YearReviewPage = lazy(() => import('./components/yearreview/YearReviewPage'))
 // Kuantum Geçişi analiz sayfası (paket D, 2026-12-11)
 const PqcPage = lazy(() => import('./components/pqc/PqcPage'))
 // Görsel paneli (2026-10-18): raporun yalnız görsel yuvaları, ayrı pencerede (`te_view=images`) — kenar çubuksuz kabuk
@@ -2230,6 +2231,7 @@ export default function App() {
   // Rolüne kapalı sekme (Ayarlar: ADMIN değil; SQL Playground: global admin değil) eskiden boş sayfaydı → "Erişim yok" paneli.
   const restrictedTab = (tab === 'settings' && systemRole !== 'ADMIN') || (tab === 'sqlplayground' && !globalAdmin)
     || (tab === 'executive' && !(systemRole === 'ADMIN' || systemRole === 'AUDIT'))
+    || (tab === 'yearreview' && systemRole !== 'ADMIN')
   usePageMeta(appMetaKey({
     authChecked, user, mustChangePwd, tab, validTabs: VALID_TABS, restricted: restrictedTab,
     accountInactive: accountInactiveNotice, maintenance: maintNotice, sessionExpired: sessionExpiredNotice,
@@ -2851,6 +2853,7 @@ export default function App() {
             {tab === 'executive' && (systemRole === 'ADMIN' || systemRole === 'AUDIT') && <ExecutiveSummaryPage globalAdmin={globalAdmin} />}
             {tab === 'channelreports' && <TechErrorReportsPage />}
             {tab === 'reminders' && <RemindersPage />}
+            {tab === 'yearreview' && systemRole === 'ADMIN' && <YearReviewPage globalAdmin={globalAdmin} />}
             {tab === 'quantum' && <PqcPage writeTeams={writeTeams}
             canPlanRow={(row) => canPlanCert({ team_id: row?.team_id, domain: row?.domain })} />}
             {tab === 'oncallroutines' && <OnCallRoutinesPage meName={displayNameOf(profile, user)} managerPanel={systemRole === 'ADMIN' || systemRole === 'AUDIT'} />}

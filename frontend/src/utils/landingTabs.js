@@ -46,6 +46,8 @@ export const LANDING_TAB_ORDER = Object.freeze([
   { id: 'oncallroutines', labelKey: 'nav.oncallRoutines' },
   // Hatırlatmalar (2026-12-11): takım / kişisel hatırlatmalar — izin yoksa sayfa "erişim yok" der
   { id: 'reminders', labelKey: 'nav.reminders' },
+  // Yıl Özeti (2026-12-31): rol ADMIN (genel + kapsamlı yönetici) — Nav ile aynı kural
+  { id: 'yearreview', labelKey: 'nav.yearReview' },
   { id: 'activity', labelKey: 'nav.activity' },
   { id: 'myactivity', labelKey: 'nav.myActivity' },
   { id: 'system', labelKey: 'nav.system' },
@@ -76,6 +78,7 @@ export function landingTabOptions({ systemRole, globalAdmin, weeklyReportsVisibl
     if (id === 'weeklyreports') return !!weeklyReportsVisible
     if (id === 'executive') return !!globalAdmin || systemRole === 'ADMIN' || systemRole === 'AUDIT'
     if (id === 'channelreports') return channelReportsVisible !== false
+    if (id === 'yearreview') return systemRole === 'ADMIN'
     return true
   })
 }

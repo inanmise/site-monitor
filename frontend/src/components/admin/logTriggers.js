@@ -49,6 +49,8 @@ const SMTP_KEYS = {
   REMINDER_OVERDUE: 'logtrig.REMINDER_OVERDUE',
   REMINDER_ESCALATION: 'logtrig.REMINDER_ESCALATION',
   REMINDER_VALIDITY: 'logtrig.REMINDER_VALIDITY',
+  // Yıl Özeti (2026-12-31): yalnız genel yöneticinin kendine gönderdiği deneme postası
+  YEAR_REVIEW_TEST: 'logtrig.YEAR_REVIEW_TEST',
 }
 
 /** Push (user_push_deliveries) tetikleyicileri. */

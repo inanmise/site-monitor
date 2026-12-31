@@ -2037,6 +2037,23 @@ Sayfanın üstündeki görünüm anahtarı üç görünüm sunar: **Genel bakı�
 
 **Seviye değişiklikleri.** Genel bakışın altındaki "Seviye değişiklikleri" kartı, kuantum seviyesi kötüleşen (ör. Hazır → Risk) ya da düzelen sertifikaları son 90 gün için listeler: alan adı, takım, eski ve yeni seviye, değişikliğin zamanı ve bildirimin kime gittiği ("e-posta takım adresine gitti", "takım adresi yok — e-posta 3 üyenin kişisel adresine gitti", "push 4 kişiye"). Tür süzgeci (Tümü / Kötüleşenler / Düzelenler) ve sayfalama vardır; alan adına basınca sertifika penceresi açılır. Bu değişiklikler alarm değildir, bu yüzden Alarm Geçmişi'nde görünmez; her değişiklik ayrıca Aktivite Kaydı'na "Kuantum seviyesi kötüleşti / düzeldi" satırı olarak yazılır. Sertifika penceresinin SSL sekmesindeki kuantum bölümü son değişikliği tek satırda gösterir; "Geçmişi gör" bu kartı o alan adıyla süzülmüş açar. Kötüleşme ve Risk ya da Kritik'ten Hazır'a düzelme bildirimi e-posta ve push ile takıma gider; takımın takım adresi ve varsayılan bildirim grubu yoksa e-posta, takım push'unu alan etkin üyelerin kişisel adreslerine gider (haftalık kuantum özeti de aynı kuralı kullanır). Alıcı bulunamazsa kartta "Alıcı yok — bildirim gitmedi" yazar.
 
+### 14.44 Yıl Özeti
+
+Yıl Özeti ekranı (`?tab=yearreview`, menüde Raporlar altında) bir yılın Site Monitor'de nasıl geçtiğini tek sayfada anlatır ve yıl sonu kurum içi duyurusu için hazırlanmıştır. Ekranı yönetici rolündeki kişiler (genel yönetici ve takım kapsamlı yönetici) görür; rakamlar kurum geneline aittir. Diğer roller menüde bu sekmeyi görmez.
+
+| Öğe | İçerik |
+|---|---|
+| Yıl seçimi | Verisi olan yıllar listelenir (ilk veri 16 Mayıs 2026). İçinde bulunulan yıl canlı hesaplanır ve yaklaşık 10 dakikada bir tazelenir. Biten yıl 1 Ocak'tan sonra kendiliğinden dondurulur ve rakamları artık değişmez; genel yönetici "Yeniden hesapla" ile yılı yeniden hesaplatabilir (denetim kaydına yazılır) |
+| Kullanım ve ekranlar | Oturum açan kişi, oturum sayısı, ilk kez oturum açanlar, en yoğun gün, gün ve saate göre yoğunluk, giriş yöntemleri, takımlarda kullanım ve en çok oturum açanlar (kullanıcı adı maskelenir, takımı gösterilir). Ekran kullanımı günlük toplanıp 90 gün saklandığı için 2026 ekran rakamları yalnız son 90 günü kapsar ve ekran bunu söyler |
+| İzleme, alarmlar, bildirimler | Etkin izlemeler, yapılan kontroller ve ölçülen erişilebilirlik (planlı bakım hariç); açılan ve kapanan alarmlar, seviyeler, ortanca sahiplenme ve çözülme süreleri; gönderilen e-posta, push ve 7/24 bildirimleri |
+| Sertifikalar | İzlenen ve yüklenen sertifikalar, yenilemeler (süresi dolmadan yenilenen / yenilenmeden süresi dolan), TLS notları ve kuantum hazırlığı |
+| Süreçler ve teşekkür | Olay kayıtları, postmortemler, tamamlanan aksiyonlar, haftalık ve kanal raporları, nöbet rutinleri, hatırlatmalar; geri bildirim gönderenlere ve kullanan takımlara teşekkür kartı ve gelecek yıl için davet |
+| Ürünün gelişimi | Yıl içinde çıkan sürümler, yeni özellikler, düzeltmeler ve yılın öne çıkanları |
+| Okunamayan veri | Bir bölümün verisi okunamazsa bölüm "okunamadı" der; sıfır ya da yeşil gösterilmez. Saklama süresi yüzünden eksik kalan dönemler bölümün altında yazar |
+| Metinler | Giriş, teşekkür, davet ve öne çıkanlar metinlerini genel yönetici her yıl için Türkçe ve İngilizce düzenler. Yalnız değiştirilen alanlar kaydedilir; başka biri aynı anda kaydettiyse pencere kimin ne zaman kaydettiğini söyler ve yazdığınız korunur |
+| Çıktılar | PDF (A4) ve PNG poster tarayıcıda hazırlanıp indirilir. Genel yönetici duyuru e-postasını `.eml` dosyası olarak indirip Outlook'ta açabilir ya da "Kendime test gönder" ile kendi adresine gönderebilir; uygulama toplu gönderim yapmaz |
+| Görüş bildirme | Davet kartındaki düğme "Sorun bildir" penceresini açar; gelecek yıl için öneriler buradan iletilir |
+
 ---
 
 ## 15. Operasyonel Prosedürler
