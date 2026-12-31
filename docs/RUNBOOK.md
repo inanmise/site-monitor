@@ -854,7 +854,8 @@ aştı). Üçü de **iş alarmıdır, kesinti değildir**: fırtınaya girmez, a
 Anahtar **yalnız başlıkta** gider: `X-Heartbeat-Key: hbk_…`. İsteğe bağlı: `X-Heartbeat-Run-Id` (≤ 64, harf / rakam / `._:-` —
 başlangıç ile sonucu eşler; **her çalışmada farklı olması önerilir**, ör. `yedek-$(date +%Y%m%d)`), `X-Heartbeat-Exit-Code` (tam sayı; başarı yolunda sıfır dışı kod BAŞARISIZ sayılır), gövde
 ≤ 8 KiB (JSON `{"message", "run_id", "exit_code"}` ya da düz metin = ileti). Yanıt `200` +
-`{"success":true,"signal":…,"next_expected_at":…,"deadline_at":…}`. Örnek (cron):
+`{"success":true,"signal":…,"next_expected_at":…,"deadline_at":…}` (çok kısa biten çalışmada ek olarak `"reason":"SHORT_RUN"`,
+aşağıya bakın). Örnek (cron):
 
 ```bash
 curl -fsS -m 10 --retry 3 -X POST -H "X-Heartbeat-Key: $SM_HEARTBEAT_KEY" \
@@ -884,6 +885,22 @@ sayılır; bu yüzden her çalışmada farklı bir değer önerilir.
 Yanlış anahtar sınırı yalnız **başarısız** denemeleri durdurur; doğru anahtarlı istek o IP'den yine kabul edilir (NAT arkasında
 başka bir işin hatası sizi kilitlemez).
 
+**Reddedilen istekler (2026-12-25).** İş sinyal gönderiyor ama izleme "Gecikti" diyorsa izleme → Bağlantı → **Reddedilen
+istekler** kartına bakın (kartta ve listede "Son 1 saatte N istek reddedildi" çipi de görünür). İzlemenin adresine gelip
+reddedilen son 20 istek (`heartbeat_rejections`) zaman, gerekçe, kaynak IP ve istemciyle listelenir. Gerekçeler: `KEY_MISSING`,
+`KEY_INVALID` (anahtar yanlış / yenilenmiş / örtüşmesi bitmiş), `KEY_IN_URL`, `SOURCE_DENIED`, `RATE_LIMITED` (yalnız izleme başına
+`monitor-per-minute`; IP başına sınır isteği izlemeyle eşleştirmeden reddeder, burada görünmez). Var olmayan bir kimliğe gelen
+istek hiç kaydedilmez; anahtar, gövde ve ileti asla saklanmaz. Aynı izleme × gerekçe × kaynak için pod başına dakikada en çok
+bir satır, izleme başına en yeni 20 satır tutulur; satırlar `site.monitor.heartbeat.rejection-retention-days` (30 gün) sonra
+silinir. Kaynak IP / istemci yalnız global yönetici ve denetçiye görünür (kimlik izi). Kayıt alımın işleminin DIŞINDA yazılır:
+yazılamazsa (veritabanı geçici yok) reddin kendisi değişmez.
+
+```sql
+-- bir izlemenin son reddedilen istekleri
+SELECT to_timestamp(rejected_ms / 1000) AS zaman, reason, source_ip
+  FROM heartbeat_rejections WHERE monitor_id = :id ORDER BY id DESC LIMIT 20;
+```
+
 **Kaynak IP ve kenar (X-Forwarded-For).** İzinli kaynaklar ve IP başına sınır istemci adresini `ClientIpResolver` ile okur
 (varsayılan: `X-Forwarded-For`'un en soldaki değeri). Bu yüzden nabız yolu **kenarda kısıtlanmalı** ve kenar (NetScaler / Route /
 Ingress) `X-Forwarded-For`'u kendisi yazmalıdır: kenarı atlayıp pod'a / yönlendiriciye doğrudan ulaşan biri izinli bir IP'yi
@@ -907,6 +924,15 @@ etkinleştirmek gerekir. Anahtar günlüklere yazılmaz (`X-Heartbeat-Key` maske
 yanıtı da). Sayfa başlığındaki **Nasıl kullanılır?** penceresi istek / yanıt başvurusunu ve 23 gönderim örneğini (kabuk,
 Windows, diller, zamanlayıcı ve CI) içerir.
 
+**Hızlı kur ve crontab'dan içe aktarma (2026-12-25).** Sayfa başlığındaki **Hızlı kur** (izleme yoksa boş sayfadaki düğme de)
+ad / takım → zamanlama ön ayarı → oluşturma (aynı oluşturma ucu, `generate_key: true`, aynı 7/24 sorusu) → anahtar + örnekler →
+ilk sinyali bekleme adımlarından geçer; son adım 15 dk'ya kadar 3 sn'de bir `GET …/{id}/history?size=5` okur. Oluşturmanın sonucu
+bilinmiyorsa (zaman aşımı / ağ / 502–504) liste adla yeniden okunur: izleme oluşmuşsa anahtarsız devam eder — anahtarı
+**Anahtarı yenile** ile alın. **İçe / dışa aktar → crontab'dan içe aktar** `crontab -l` çıktısından (≤ 64 KB, ≤ 200 satır)
+izlemeleri tek tek oluşturur; `@reboot`, okunamayan ya da dakikada birden sık çalışan satırlar gerekçesiyle atlanır. Sonuç, her
+işi saran yeni crontab satırlarıdır: anahtar `HB_KEY_<AD>` ortam değişkeninden okunur; gerçek anahtarları satırların üstüne
+yazdırma seçeneği varsayılan kapalıdır (anahtar crontab'da düz metin kalır — işin sunucusunda dosya izinlerini kısıtlayın).
+
 **Zamanlama.** "Aralık" (son sonuçtan itibaren her N dakika / saat) ya da cron (Europe/Istanbul), + izinli pencereler,
 engelli aralıklar, tatiller, ek atlanacak günler. Son an = beklenen an + tolerans (`grace`, varsayılan 5 dk). Cron'da sinyal
 tetikten en çok min(tolerans, 10 dk, periyodun yarısı) ÖNCE gelirse o tetiğe sayılır (iş sunucusunun saat kayması) — 5
@@ -915,6 +941,14 @@ pencere açılınca bir tam aralık bekler. Zamanlama değişince "son başarı"
 izleme yeniden açılınca bekleme süresi sayılmaz. Anahtarsız oluşturulan izlemede beklenti **ilk anahtarın üretildiği andan**
 başlar (oluşturmadan anahtara kadar geçen süre gecikme sayılmaz). `/start` ile başlayan ve son andan ÖNCE başlamış bir çalışma
 izlemenin "En uzun çalışma süresi" içinde sonuçlanırsa sonucu geç sayılmaz; son andan sonra başlayan çalışmanın sonucu geçtir.
+
+**Çok kısa bitti (isteğe bağlı, varsayılan kapalı, 2026-12-25).** İzlemenin Gelişmiş ayarlarındaki "Çok kısa biten çalıştırmayı
+başarısız say" + **en kısa çalışma süresi** (`min_runtime_seconds`, 1 sn – 24 sa; en uzun çalışma süresi de varsa ondan kısa
+olmalı) "iş çalıştı ama hemen bitti" (boş yedek, bağlanamayan aktarım) durumunu yakalar: aynı çalışmanın `/start`'ı biliniyorsa
+ve başarı sinyali bu süreden KESİN KISA sürede geldiyse sinyal başarısız olarak yazılır (`heartbeat_events.reason = SHORT_RUN`),
+`HEARTBEAT_FAIL` alarmı açılır, geçmişte gerekçe "Çok kısa bitti" görünür ve `200` yanıtına `"reason":"SHORT_RUN"` eklenir.
+`/start` göndermeyen işin başarı sinyali her zaman başarıdır; tam bu süre kadar süren çalışma kısa sayılmaz. Tekrar gönderim
+(`run_id`) özgün sinyalle eşlenir. Eski sürümdeki bir pod bu alanı bilmez (o pod'a düşen kısa çalışma başarı sayılır).
 
 **Alım sessizliği koruması.** Kümeye son `ingest-silence-minutes` (15) boyunca HİÇ nabız gelmediyse ve bu sürede en az 3
 izlemenin son anı dolduysa, sorun büyük ihtimalle SiteMonitor'ün önündedir (NetScaler / Route / alım kapalı), işlerde değil:
@@ -943,7 +977,8 @@ yazılır, orana girmez. Kart oranı ve haftalık özet aynı kuralı okur.
 
 **Ayarlar** (Ayarlar → Genel → Nabız izleme, yalnız global yönetici): `alert-enabled`, `ingest-enabled`, `ip-per-minute`,
 `monitor-per-minute`, `auth-fail-per-10min`, `max-message-chars` (500; 0 = iletiyi saklama), `ingest-silence-minutes`,
-`max-key-overlap-hours`. Olay geçmişi `site.monitor.metrics.heartbeat.retention-days` (90 gün). Dikkat:
+`max-key-overlap-hours`. Olay geçmişi `site.monitor.metrics.heartbeat.retention-days` (90 gün), reddedilen istekler
+`site.monitor.heartbeat.rejection-retention-days` (30 gün; Ayarlar → Veri saklama). Dikkat:
 `site.monitor.heartbeat.retention-days` sistem nabız tablosunun anahtarıdır, bununla ilgisi yoktur.
 
 **Sorgular.**

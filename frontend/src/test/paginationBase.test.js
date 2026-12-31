@@ -44,9 +44,12 @@ const PENDING = {
   showMore: [],
 }
 
-// Kalıcı izin: sınırlı önizlemeler (sayfalama gerekmez, gerekçesiyle). Liste yalnız küçülür.
+// Kalıcı izin: sınırlı önizlemeler ya da EKRANDA LİSTELENMEYEN sabit boyutlu okumalar (sayfalama gerekmez, gerekçesiyle).
+// Satır gösteren bir liste buraya girmez — standart sayfalamaya geçer.
 // 2026-09-27: UserDetailPanel çıktı — Değişiklikler sekmesi artık standart useServerPagination + PaginationBar.
-const BOUNDED = {}
+const BOUNDED = {
+  'components/heartbeat/quick/HeartbeatQuickSetup.jsx': 'ilk sinyal anketi: en yeni 5 geçmiş satırını okuyup yalnız "sinyal geldi mi" karar verir — satır listelenmez',
+}
 
 // Kalıcı izin: "Tümünü göster" açılımları — yalnız SINIRLI içerikte (gerekçesiyle). Sınırsız bir liste açılımla değil
 // sayfalamayla gösterilir (ExpiryForecastPage "+N tane daha" 2026-09-26'da PaginationBar'a çevrildi).

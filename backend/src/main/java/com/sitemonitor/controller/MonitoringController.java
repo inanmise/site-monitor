@@ -1077,6 +1077,21 @@ public class MonitoringController {
                                     + "Edit the minimum size first, then try again."));
         }
 
+        // Nabız "çok kısa bitti" eşiği (2026-12-31, inceleme): geri yükleme kaydetmeyle AYNI "en kısa < en uzun çalışma
+        // süresi" kuralına uyar — eski bir kayıt bugünkü en uzun süreyle çelişen bir en kısa süre (ya da tersi) taşıyorsa her
+        // çalışma ya "çok kısa" ya "süresini aştı" sayılırdı; 400 field=min_runtime_seconds, HİÇBİR ŞEY yazılmaz.
+        if (entity instanceof HeartbeatMonitor hbr
+                && (applied.contains("minRuntimeSeconds") || applied.contains("maxRuntimeSeconds"))
+                && hbr.getMinRuntimeSeconds() != null && hbr.getMaxRuntimeSeconds() != null
+                && hbr.getMinRuntimeSeconds() >= hbr.getMaxRuntimeSeconds()) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("min_runtime_seconds",
+                    com.sitemonitor.util.Msg.t(
+                            "Bu kayda geri dönülemez: o andaki en kısa çalışma süresi en uzun çalışma süresinden küçük değil. "
+                                    + "Önce en kısa ya da en uzun süreyi düzenleyin, sonra yeniden deneyin.",
+                            "This entry can't be restored: its minimum run time is not shorter than the maximum run time. "
+                                    + "Edit the minimum or the maximum first, then try again."));
+        }
+
         // DNS beklenen-değer ağ aralığı (2026-11-18, inceleme): geri yükleme güncellemeyle AYNI kurala uyar — liste ya da kayıt
         // tipi geri dönüyorsa sonuç doğrulanır (ör. tip AAAA'ya dönerken liste IPv4 aralığı taşıyorsa her değer DNS_UNEXPECTED
         // açardı); 400 field=expectedValue, HİÇBİR ŞEY yazılmaz (varlık ayrık).
@@ -12351,6 +12366,9 @@ public class MonitoringController {
     private HeartbeatMonitorRepository heartbeatMonitorRepo;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private HeartbeatEventRepository heartbeatEventRepo;
+    /** Reddedilen sinyal denemeleri (H1 A3) — isteğe bağlı: yoksa liste alanı yok, uç 503. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private HeartbeatRejectionRepository heartbeatRejectionRepo;
     /** Yaşam döngüsü kancaları (vade önbelleğini sil / devamda yeniden kur) — hedefli UPDATE, karar vermez. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.service.heartbeat.HeartbeatLifecycle heartbeatLifecycle;
@@ -12365,7 +12383,7 @@ public class MonitoringController {
     private static final String[] HEARTBEAT_FIELDS = {
             "name", "active", "teamId", "groupName", "tags", "purpose",
             "scheduleMode", "intervalSeconds", "cronExpression", "windowsJson", "blackoutJson", "skipHolidays", "skipDatesJson",
-            "graceSeconds", "maxRuntimeSeconds", "allowedSourcesJson",
+            "graceSeconds", "maxRuntimeSeconds", "minRuntimeSeconds", "allowedSourcesJson",
             "alertLevel", "notifyEmail", "notifyWebhook", "notificationGroupId", "nocNotify", "nocGroupIds", "keyHint" };
 
     /** Alarm türleri (EscalationService sabitleri) — rozet, silme, duraklatma, yeniden anahtarlama. */
@@ -12618,6 +12636,31 @@ public class MonitoringController {
                 m.setMaxRuntimeSeconds(r);
             }
         }
+        // "Çok kısa bitti" eşiği (2026-12-25, varsayılan kapalı = boş): yalnız eşleşen START ile süre bilinince uygulanır.
+        if (dbqHas(body, "min_runtime_seconds")) {
+            Integer r = dbqInt(dbqVal(body, "min_runtime_seconds"));
+            if (r == null) {
+                m.setMinRuntimeSeconds(null);
+            } else if (r < HeartbeatMonitor.MIN_SHORT_RUN_SECONDS || r > HeartbeatMonitor.MAX_SHORT_RUN_SECONDS) {
+                errs.put("min_runtime_seconds", com.sitemonitor.util.Msg.t(
+                        "En kısa çalışma süresi 1 saniye ile 24 saat arasında olmalı (boş = denetlenmez) · İş daha kısa sürede "
+                                + "\"başarılı\" derse sonuç başarısız sayılır · Bu sınırlar içinde bir değer seçin ya da alanı boş bırakın.",
+                        "The minimum run time must be between 1 second and 24 hours (empty = not checked) · If the job reports "
+                                + "success sooner, the result counts as failed · Choose a value within these limits or leave the field empty."));
+            } else {
+                m.setMinRuntimeSeconds(r);
+            }
+        }
+        if ((dbqHas(body, "min_runtime_seconds") || dbqHas(body, "max_runtime_seconds"))
+                && !errs.containsKey("min_runtime_seconds") && !errs.containsKey("max_runtime_seconds")
+                && m.getMinRuntimeSeconds() != null && m.getMaxRuntimeSeconds() != null
+                && m.getMinRuntimeSeconds() >= m.getMaxRuntimeSeconds()) {
+            errs.put("min_runtime_seconds", com.sitemonitor.util.Msg.t(
+                    "En kısa çalışma süresi en uzun çalışma süresinden küçük olmalı · Yoksa her çalışma ya \"çok kısa\" ya "
+                            + "\"süresini aştı\" sayılır · Daha küçük bir değer girin ya da en uzun süreyi artırın.",
+                    "The minimum run time must be shorter than the maximum run time · Otherwise every run would be either "
+                            + "\"too short\" or \"overrun\" · Enter a smaller value or raise the maximum."));
+        }
         if (dbqHas(body, "allowed_sources")) {
             List<String> sources = hbParseSources(dbqVal(body, "allowed_sources"), errs);
             if (sources != null) m.setAllowedSourcesJson(hbSourcesJson(sources));
@@ -12862,6 +12905,7 @@ public class MonitoringController {
         int grace = m.getGraceSeconds() == null ? HeartbeatMonitor.DEFAULT_GRACE_SECONDS : m.getGraceSeconds();
         item.put("grace_seconds", grace);
         item.put("max_runtime_seconds", m.getMaxRuntimeSeconds());
+        item.put("min_runtime_seconds", m.getMinRuntimeSeconds());
         item.put("allowed_sources", hbSourcesList(m.getAllowedSourcesJson()));
         item.put("public_id", m.getPublicId());
         item.put("ping_url", hbPingUrl(m.getPublicId()));
@@ -12974,7 +13018,24 @@ public class MonitoringController {
         r.put("message", e.getMessage());
         r.put("source_ip", e.getSourceIp());
         r.put("user_agent", e.getUserAgent());
+        if (e.getReason() != null) r.put("reason", e.getReason());   // H1 D2: SHORT_RUN (yoksa anahtar YOK — eski satırlar aynı)
         return r;
+    }
+
+    /** Son 1 saatte reddedilen deneme sayısı — ALT SINIR: aynı neden + kaynak dakikada bir kez yazılır (izleme başına, TEK gruplu sorgu); okunamazsa {@code null} = bilinmiyor. */
+    private Map<Long, Long> hbRejectionCounts(long nowMs) {
+        if (heartbeatRejectionRepo == null) return null;
+        try {
+            Map<Long, Long> out = new HashMap<>();
+            for (Object[] row : heartbeatRejectionRepo.countSince(nowMs - 3_600_000L)) {
+                if (row == null || row.length < 2 || row[0] == null || row[1] == null) continue;
+                out.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
+            }
+            return out;
+        } catch (RuntimeException e) {
+            log.debug("[HEARTBEAT] reddedilen deneme sayıları okunamadı: {}", e.getClass().getSimpleName());
+            return null;
+        }
     }
 
     @GetMapping("/heartbeat")
@@ -12992,6 +13053,13 @@ public class MonitoringController {
                 .map(m -> enrichHeartbeat(m, teams, alarms.get(m.getId()), now, holidays))
                 .collect(Collectors.toCollection(ArrayList::new));
         withHeartbeatFlags(session, rows);
+        // H1 A3: son 1 saatteki reddedilen denemeler (alt sınır, dakikada bir kez sayılır) — okunamazsa alan YOK (bilinmiyor ≠ 0)
+        Map<Long, Long> rejected = hbRejectionCounts(now);
+        if (rejected != null) {
+            for (int i = 0; i < rows.size() && i < monitors.size(); i++) {
+                rows.get(i).put("rejections_1h", rejected.getOrDefault(monitors.get(i).getId(), 0L));
+            }
+        }
         Map<String, Object> envelope = new LinkedHashMap<>();
         envelope.put("success", true);
         envelope.put("data", rows);
@@ -13136,6 +13204,7 @@ public class MonitoringController {
         escalationService.resolveOpenAlertsSilently(m.getName(), HB_ALERT_TYPES, "Sistem (izleme silindi)",
                 ownerCtx(m.getId(), m.getTeamId(), null));
         hbEventRepo().deleteByMonitorId(m.getId());   // TOPLU silme (CheckRepositoryBulkDeleteGateTest)
+        if (heartbeatRejectionRepo != null) heartbeatRejectionRepo.deleteByMonitorId(m.getId());   // H1 A3 (yetim kuralı da temizler)
         repo.delete(m);
         auditService.recordAction("MONITOR_DELETE", session, "HEARTBEAT_MONITOR", String.valueOf(m.getId()), m.getName(), null);
         var lifecycleRow = monitorHistory.record(MonitorHistoryService.HEARTBEAT, m.getId(), m.getName(), m.getTeamId(),
@@ -13314,6 +13383,38 @@ public class MonitoringController {
         }
         out.put("warnings", warnings);
         return ok(out);
+    }
+
+    /**
+     * Son reddedilen sinyal denemeleri (H1 A3): var olan bir izlemenin kimliğine anahtarsız / yanlış anahtarlı / adreste anahtarlı /
+     * izin verilmeyen kaynaktan / izleme sınırını aşan istekler. En yeni 20 satır, en yeni önce.
+     * Okuma kapısı = geçmişinki (görünmeyen izleme 404). {@code source_ip} / {@code user_agent} kimlik izidir ({@link IdentityMask}).
+     */
+    @GetMapping("/heartbeat/{id}/rejections")
+    public ResponseEntity<Map<String, Object>> heartbeatRejections(@PathVariable Long id, HttpSession session) {
+        permissionService.require(session, "monitoring.read", "view");
+        HeartbeatMonitor mon = hbRepo().findById(id).orElse(null);
+        if (mon == null) return hbNotFound();
+        ResponseEntity<Map<String, Object>> hiddenResp = hiddenMonitor(session, mon.getTeamId());
+        if (hiddenResp != null) return hiddenResp;
+        if (heartbeatRejectionRepo == null) throw hbUnavailable();
+        boolean identityVisible = IdentityMask.visibleTo(session);
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (HeartbeatRejection r : heartbeatRejectionRepo.findTop20ByMonitorIdOrderByIdDesc(id)) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", r.getId());
+            row.put("at", r.getRejectedAt());
+            row.put("reason", r.getReason());
+            row.put("signal", r.getSignal());
+            row.put("source_ip", r.getSourceIp());
+            row.put("user_agent", r.getUserAgent());
+            items.add(row);
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("items", items);
+        data.put("keep", com.sitemonitor.service.heartbeat.HeartbeatRejectionRecorder.KEEP);
+        data.put("reasons", com.sitemonitor.service.heartbeat.HeartbeatRejectionRecorder.REASONS);
+        return ResponseEntity.ok(IdentityMask.apply(Map.of("success", true, "data", data), identityVisible, null));
     }
 
     /** Kontrol geçmişi zarfı (ortak); {@code only=problem} = FAIL / MISSED / OVERRUN ya da geç gelen başarı. */
