@@ -85,6 +85,7 @@ public final class DbPasswordExpiryMail {
             case "POSTGRESQL" -> "PostgreSQL";
             case "MSSQL" -> "Microsoft SQL Server";
             case "ORACLE" -> "Oracle";
+            case "MYSQL" -> "MySQL / MariaDB";
             default -> type;
         };
     }

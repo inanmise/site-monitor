@@ -14,6 +14,7 @@ const TYPE_INK = {
   POSTGRESQL: 'border-sky-500/40 text-sky-800 dark:text-sky-200',
   MSSQL: 'border-violet-500/40 text-violet-800 dark:text-violet-200',
   ORACLE: 'border-indigo-500/40 text-indigo-800 dark:text-indigo-200',
+  MYSQL: 'border-cyan-500/40 text-cyan-800 dark:text-cyan-200',
 }
 
 /** DB türü rozeti — simge + türün adı (TR/EN); bilinmeyen tür nötr "?". Test kancası `data-slot="dbq-type"` + `data-type`. */

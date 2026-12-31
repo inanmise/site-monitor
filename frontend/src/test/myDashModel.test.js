@@ -119,19 +119,19 @@ describe('ızgara + TV sayfaları', () => {
   describe('TV ayarı', () => {
     beforeEach(() => { localStorage.clear() })
     it('geçersiz değer varsayılana düşer; yazılan okunur', () => {
-      expect(readTvSettings()).toEqual({ interval: 30, panels: 'stat', density: 'compact' })
+      expect(readTvSettings()).toEqual({ interval: 30, panels: 'stat', density: 'compact', sound: false })
       localStorage.setItem('sm.mydash.tv', '{"interval": 7}')
-      expect(readTvSettings()).toEqual({ interval: 30, panels: 'stat', density: 'compact' })
+      expect(readTvSettings()).toEqual({ interval: 30, panels: 'stat', density: 'compact', sound: false })
       writeTvSettings({ interval: 60 })
-      expect(readTvSettings()).toEqual({ interval: 60, panels: 'stat', density: 'compact' })
+      expect(readTvSettings()).toEqual({ interval: 60, panels: 'stat', density: 'compact', sound: false })
       localStorage.setItem('sm.mydash.tv', 'bozuk')
-      expect(readTvSettings()).toEqual({ interval: 30, panels: 'stat', density: 'compact' })
+      expect(readTvSettings()).toEqual({ interval: 30, panels: 'stat', density: 'compact', sound: false })
     })
     it('2026-10-13: renkli paneller TV\'de varsayılan; kapatılınca hatırlanır; bilinmeyen değer varsayılana düşer', () => {
       writeTvSettings({ interval: 15, panels: 'detail' })
-      expect(readTvSettings()).toEqual({ interval: 15, panels: 'detail', density: 'compact' })
+      expect(readTvSettings()).toEqual({ interval: 15, panels: 'detail', density: 'compact', sound: false })
       localStorage.setItem('sm.mydash.tv', '{"interval": 15, "panels": "neon"}')
-      expect(readTvSettings()).toEqual({ interval: 15, panels: 'stat', density: 'compact' })
+      expect(readTvSettings()).toEqual({ interval: 15, panels: 'stat', density: 'compact', sound: false })
       // 2026-10-13: yoğunluk hatırlanır; bilinmeyen değer varsayılana (Sık) düşer
       writeTvSettings({ interval: 15, panels: 'stat', density: 'dense' })
       expect(readTvSettings().density).toBe('dense')

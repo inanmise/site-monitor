@@ -110,10 +110,16 @@ const PB_RESPONSES = {
 let saved = []
 let seriesCalls = []
 let weeklyListCalls = 0
-async function mock(page, { dashboard = null, noc = false, favorites = null, pb = false, teamBoards = null } = {}) {
+let alertsExtra = []
+let alertsCalls = 0
+let mailPuts = []
+async function mock(page, { dashboard = null, noc = false, favorites = null, pb = false, teamBoards = null, tvAlarms = false, mail = null } = {}) {
   saved = []
   seriesCalls = []
   weeklyListCalls = 0
+  alertsExtra = []
+  alertsCalls = 0
+  mailPuts = []
   await page.addInitScript(() => {
     try { localStorage.setItem('sm.tour', JSON.stringify({ status: 'dismissed', version: 99 })) } catch { /* yoksay */ }
   })
@@ -158,9 +164,19 @@ async function mock(page, { dashboard = null, noc = false, favorites = null, pb 
     } else if (p === '/api/me/open-alerts') {
       const team = new URL(req.url()).searchParams.get('team')
       if (team) seriesCalls.push(`alerts:${team}`)
-      body = { success: true, data: { ...(team ? { scope_teams: team.split(',').map(Number), scope_dropped: 0 } : {}), total: 3, oldest_open_at: '2026-10-11T05:00:00', oldest_severe_at: '2026-10-11T07:00:00', tabs: { http: { count: 3, unacked: 2, levels: { critical: 1, high: 1, warning: 1, other: 0 }, items: [
+      alertsCalls += 1
+      const extra = tvAlarms ? alertsExtra : []
+      body = { success: true, data: { ...(team ? { scope_teams: team.split(',').map(Number), scope_dropped: 0 } : {}), ...(tvAlarms ? { visible: true } : {}), total: 3 + extra.length, oldest_open_at: '2026-10-11T05:00:00', oldest_severe_at: '2026-10-11T07:00:00', tabs: { http: { count: 3 + extra.length, unacked: 2 + extra.length, levels: { critical: 1 + extra.length, high: 1, warning: 1, other: 0 }, items: [
+        ...extra,
         { id: 7, domain: 'odeme-servisleri-uzun-alan-adi.kurumsal.example.com', alert_type: 'HTTP_DOWN', alert_level: 'CRITICAL', created_at: '2026-10-11T08:00:00', team_name: LONG_TEAM },
         { id: 8, domain: 'kart.example.com', alert_type: 'PING_DOWN', alert_level: 'HIGH', created_at: '2026-10-11T07:00:00', team_name: 'Kartlar' }] } } } }
+    } else if (mail && p === '/api/me/mydash-mail') {
+      if (req.method() === 'PUT') {
+        const b = JSON.parse(req.postData() || '{}')
+        mailPuts.push(b)
+        const { version, ...applied } = b
+        body = { success: true, data: { ...mail, ...applied, version: (version || 0) + 1 } }
+      } else body = { success: true, data: mail }
     } else if (p === '/api/monitoring/overview') {
       body = { success: true, data: { totals: { active: 120, down: 3, stale: 2, unknown: 1, success_rate_window: 98.4 },
         types: [{ type: 'http', total: 60, active: 60, down: 2, stale: 0 }, { type: 'ping', total: 40, active: 40, down: 1, stale: 2 },
@@ -1294,3 +1310,109 @@ test.describe('Panom birden çok pano — TV 1920×1080', () => {
     await expect.poll(boardOf).toBe('main')
   })
 })
+
+// ── P-D: TV yeni kritik alarm şeridi, anlık görüntü menüsü ve sabah özeti (2026-12-25) ──
+const TV_NEW_DOMAIN = 'kurumsal-internet-subesi-odeme-onay-servisi-uzun-alan-adi.dijital-kanallar.example.com'
+
+test.describe('Panom TV — yeni kritik alarm şeridi 1920×1080', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } })
+  test('açılıştaki alarmlar uyarmaz; sonradan gelen kritik alarm şeritte görünür, kapatılır', async ({ page }) => {
+    test.setTimeout(120_000)
+    await mock(page, { dashboard: PA_DASHBOARD, tvAlarms: true })
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem('sm.mydash.tv', JSON.stringify({ interval: 0, panels: 'stat', density: 'compact', sound: false }))
+        localStorage.setItem('sm.storage.owner', 'demo')
+      } catch { /* yok */ }
+    })
+    await page.goto('/?tab=mydash&md_tv=1')
+    const tv = page.locator('[data-slot="mydash-tv"]')
+    await expect(tv.locator('[data-slot="mydash-widget"][data-type="activity"]')).toBeVisible({ timeout: 20_000 })
+    // İlk yanıt taban çizgisidir: o andaki kritik / yüksek alarmlar şeride girmez
+    await expect.poll(() => alertsCalls, { timeout: 20_000 }).toBeGreaterThan(0)
+    await page.waitForTimeout(1500)
+    await expect(tv.locator('[data-slot="mydash-tv-alarms"]')).toHaveCount(0)
+    alertsExtra = [{ id: 99, domain: TV_NEW_DOMAIN, alert_type: 'HTTP_DOWN', alert_level: 'CRITICAL', created_at: '2026-12-25T09:00:00', team_name: LONG_TEAM }]
+    const before = alertsCalls
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('sm:alerts-changed')))
+    await expect.poll(() => alertsCalls, { timeout: 10_000 }).toBeGreaterThan(before)
+    const strip = tv.locator('[data-slot="mydash-tv-alarms"]')
+    await expect(strip).toBeVisible({ timeout: 10_000 })
+    await expect(strip).toHaveAttribute('data-count', '1')
+    const row = strip.locator('[data-slot="mydash-tv-alarm"][data-id="99"]')
+    await expect(row).toHaveAttribute('data-level', 'CRITICAL')
+    await expect(row.locator('[data-slot="mydash-tv-alarm-text"]')).toContainText(TV_NEW_DOMAIN)
+    // Eski alarmlar (7, 8) şeride girmedi
+    await expect(strip.locator('[data-slot="mydash-tv-alarm"]')).toHaveCount(1)
+    const box = await strip.boundingBox()
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(1920 + 1)
+    expect(await page.evaluate(clipped, '[data-slot="mydash-tv"]'), 'kırpılan metin').toEqual([])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1)
+    await page.screenshot({ path: 'test-results/mydash-tv-alarm-1080.png' })
+    await row.locator('[data-slot="mydash-tv-alarm-dismiss"]').click()
+    await expect(tv.locator('[data-slot="mydash-tv-alarms"]')).toHaveCount(0)
+    // Kapatılan alarm sonraki yoklamada geri gelmez
+    const again = alertsCalls
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('sm:alerts-changed')))
+    await expect.poll(() => alertsCalls, { timeout: 10_000 }).toBeGreaterThan(again)
+    await page.waitForTimeout(800)
+    await expect(tv.locator('[data-slot="mydash-tv-alarms"]')).toHaveCount(0)
+  })
+})
+
+const MAIL_VIEW_A = 'Kart ödeme servisleri — açık kritik alarmlar (gece vardiyası, Bireysel / Kurumsal Kanallar)'
+const MAIL_VIEW_B = 'Üretim ortamı — gecikmiş ve sorunlu HTTP izlemeleri (dış erişim, Dijital Kanallar)'
+const MAIL_DATA = {
+  enabled: false, time: '08:00', weekdays_only: true, dashboard_id: 'main', saved_views: [{ list: 'alerthistory', name: MAIL_VIEW_A }],
+  version: 2, updated_at: '2026-12-24T07:00:00', service_enabled: true, time_zone: 'Europe/Istanbul', has_email: true,
+  last: { day: '2026-12-24', status: 'SENT', reason: null, at: '2026-12-24T05:00:12' }, next_send: '2026-12-28T05:00:00Z',
+  prefs_unreadable: false,
+  dashboards: [{ id: 'main', name: 'Operasyon ana ekranı' }, { id: 'gece', name: PA_EXTRA_NAME }],
+  views: [{ list: 'alerthistory', name: MAIL_VIEW_A }, { list: 'monitoring', name: MAIL_VIEW_B }],
+  limits: { max_views: 5, send_window_hours: 3 },
+}
+
+for (const vp of VIEWPORTS) {
+  test.describe(`Panom anlık görüntü ve sabah özeti — ${vp.name} ${vp.width}`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch })
+
+    test('menüde PDF / PNG ve sabah özeti; pencere sığar; yalnız değişen alan gönderilir', async ({ page }) => {
+      test.setTimeout(120_000)
+      await mock(page, { dashboard: PA_DASHBOARD, mail: MAIL_DATA })
+      await page.goto('/?tab=mydash')
+      const root = page.locator('[data-slot="mydash-page"]')
+      await expect(root.locator('[data-slot="mydash-widget"][data-type="activity"]')).toBeVisible({ timeout: 20_000 })
+      await root.locator('[data-slot="mydash-boards-menu"]').click()
+      const menu = page.locator('[data-slot="mydash-boards-menu-content"]')
+      await expect(menu.locator('[data-action="board-snapshot-pdf"]')).toBeVisible()
+      await expect(menu.locator('[data-action="board-snapshot-png"]')).toBeVisible()
+      await expect(menu.locator('[data-action="board-mail"]')).toBeVisible()
+      if (vp.touch) {
+        const small = await menu.locator('[role="menuitem"]').evaluateAll((els) => els.filter((e) => e.offsetHeight < 39.5).map((e) => e.textContent.trim()))
+        expect(small, 'küçük menü öğesi').toEqual([])
+      }
+      await menu.locator('[data-action="board-mail"]').click()
+      const dlg = page.locator('[data-slot="mydash-mail"]')
+      await expect(dlg).toHaveAttribute('data-state', 'ok', { timeout: 10_000 })
+      await expect(page).toHaveURL(/md_mail=1/)
+      await expect(dlg.locator('[data-slot="mydash-mail-view"]')).toHaveCount(2)
+      await expect(dlg).toContainText(MAIL_VIEW_A)
+      const dialog = page.getByRole('dialog')
+      const box = await dialog.boundingBox()
+      expect(box.x).toBeGreaterThanOrEqual(-1)
+      expect(box.x + box.width).toBeLessThanOrEqual(vp.width + 1)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'yatay taşma').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[role="dialog"]'), 'kırpılan metin').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[role="dialog"]'), 'küçük dokunma hedefi').toEqual([])
+      await page.screenshot({ path: `test-results/mydash-mail-${vp.width}.png` })
+      await dlg.locator('[data-slot="mydash-mail-enabled"]').click()
+      // Kaydet düğmesi pencerenin alt çubuğunda (gövde dışında)
+      await dialog.locator('[data-slot="mydash-mail-save"]').click()
+      await expect.poll(() => mailPuts.length).toBe(1)
+      expect(mailPuts[0]).toEqual({ enabled: true, version: 2 })
+      await expect(dlg).toHaveCount(0)
+      await expect(page).not.toHaveURL(/md_mail=1/)
+    })
+  })
+}

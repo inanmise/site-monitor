@@ -446,6 +446,7 @@ public final class AuditEventCatalog {
             "USER_AD_SYNC_ABORT",         // gece AD eşitlemesi eşik aşıldığı için durdu — hiçbir hesap değişmedi (sistem; Y2)
             "USER_AD_SYNC_RUN",           // yönetici gece AD eşitlemesini elle başlattı (Y2)
             "USER_ONCALL_REMINDER_SAVE",  // kişisel nöbet başlangıç hatırlatması tercihi (İ3 §12, 2026-12-03)
+            "USER_MYDASH_MAIL_SAVE",      // Kişisel Panom sabah özeti aboneliği (P-D, 2026-12-25)
             "USER_FIELD_UNLOCK",          // global yönetici: LDAP alan kilidini kaldır (2026-09-30)
             "USER_LDAP_RESYNC",           // yönetici: kullanıcıyı AD'den yeniden eşitle (2026-09-26)
             "USER_PROVISION_FROM_AD",     // yönetici: AD'den kullanıcı çek (giriş olmadan ekle, 2026-11-11)

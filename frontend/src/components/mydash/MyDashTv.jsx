@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, Expand, LayoutGrid, Minimize, Palette, Pause, Play, RotateCcw, TriangleAlert, X } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Expand, LayoutGrid, Minimize, Palette, Pause, Play, RotateCcw, TriangleAlert, Volume2, VolumeX, X } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import { setTvModeActive } from '../../utils/tvMode.js'
 import { Button } from '@/components/shadcn/button'
@@ -14,6 +14,8 @@ import { TV_DENSITIES, TV_GAP, cellSize, layoutTv } from './tvLayout.js'
 import { WIDGETS } from './widgets.jsx'
 import { DashPollContext, DashRangeContext } from './dashContext.js'
 import { nextBoardId, readTvBoards, tvBoardSequence, writeTvBoards } from './dashboardsModel.js'
+import { TvAlarmStripLive } from './TvAlarmStrip.jsx'
+import { closeSound, soundReady, soundSupported, unlockSound } from './tvSound.js'
 
 const CONTROLS_HIDE_MS = 4000
 const PAD = 48   // ana alanın iç boşluğu (ölçüm yokken tahmin)
@@ -161,6 +163,10 @@ export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = fa
   const pollCtx = useContext(DashPollContext)
   const [vw, vh] = useViewport()
   const [settings, setSettings] = useState(readTvSettings)
+  // Yeni kritik alarm şeridi + ses (P-D): yoklamayı şeridin kendisi okur (bu sayfa her yenilemede çizilmez); ses yalnız bir tıklamayla açılır
+  const [soundOn, setSoundOn] = useState(soundReady)
+  const soundAvailable = soundSupported()
+  useEffect(() => () => closeSound(), [])
   const mainRef = useRef(null)
   const area = useAvailableArea(mainRef, vw, vh)
   const hasBoards = Array.isArray(boards) && boards.length > 0
@@ -345,6 +351,14 @@ export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = fa
     writeTvSettings(next)
     setSlide(0)
   }
+  // Ses (P-D): açma düğmesi bir kullanıcı hareketidir — ses bağlamı burada açılır; tarayıcı açmazsa şerit bir kez sorar
+  const setSound = async (on) => {
+    const next = { ...settings, sound: !!on }
+    setSettings(next)
+    writeTvSettings(next)
+    if (on) setSoundOn(await unlockSound())
+  }
+  const unlock = async () => { setSoundOn(await unlockSound()) }
   // Panolar arası dönüş (P-A): "yalnız bu pano" ya da "seçili panolar arasında dön" — bu tarayıcıda hatırlanır
   const allBoardIds = boardList.map((b) => b.id)
   const setBoardMode = (mode) => {
@@ -456,6 +470,10 @@ export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = fa
             aria-label={t('mydash.tv.panelsTitle')} title={t('mydash.tv.panelsTitle')} data-slot="mydash-tv-panels">
             <Palette aria-hidden="true" /><span>{t('mydash.tv.panels')}</span>
           </Toggle>
+          <Toggle variant="outline" pressed={!!settings.sound} onPressedChange={setSound} className={cn(btn, 'gap-1.5 px-3')}
+            aria-label={t('mydash.tv.sound.title')} title={t('mydash.tv.sound.title')} data-slot="mydash-tv-sound">
+            {settings.sound ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}<span>{t('mydash.tv.sound')}</span>
+          </Toggle>
           <Button type="button" variant="outline" className={btn} onClick={toggleFullscreen} data-slot="mydash-tv-fullscreen">
             {fullscreen ? <Minimize aria-hidden="true" /> : <Expand aria-hidden="true" />}
             <span>{fullscreen ? t('mydash.tv.exitFullscreen') : t('mydash.tv.fullscreen')}</span>
@@ -482,6 +500,8 @@ export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = fa
           )}
         </div>
       )}
+
+      <TvAlarmStripLive sound={!!settings.sound} soundUnlocked={soundOn} soundAvailable={soundAvailable} onUnlock={unlock} />
 
       <DashRangeContext.Provider value={hasBoards ? (activeBoard.range ?? null) : rangeCtx}>
       <DashPollContext.Provider value={hasBoards ? (activeBoard.pollMs ?? null) : pollCtx}>

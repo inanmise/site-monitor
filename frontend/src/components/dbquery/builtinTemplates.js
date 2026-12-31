@@ -17,7 +17,7 @@ import SQL from './builtinTemplatesSql.json'
 
 export const BUILTIN_KEYS = Object.freeze(['recent_problems', 'stuck_queue', 'freshness', 'daily_job'])
 export const DBA_KEYS = Object.freeze(['replica_lag', 'blocked_sessions', 'long_transactions', 'database_size', 'failed_jobs'])
-const DB = ['POSTGRESQL', 'MSSQL', 'ORACLE']
+const DB = ['POSTGRESQL', 'MSSQL', 'ORACLE', 'MYSQL']
 
 /** DBA şablonlarının önerilen çalışma aralığı (saniye). */
 const DBA_INTERVAL = { replica_lag: 300, blocked_sessions: 300, long_transactions: 300, database_size: 3600, failed_jobs: 900 }
@@ -36,8 +36,8 @@ function rulesOf(key, t, type) {
     case 'daily_job': return [value('completed_count', null, 1, 'LT')]
     case 'replica_lag': {
       const lag = [value('replica_lag_seconds', 30, 300)]
-      // Oracle Data Guard görünümü tek satır döner (yedekte çalışır) — "bağlı yedek yok" kuralı yalnız birincilde
-      if (type === 'ORACLE') return lag
+      // Oracle Data Guard görünümü ve MySQL kopya sorgusu tek satır döner (yedekte / kopyada çalışır) — "bağlı yedek yok" kuralı yalnız birincilde
+      if (type === 'ORACLE' || type === 'MYSQL') return lag
       return [...lag, { ...value('replica_count', null, 1, 'LT'), id: 'r-b-replica_lag-count', label: t('dbq.btpl.replica_lag.rule2') }]
     }
     case 'blocked_sessions': return [value('blocked_sessions', 2, 10)]

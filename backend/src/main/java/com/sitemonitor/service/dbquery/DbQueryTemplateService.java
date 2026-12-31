@@ -146,8 +146,8 @@ public class DbQueryTemplateService {
         if (body.containsKey("db_type")) {
             String raw = trimOrNull(body.get("db_type"));
             DbType type = DbType.parse(raw);
-            if (raw != null && type == null) errs.put("db_type", Msg.t("Veritabanı türü Oracle, MSSQL ya da PostgreSQL olmalı.",
-                    "The database type must be Oracle, MSSQL or PostgreSQL."));
+            if (raw != null && type == null) errs.put("db_type", Msg.t("Veritabanı türü Oracle, MSSQL, PostgreSQL ya da MySQL / MariaDB olmalı.",
+                    "The database type must be Oracle, MSSQL, PostgreSQL or MySQL / MariaDB."));
             t.setDbType(type == null ? null : type.name());
         }
         if (body.containsKey("description")) t.setDescription(trimOrNull(body.get("description")));

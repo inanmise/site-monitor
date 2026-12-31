@@ -1,9 +1,149 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-25T23:08:57Z",
+  "generatedAt": "2026-12-31T05:39:20Z",
   "repo": "inanmise/site-monitor",
-  "count": 952,
+  "count": 955,
   "releases": [
+    {
+      "version": "20.283.1",
+      "tag": "v20.283.1",
+      "releasedAt": "2026-12-31T05:39:13Z",
+      "commit": "0390a31b37c8f642d0c11ae32d079270e07d3cef",
+      "prevVersion": "20.283.0",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 4
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "probe",
+          "breaking": false,
+          "sha": "940eee83",
+          "subject": "kesilmiş iş parçacığı süreç başlatmaz + bağımlılık güncellemeleri"
+        },
+        {
+          "type": "build",
+          "scope": "deps",
+          "breaking": false,
+          "sha": "4e203a7a",
+          "subject": "Bump the npm-minor-patch group in /frontend with 6 updates"
+        },
+        {
+          "type": "build",
+          "scope": "deps",
+          "breaking": false,
+          "sha": "25304df9",
+          "subject": "Bump docker/setup-buildx-action from 4.3.0 to 4.4.1"
+        },
+        {
+          "type": "build",
+          "scope": "deps",
+          "breaking": false,
+          "sha": "2a9493c3",
+          "subject": "Bump softprops/action-gh-release from 3.0.5 to 3.1.0"
+        },
+        {
+          "type": "build",
+          "scope": "deps",
+          "breaking": false,
+          "sha": "10827aed",
+          "subject": "Bump node from 26.15.0-alpine3.24 to 26.15.1-alpine3.24"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
+    {
+      "version": "20.283.0",
+      "tag": "v20.283.0",
+      "releasedAt": "2026-12-31T05:03:20Z",
+      "commit": "a5c36c537b36351dda0dcd061863c37cf40c3ec9",
+      "prevVersion": "20.282.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 2,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "panom",
+          "breaking": false,
+          "sha": "fa24c78c",
+          "subject": "TV alarm şeridi kendi yoklamasını tutar; posta ayarı kaydında meşgul bayrağı finally'de"
+        },
+        {
+          "type": "fix",
+          "scope": "panom",
+          "breaking": false,
+          "sha": "5b96eaa3",
+          "subject": "sabah özeti inceleme düzeltmeleri — kuyruk sonucu günlükten, bayat iz tekrarlanmaz, bakım bekler, pasif tek iz"
+        },
+        {
+          "type": "feat",
+          "scope": "panom",
+          "breaking": false,
+          "sha": "79884d6c",
+          "subject": "sabah özeti e-posta aboneliği"
+        },
+        {
+          "type": "feat",
+          "scope": "panom",
+          "breaking": false,
+          "sha": "59e48db3",
+          "subject": "TV yeni kritik alarm şeridi + ses, pano PDF/PNG anlık görüntüsü"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
+    {
+      "version": "20.282.0",
+      "tag": "v20.282.0",
+      "releasedAt": "2026-12-31T00:44:04Z",
+      "commit": "2ba4fb6106cff4fca5b0acc818b8b89b522dab80",
+      "prevVersion": "20.281.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "test",
+          "scope": "dbquery",
+          "breaking": false,
+          "sha": "e46fd67d",
+          "subject": "sql-fix bilinmeyen tür örneği db2 (mysql artık geçerli tür)"
+        },
+        {
+          "type": "feat",
+          "scope": "dbquery",
+          "breaking": false,
+          "sha": "d83caade",
+          "subject": "MySQL / MariaDB dördüncü veritabanı türü"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.281.0",
       "tag": "v20.281.0",

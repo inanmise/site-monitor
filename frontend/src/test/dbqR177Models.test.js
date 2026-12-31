@@ -296,9 +296,9 @@ describe('grafik eşik çizgileri (2.D)', () => {
 })
 
 describe('yerleşik başlangıç şablonları (2.C)', () => {
-  it('4 şablon × 3 tür; kurallar geçerli; SQL Server\'da her FROM / JOIN satırında NOLOCK; kimlik yerleşik', () => {
+  it('4 şablon × 4 tür; kurallar geçerli; SQL Server\'da her FROM / JOIN satırında NOLOCK; kimlik yerleşik', () => {
     expect(BUILTIN_KEYS).toEqual(['recent_problems', 'stuck_queue', 'freshness', 'daily_job'])
-    for (const type of ['POSTGRESQL', 'MSSQL', 'ORACLE']) {
+    for (const type of ['POSTGRESQL', 'MSSQL', 'ORACLE', 'MYSQL']) {
       const list = builtinTemplates(tTR, type)
       expect(list).toHaveLength(4)
       for (const tpl of list) {
@@ -323,7 +323,7 @@ describe('yerleşik başlangıç şablonları (2.C)', () => {
 
   it('hazır DBA şablonları (dbq2 B5) aynı kapıdan geçer: yalnız SELECT, MSSQL NOLOCK, geçerli kural, yetki yazılı', async () => {
     const { dbaTemplates } = await import('../components/dbquery/builtinTemplates.js')
-    for (const type of ['POSTGRESQL', 'MSSQL', 'ORACLE']) {
+    for (const type of ['POSTGRESQL', 'MSSQL', 'ORACLE', 'MYSQL']) {
       for (const tpl of dbaTemplates(tTR, type)) {
         expect(tpl.sql_text).toMatch(/^SELECT /)
         expect(tpl.sql_text).not.toMatch(/\b(INSERT|UPDATE|DELETE|DROP|EXEC)\b/i)
