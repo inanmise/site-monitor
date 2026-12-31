@@ -121,6 +121,7 @@ final class EmailSamples {
         alertForward();
         oncallWeekly();
         oncallStartReminder();
+        mydashSummary();
         oncallRoutine();
         reminderModule();
         intermediateExpiry();
@@ -343,6 +344,38 @@ final class EmailSamples {
                 tr.html(), tr.text(), "ok");
         var en = com.sitemonitor.service.mail.OnCallStartReminderMail.build(info, true);
         add("reminder-oncall-start-en", "reminder", com.sitemonitor.service.mail.OnCallStartReminderMail.subject(info, true),
+                en.html(), en.text(), "ok");
+    }
+
+    // ── Kişisel Panom sabah özeti (P-D, 2026-12-25) ─────────────────────────
+
+    /** Alarm + izleme + sertifika blokları, kısmi izleme okuması, kayıtlı görünüm + eksik görünüm (TR + EN). */
+    private void mydashSummary() {
+        String team = "Dijital Kanallar Mobil Bankacılık Uygulama Geliştirme (" + TR + ")";
+        var alerts = com.sitemonitor.service.mydash.MydashSummary.Block.ok(new com.sitemonitor.service.mydash.MydashSummary.AlertsData(
+                7, 1, 2, 4, 5, List.of(
+                new com.sitemonitor.service.mydash.MydashSummary.AlertRow("http", "odeme-gecidi.bankacilik-hizmetleri.example.com.tr",
+                        "CRITICAL", "2026-12-25T03:10:00", false),
+                new com.sitemonitor.service.mydash.MydashSummary.AlertRow("ping", "10.20.30.40", "HIGH", "2026-12-24T21:45:00", true))));
+        var monitors = com.sitemonitor.service.mydash.MydashSummary.Block.ok(new com.sitemonitor.service.mydash.MydashSummary.MonitorsData(
+                184, 2, 1, 3, 99.4, List.of(
+                new com.sitemonitor.service.mydash.MydashSummary.MonitorRow("http", "Mobil şube giriş sayfası (" + TR + ")", "down", team),
+                new com.sitemonitor.service.mydash.MydashSummary.MonitorRow("dns", "musteri-portali.example.com", "stale", team)), true));
+        var certs = com.sitemonitor.service.mydash.MydashSummary.Block.ok(new com.sitemonitor.service.mydash.MydashSummary.CertsData(
+                96, 1, 2, 5, 0, List.of(
+                new com.sitemonitor.service.mydash.MydashSummary.CertRow("eski-portal.example.com", -2, team),
+                new com.sitemonitor.service.mydash.MydashSummary.CertRow("odeme.example.com", 6, team))));
+        var summary = new com.sitemonitor.service.mydash.MydashSummary("Sabah panosu", false, alerts, monitors, certs, 2,
+                List.of(new com.sitemonitor.service.mydash.MydashSummary.ViewLink("http", "Kritik ödeme siteleri",
+                        BASE + "/?tab=http&stat=down")), 1);
+        var info = new com.sitemonitor.service.mail.MydashSummaryMail.Info(summary,
+                "Ayşegül Nur Karaosmanoğlu-Yıldırımtekin (Teknoloji Servis Yönetimi Bölüm Başkanı)",
+                java.time.LocalDate.of(2026, 12, 25), BASE);
+        var tr = com.sitemonitor.service.mail.MydashSummaryMail.build(info, false);
+        add("mydash-summary", "reminder", com.sitemonitor.service.mail.MydashSummaryMail.subject(info.day(), false),
+                tr.html(), tr.text(), "ok");
+        var en = com.sitemonitor.service.mail.MydashSummaryMail.build(info, true);
+        add("mydash-summary-en", "reminder", com.sitemonitor.service.mail.MydashSummaryMail.subject(info.day(), true),
                 en.html(), en.text(), "ok");
     }
 

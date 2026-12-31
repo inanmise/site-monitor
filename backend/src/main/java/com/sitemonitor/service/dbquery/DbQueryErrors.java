@@ -24,7 +24,8 @@ import java.util.Set;
  *
  * <p>Sınıflandırma neden zincirinin TAMAMINA bakar ({@link CauseChain#MAX_DEPTH} halka) ve en güçlü sinyali seçer:
  * DNS / engel &gt; zaman aşımı &gt; kimlik &gt; bağlantı &gt; SQL &gt; sürücü. SQLState sınıfları ve sürücüye özgü hata kodları
- * (MSSQL 18456 oturum açma, 1222 kilit zaman aşımı; Oracle ORA-01017, ORA-01013, ORA-125xx) birlikte kullanılır.
+ * (MSSQL 18456 oturum açma, 1222 kilit zaman aşımı; Oracle ORA-01017, ORA-01013, ORA-125xx; MySQL / MariaDB 1045 /
+ * 1044 / 1130 oturum, 3024 / 1969 / 1317 / 1205 zaman aşımı) birlikte kullanılır.
  */
 final class DbQueryErrors {
 
@@ -80,20 +81,46 @@ final class DbQueryErrors {
         // Satıcı kodları türe göre yorumlanır (Oracle ince sürücüsü düz java.sql.SQLException fırlatabilir)
         boolean mssql = type == DbType.MSSQL || cls.contains("sqlserver");
         boolean oracle = type == DbType.ORACLE || cls.contains("oracle");
+        boolean mysql = type == DbType.MYSQL || cls.contains("mariadb");
         if (state.equals("57014") || state.equals("HY008") || state.equals("HYT00") || state.equals("HYT01")
                 || state.equals("55P03")) return new String[] {DB_TIMEOUT, "4"};
         if (mssql && (vendor == 1222)) return new String[] {DB_TIMEOUT, "4"};
         if (oracle && (vendor == 1013 || vendor == 30006 || vendor == 51)) return new String[] {DB_TIMEOUT, "4"};
+        if (mysql && MYSQL_TIMEOUT_ERRORS.contains(vendor)) return new String[] {DB_TIMEOUT, "4"};
         if (state.startsWith("28")) return new String[] {DB_AUTH, "3"};
         if (mssql && (vendor == 18456 || vendor == 18452 || vendor == 18486 || vendor == 18487 || vendor == 18488
                 || vendor == 4060)) return new String[] {DB_AUTH, "3"};
         if (oracle && (vendor == 1017 || vendor == 28000 || vendor == 28001 || vendor == 1005 || vendor == 1045))
             return new String[] {DB_AUTH, "3"};
+        if (mysql && (MYSQL_AUTH_ERRORS.contains(vendor) || rsaKeyMissing(se))) return new String[] {DB_AUTH, "3"};
         if (state.startsWith("08")) return new String[] {DB_UNREACHABLE, "2"};
         if (oracle && (vendor == 17002 || vendor == 17410 || vendor == 12170 || (vendor >= 12500 && vendor <= 12599)))
             return new String[] {DB_UNREACHABLE, "2"};
         if (!state.isEmpty() && !state.startsWith("08")) return new String[] {DB_SQL_ERROR, "1"};
         return null;
+    }
+
+    /**
+     * MySQL / MariaDB zaman aşımı numaraları: 3024 (MySQL {@code max_execution_time}), 1969 (MariaDB
+     * {@code max_statement_time}), 1317 (sorgu kesildi — JDBC zaman aşımı {@code KILL QUERY}), 1205 (kilit bekleme),
+     * 3572 (NOWAIT kilit).
+     */
+    static final Set<Integer> MYSQL_TIMEOUT_ERRORS = Set.of(3024, 1969, 1317, 1205, 3572);
+
+    /**
+     * MySQL / MariaDB oturum / yetki numaraları (bağlanırken): 1045 parola, 1044 veritabanına erişim yok, 1698 kimlik
+     * doğrulanamadı, 1130 sunucudan bağlanmaya izin yok, 1129 sunucu bu istemciyi engelledi, 1820 parola sıfırlanmalı,
+     * 1862 parolanın süresi doldu, 1251 doğrulama eklentisi desteklenmiyor / {@code restrictedAuth} dışında (08004).
+     */
+    static final Set<Integer> MYSQL_AUTH_ERRORS = Set.of(1045, 1044, 1698, 1130, 1129, 1820, 1862, 1251);
+
+    /**
+     * MySQL 8 {@code caching_sha2_password} şifresiz bağlantıda sunucunun RSA anahtarını ister; sürücü onu bilerek ÇEKMEZ
+     * ({@code allowPublicKeyRetrieval=false}) — çözüm TLS. Sürücü bunu {@code S1009} ile bildirir: oturum sorunu sayılır.
+     */
+    private static boolean rsaKeyMissing(SQLException se) {
+        String m = se.getMessage();
+        return m != null && m.length() < 2_000 && m.contains("RSA public key");
     }
 
     /** Hata metni: SQL istisnasının kendi iletisi (yoksa sınıf adı); boşluklar sadeleşir. Maskelenmez — {@link #mask}. */
@@ -206,12 +233,19 @@ final class DbQueryErrors {
             1850, 1851, 1852, 1853, 1857, 1858, 1861, 1862, 1864, 1866, 1878, 1882, 1898, 1438, 6502, 12899, 31011,
             40441, 40442, 40456, 40597);
 
+    /**
+     * Değer taşıyan MySQL / MariaDB numaraları: 1292 / 1366 / 1525 / 1411 / 1367 yanlış değer, 1265 / 1406 kesilme,
+     * 1264 / 1690 aralık dışı, 1300 geçersiz karakter dizisi, 1918 dönüşüm (MariaDB), 3140–3151 JSON.
+     */
+    private static final Set<Integer> MYSQL_VALUE_ERRORS = Set.of(1292, 1366, 1525, 1411, 1367, 1265, 1406, 1264, 1690,
+            1300, 1918);
+
     /** Bu uzunluktaki ilk satır değer taşıyor (ya da sürücü iletiyi kesmiş) sayılır — katı kip. */
     static final int LONG_FIRST_LINE = 1_000;
 
     /**
      * Hata DEĞER taşıyan sınıftan mı (katı kip): SQLSTATE sınıfı {@code 22} (veri hatası — tür dönüşümü, aralık, kodlama,
-     * JSON …), MSSQL / Oracle'ın değer taşıyan hata numaraları, MSSQL 9400–9499 (XML ayrıştırma) ve 13600–13699 (JSON).
+     * JSON …), MSSQL / Oracle / MySQL'in değer taşıyan hata numaraları, MSSQL 9400–9499 (XML ayrıştırma) ve 13600–13699 (JSON).
      */
     static boolean valueBearing(Throwable e, DbType type) {
         Throwable t = e;
@@ -223,6 +257,8 @@ final class DbQueryErrors {
                 if (type == DbType.MSSQL && (MSSQL_VALUE_ERRORS.contains(code) || (code >= 9_400 && code <= 9_499)
                         || (code >= 13_600 && code <= 13_699))) return true;
                 if (type == DbType.ORACLE && ORACLE_VALUE_ERRORS.contains(code)) return true;
+                if (type == DbType.MYSQL && (MYSQL_VALUE_ERRORS.contains(code) || (code >= 3_140 && code <= 3_151)))
+                    return true;
             }
             if (t.getCause() == t) break;
         }
@@ -373,14 +409,14 @@ final class DbQueryErrors {
         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
     }
 
-    /** Zincirdeki ilk SQLSTATE (ve MSSQL hata numarası) — {@code " (SQLSTATE 22P02)"} ya da boş. */
+    /** Zincirdeki ilk SQLSTATE (ve MSSQL / MySQL hata numarası) — {@code " (SQLSTATE 22P02)"} ya da boş. */
     static String sqlStateSuffix(Throwable e, DbType type) {
         Throwable t = e;
         for (int causeDepth = 0; t != null && causeDepth < CauseChain.MAX_DEPTH; causeDepth++, t = t.getCause()) {
             if (t instanceof SQLException se && se.getSQLState() != null && !se.getSQLState().isBlank()) {
                 String st = se.getSQLState().trim();
                 if (st.length() > 10 || !st.chars().allMatch(Character::isLetterOrDigit)) return "";
-                boolean vendor = type == DbType.MSSQL && se.getErrorCode() != 0;
+                boolean vendor = (type == DbType.MSSQL || type == DbType.MYSQL) && se.getErrorCode() != 0;
                 return " (SQLSTATE " + st + (vendor ? " · " + se.getErrorCode() : "") + ")";
             }
             if (t.getCause() == t) break;

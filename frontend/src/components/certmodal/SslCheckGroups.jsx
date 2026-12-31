@@ -1,5 +1,5 @@
 import { Fragment, useId } from 'react'
-import { CircleCheck, CircleHelp, CircleX, Info, Lock, ShieldCheck, TriangleAlert, Link2 } from 'lucide-react'
+import { CircleCheck, CircleHelp, CircleX, Info, Lock, Minus, ShieldCheck, TriangleAlert, Link2 } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import { Badge } from '@/components/shadcn/badge'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemSeparator, ItemTitle } from '@/components/shadcn/item'
@@ -28,6 +28,33 @@ export function SslStatusIcon({ status, className }) {
 }
 
 const GROUP_ICON = { cert: ShieldCheck, trust: Link2, conn: Lock }
+
+/**
+ * Satırın alt listesi (paket K-A: kuantum grup matrisi ve düğüm listesi). Öğe durumu: yes / ready = kabul / hazır,
+ * risk = dikkat, no = desteklemiyor (uyarı DEĞİL — her grubu desteklemek gerekmez), unknown = ölçülemedi (asla yeşil değil).
+ */
+const ITEM_ICON = { yes: CircleCheck, ready: CircleCheck, risk: TriangleAlert, no: Minus, unknown: CircleHelp }
+const ITEM_INK = {
+  yes: 'text-success', ready: 'text-success', risk: 'text-amber-600 dark:text-amber-400',
+  no: 'text-muted-foreground', unknown: 'text-muted-foreground',
+}
+
+function CheckItems({ items, t }) {
+  return (
+    <ul data-slot="ssl-check-items" className="mt-1.5 flex min-w-0 flex-col gap-1">
+      {items.map((it, i) => {
+        const Icon = ITEM_ICON[it.state] ?? CircleHelp
+        return (
+          <li key={`${it.key}-${i}`} data-slot="ssl-check-item" data-item={it.key} data-state={it.state}
+            className="flex min-w-0 items-start gap-1.5 text-[12px] leading-snug text-muted-foreground">
+            <Icon aria-hidden="true" className={cn('mt-px size-3.5 shrink-0', ITEM_INK[it.state] ?? ITEM_INK.unknown)} />
+            <span className={cn('min-w-0 [overflow-wrap:anywhere]', it.mono && 'font-mono')}>{t(it.textKey, ...(it.args || []))}</span>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
 
 /** Değer rozeti metni: kalan gün ve zincir uzunluğu çevrilir, diğerleri ölçülen ham değer (TLS 1.3, şifre adı…). */
 function valueText(r, t) {
@@ -74,6 +101,7 @@ export default function SslCheckGroups({ groups }) {
                       <ItemDescription className="line-clamp-none text-[13px] text-pretty [overflow-wrap:anywhere]">
                         {t(r.textKey, ...r.args)}
                       </ItemDescription>
+                      {Array.isArray(r.items) && r.items.length > 0 && <CheckItems items={r.items} t={t} />}
                     </ItemContent>
                     {r.value != null && r.value !== '' && (
                       <ItemActions className="max-w-[45%] shrink-0 self-start max-sm:max-w-full max-sm:basis-full max-sm:pl-8">

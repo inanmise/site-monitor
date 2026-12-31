@@ -212,6 +212,7 @@ public class ManualCertificateAnalyzer {
             int ks = CertificateFacts.publicKeySize(cert.getPublicKey());
             m.put("key_size", ks > 0 ? ks : null);
             m.put("signature_algorithm", cert.getSigAlgName());
+            com.sitemonitor.service.crypto.PqSignatureAlgs.put(m, cert.getSigAlgName());
             m.put("key_usage", CertificateFacts.keyUsageList(cert.getKeyUsage()));
             m.put("ext_key_usage", CertificateFacts.extKeyUsageList(cert));
             m.put("cert_type", CertificateFacts.certType(cert, san));
@@ -226,6 +227,7 @@ public class ManualCertificateAnalyzer {
                 cm.put("fingerprint", fingerprintOf(c));
                 cm.put("is_ca", ManualCertificateChains.isCa(c));
                 cm.put("days_remaining", (int) CertificateFacts.daysRemaining(c.getNotAfter().toInstant(), now));
+                com.sitemonitor.service.crypto.PqSignatureAlgs.put(cm, c.getSigAlgName());
                 chainJson.add(cm);
             }
             m.put("chain", chainJson);

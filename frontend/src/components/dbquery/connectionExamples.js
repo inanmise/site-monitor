@@ -9,6 +9,9 @@
  * V-A (2026-12-24): yüksek erişilebilirlik senaryoları — PostgreSQL okuma kopyası (çoklu sunucu + hedef sunucu türü),
  * SQL Server Always On dinleyicisi (okuma amaçlı + çok alt ağlı yük devretme), Oracle yük devretme adres listesi.
  *
+ * V-B (2026-12-24): MySQL / MariaDB — MySQL 8 doğrulanmış TLS, MariaDB CA doğrulamalı TLS ve kısa `mysql://` biçimi.
+ * MySQL'de veritabanı adı isteğe bağlıdır; karakter kuralı daha dardır (`mysqlDatabase`, en çok 64).
+ *
  * SQL Server adlandırılmış örnek: sunucu sürücüye portu HER ZAMAN verir ve sürücü port verildiğinde örnek adını kullanmaz
  * (portNumber önceliklidir; SQL Browser / UDP 1434 sorgusu yapılmaz) — bu yüzden örnek o örneğin KENDİ TCP portunu taşır.
  */
@@ -23,12 +26,16 @@ export const RULES = Object.freeze({
   nameMax: 120,
   hostMax: 253,
   databaseMax: 128,
+  /** MySQL veritabanı adı en çok (`DbJdbcUrls.MYSQL_MAX_DB`). */
+  mysqlDatabaseMax: 64,
   instanceMax: 64,
   usernameMax: 128,
   passwordMax: 512,
   descriptionMax: 500,
   /** Veritabanı / servis / SID adı karakterleri (`DATABASE`: `[A-Za-z0-9_.$#-]`). */
   objectName: /^[A-Za-z0-9_.$#-]+$/,
+  /** MySQL veritabanı adı karakterleri (`MYSQL_DATABASE`: `[A-Za-z0-9_$-]` — nokta ve # YOK). */
+  mysqlDatabase: /^[A-Za-z0-9_$-]+$/,
   /** SQL Server örnek adı karakterleri (`INSTANCE`: `[A-Za-z0-9_$#-]` — nokta YOK). */
   instance: /^[A-Za-z0-9_$#-]+$/,
   /** Sunucu adı (`HOSTNAME`: harf / rakamla başlar ve biter, arada harf, rakam, `.` `-`; `_` YOK; `..` yok). */
@@ -105,6 +112,25 @@ export const CONNECTION_EXAMPLES = Object.freeze({
       conn: 'jdbc:oracle:thin:@(DESCRIPTION=(ADDRESS_LIST=(FAILOVER=on)(ADDRESS=(PROTOCOL=TCP)(HOST=ora-db01.example.com)(PORT=1521))(ADDRESS=(PROTOCOL=TCP)(HOST=ora-db02.example.com)(PORT=1521)))(CONNECT_DATA=(SERVICE_NAME=ORCLPDB1.example.com)))',
     }),
   ]),
+  MYSQL: Object.freeze([
+    Object.freeze({
+      id: 'mysql-verify',
+      fields: Object.freeze({ host: 'mysql-rapor-01.example.com', port: 3306, database_name: 'odeme', ssl_mode: 'verify-full',
+        username: 'sitemonitor_ro' }),
+      conn: 'jdbc:mysql://mysql-rapor-01.example.com:3306/odeme?sslMode=VERIFY_IDENTITY&user=sitemonitor_ro',
+    }),
+    Object.freeze({
+      id: 'mariadb-standard',
+      fields: Object.freeze({ host: 'mariadb-01.example.com', port: 3306, database_name: 'stok', ssl_mode: 'verify-ca',
+        username: 'sitemonitor_ro' }),
+      conn: 'jdbc:mariadb://mariadb-01.example.com:3306/stok?sslMode=verify-ca&user=sitemonitor_ro',
+    }),
+    Object.freeze({
+      id: 'mysql-url',
+      fields: Object.freeze({ host: 'mysql-rapor-01.example.com', port: 3306, database_name: 'odeme', username: 'sitemonitor_ro' }),
+      conn: 'mysql://sitemonitor_ro@mysql-rapor-01.example.com:3306/odeme',
+    }),
+  ]),
 })
 
 /** Örnek alanlarının gösterim sırası (formdaki sırayla). */
@@ -135,8 +161,11 @@ export function placeholdersFor(type, oracleMode = 'SERVICE') {
   }
 }
 
-/** Alanın sunucu kuralına uyup uymadığı (yalnız örnek değerlerin doğrulanması için — form doğrulaması sunucuda). */
-export function valueFitsRule(field, value) {
+/**
+ * Alanın sunucu kuralına uyup uymadığı (yalnız örnek değerlerin doğrulanması için — form doğrulaması sunucuda).
+ * `type` verilirse veritabanı adı o türün kuralıyla denetlenir (MySQL daha dar).
+ */
+export function valueFitsRule(field, value, type) {
   if (value == null) return true
   const s = String(value)
   switch (field) {
@@ -144,7 +173,9 @@ export function valueFitsRule(field, value) {
       if (s.length > RULES.hostMax) return false
       return s.includes(':') ? RULES.ipv6.test(s) : RULES.host.test(s) && !s.includes('..')
     case 'port': return Number.isInteger(value) && value >= 1 && value <= 65535
-    case 'database_name': return s.length <= RULES.databaseMax && RULES.objectName.test(s)
+    case 'database_name':
+      if (type === 'MYSQL') return s.length <= RULES.mysqlDatabaseMax && RULES.mysqlDatabase.test(s)
+      return s.length <= RULES.databaseMax && RULES.objectName.test(s)
     case 'mssql_instance': return s.length <= RULES.instanceMax && RULES.instance.test(s)
     case 'username': return s.length <= RULES.usernameMax && !RULES.usernameForbidden.test(s)
     case 'extra_hosts': {

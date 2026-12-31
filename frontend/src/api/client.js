@@ -1595,6 +1595,21 @@ export const api = {
     requestApproval: (id) => request(`/tech-error-reports/reports/${id}/approval/request`, { method: 'POST', withStatus: true, timeoutMs: REPORT_TIMEOUT_MS }),
     decideApproval: (id, body) => request(`/tech-error-reports/reports/${id}/approval/decide`,
       { method: 'POST', body: JSON.stringify(body), withStatus: true, timeoutMs: REPORT_TIMEOUT_MS }),
+    // Karşılaştırma ve gözden geçirme (UX paket B, 2026-12-25): alan başına son değiştiren + PO bölüm notları.
+    // Eski pod 404 / 405 döner → arayüz bu parçaları gizler. `signal` ile iptal edilebilir.
+    fieldAuthors: (id, { signal } = {}) => request(`/tech-error-reports/reports/${id}/field-authors`,
+      { withStatus: true, timeoutMs: 30_000, ...(signal ? { signal } : {}) }),
+    reviewNotes: (id, { signal } = {}) => request(`/tech-error-reports/reports/${id}/review-notes`,
+      { withStatus: true, timeoutMs: 30_000, ...(signal ? { signal } : {}) }),
+    addReviewNote: (id, body) => request(`/tech-error-reports/reports/${id}/review-notes`,
+      { method: 'POST', body: JSON.stringify(body), withStatus: true }),
+    deleteReviewNote: (id, noteId) => request(`/tech-error-reports/reports/${id}/review-notes/${noteId}`,
+      { method: 'DELETE', withStatus: true }),
+    resolveReviewNote: (id, noteId) => request(`/tech-error-reports/reports/${id}/review-notes/${noteId}/resolve`,
+      { method: 'POST', withStatus: true }),
+    // "Değişiklik iste" = ret yolu + taslak notlar; karar e-postası gider — uzun sürebilir
+    requestChanges: (id, body) => request(`/tech-error-reports/reports/${id}/approval/request-changes`,
+      { method: 'POST', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: REPORT_TIMEOUT_MS }),
     /**
      * PDF'i indirir (e-posta ekinin aynısı); blob — hata JSON sayfasına götürmesin, kullanıcıya söylensin. İndirme
      * `utils/csvExport.downloadBlob` ile (inceleme 2026-10-18): bağlantı DOM'a eklenip tıklanır, adres 60 sn tutulur —
@@ -1681,10 +1696,12 @@ export const api = {
      * kilitlemesin); `page` 0 tabanlı. Eski pod bu yollara 405 ya da kodsuz / genel (`NOT_FOUND`) 404 döner — çağıran "bu
      * sürümde yok" der; KODLU 404 (`INCIDENT_NOT_FOUND`, `INCIDENT_LINK_NOT_FOUND`) eski pod değildir (incidentImportModel).
      */
-    incidentCandidates: (reportId, { q = '', page = 0, size = 10, overlap = false } = {}, { signal } = {}) => {
+    // `channel` (2026-12-25): olay kanalı süzgeci (bütün CSV öğesi, Türkçe harf katlamalı); boş = tümü. Eski pod yok sayar.
+    incidentCandidates: (reportId, { q = '', page = 0, size = 10, overlap = false, channel = '' } = {}, { signal } = {}) => {
       const qs = new URLSearchParams({ page: String(page), size: String(size) })
       if (q) qs.set('q', q)
       if (overlap) qs.set('overlap', 'true')
+      if (channel) qs.set('channel', channel)
       return request(`/tech-error-reports/reports/${encodeURIComponent(reportId)}/incident-candidates?${qs.toString()}`,
         { withStatus: true, timeoutMs: 30_000, ...(signal ? { signal } : {}) })
     },
@@ -1757,6 +1774,9 @@ export const api = {
     // Nöbetlerim (İ3 §12, 2026-12-03): kişinin KENDİ nöbet dilimleri + başlangıç hatırlatması tercihi (varsayılan kapalı)
     myOnCall: (days) => request(`/me/oncall${days ? `?days=${encodeURIComponent(days)}` : ''}`, { withStatus: true }),
     saveOnCallReminder: (body) => request('/me/oncall/reminder', { method: 'PUT', body: JSON.stringify(body), withStatus: true }),
+    // Kişisel Panom sabah özeti aboneliği (P-D, 2026-12-25): yalnız oturumdaki kullanıcının kaydı; PUT yalnız değişen alanlar + version
+    getMydashMail: () => request('/me/mydash-mail', { withStatus: true, timeoutMs: 20000 }),
+    saveMydashMail: (body) => request('/me/mydash-mail', { method: 'PUT', body: JSON.stringify(body), withStatus: true, timeoutMs: 30000 }),
     getPushHistory: (params = {}) => {
       const qs = new URLSearchParams()
       Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') qs.append(k, v) })
@@ -2031,6 +2051,11 @@ export const api = {
   // TLS yapılandırma notu (2026-10-10): not + nedenler + TLS profili (kalıcı veriden, ağ beklemez).
   getTlsGrade: (domain) => request(`/certificates/${encodeURIComponent(domain)}/tls-grade`),
   // TLS profilini ŞİMDİ yeniden tarar (protokol sürümleri, OCSP stapling) — uç başına ≤ 30 sn; sunucu süre sınırlı.
+  // Paket K-A (2026-12-25): elle derin kuantum ölçümü — grup matrisi (+ istenirse yük dengeleyici düğümleri).
+  // Sunucu en çok ~60 sn ölçer (grup 30 sn + düğüm 30 sn); istemci 90 sn bekler.
+  measurePqDeep: (domain, { nodes = true } = {}) =>
+    request(`/certificates/${encodeURIComponent(domain)}/pq-deep?nodes=${nodes ? 'true' : 'false'}`,
+      { method: 'POST', withStatus: true, timeoutMs: 90000 }),
   rescanTlsProfile: (domain) =>
     request(`/certificates/${encodeURIComponent(domain)}/tls-grade/rescan`, { method: 'POST' }),
   // Son not düşüşleri + profil kapsaması (kullanıcının izleme kapsamında).
@@ -2225,6 +2250,11 @@ export const api = {
       // Paket A (2026-12-11): alt adım, dört göz onayı, kanıt görseli. Eski sunucu → 404 / 405.
       setItemStep: (teamId, body) => write(`${team(teamId)}/items/step`, 'POST', body),
       approveItem: (teamId, body) => write(`${team(teamId)}/items/approve`, 'POST', body),
+      // N-B (2026-12-25): görevin bağlı izlemesinde "Şimdi kontrol et" + sonucu kanıt olarak ekler. İzlemenin kendi elle
+      // kontrolü kadar sürebilir (k6 / sayfa) → canlı kontrol süresi. Eski sunucu → 404 / 405.
+      checkItemMonitor: (teamId, body) => request(`${team(teamId)}/items/check`, {
+        method: 'POST', withStatus: true, timeoutMs: LIVE_CHECK_TIMEOUT_MS, body: JSON.stringify(body),
+      }),
       uploadItemImage: (teamId, file, ref = {}) => {
         const form = new FormData()
         form.append('file', file)
@@ -2257,7 +2287,7 @@ export const api = {
       /** Sorunu bir izlemeye / alarma bağlar (`{version, link: {kind, type, id} | null}`; paket B, 2026-12-11). */
       linkProblem: (id, body) => write(`${base}/problems/${encodeURIComponent(id)}/link`, 'PUT', body),
       /** Bağ seçicisi araması (`kind=monitor|alert`, `q`); yalnız okuyanın görebildiği kayıtlar. 20 sn sınırlı. */
-      linkSearch: (teamId, { kind, q } = {}, opts = {}) => request(`${team(teamId)}/link-search${qs({ kind, q })}`, {
+      linkSearch: (teamId, { kind, q, scope } = {}, opts = {}) => request(`${team(teamId)}/link-search${qs({ kind, q, scope })}`, {
         withStatus: true, timeoutMs: 20_000, ...(opts.signal ? { signal: opts.signal } : {}),
       }),
       problems: (teamId, { status = 'open', page = 0, size = 25, signal } = {}) =>

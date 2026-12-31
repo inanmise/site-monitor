@@ -3,6 +3,7 @@ import { downloadBlob } from '../../utils/csvExport.js'
 import { errorInfoOf } from '../../utils/errorMessages.js'
 import { buildXlsx, XLSX_MIME } from '../../utils/xlsxWriter.js'
 import { DAY_STATUSES, ITEM_STATES, PERIOD_KINDS, SEVERITIES, isIsoDate, istanbulParts } from './routineModel.js'
+import { evidenceBits, evidenceBy, evidenceStatus, monitorTypeText, signalsAtTick } from './monitorEvidenceModel.js'
 
 /**
  * Nöbet Rutinleri — Excel dışa aktarımı (2026-11-26). `RoutineStats` bu modülü TEMBEL yükler (`importWithDeadline`): Excel
@@ -105,13 +106,39 @@ function dayRows(data, t) {
 /** Paket A kalite sütunlarının anahtarları — yalnız en az bir satır taşıyorsa eklenir (eski dışa aktarım birebir aynı). */
 const QUALITY_EXPORT_KEYS = ['measure_value', 'verified_signal', 'approved_at', 'steps_done']
 
+/**
+ * N-B (2026-12-25): izleme kanıtı tek hücre — "HTTP · Sağlıklı · 2026-12-25 09:14 · Ayşe · 120 ms yanıt · özet". Durum ve
+ * tür çevrilir (ham kod yazılmaz); gizli kanıtta yalnız durum + zaman. Kanıt yoksa boş.
+ */
+export function evidenceText(t, ev) {
+  if (!ev || typeof ev !== 'object') return null
+  const bits = [monitorTypeText(t, ev.monitor_type), t(`or.mon.status.${evidenceStatus(ev)}`)]
+  const when = stamp(ev.checked_at || ev.at)
+  if (when) bits.push(when)
+  const by = evidenceBy(ev, t)
+  if (by) bits.push(by)
+  bits.push(...evidenceBits(ev, t))
+  if (!ev.hidden && typeof ev.summary === 'string' && ev.summary.trim()) bits.push(ev.summary.trim())
+  return bits.join(' · ')
+}
+
+/** N-B: işaretleme anındaki sayaçlar tek hücre — "Açık alarm 3, Çalışmayan izleme —" (gizli sayaç yazılmaz). */
+export function signalsAtTickText(t, list) {
+  const rows = signalsAtTick(list)
+  return rows.length ? rows.map((r) => `${t(`or.sig.${r.key}.label`)} ${r.text}`).join(', ') : null
+}
+
 function itemRows(data, t) {
   const items = (Array.isArray(data?.items) ? data.items : []).filter(Boolean)
   const withQuality = items.some((it) => QUALITY_EXPORT_KEYS.some((k) => it[k] != null))
+  const withEvidence = items.some((it) => it.evidence && typeof it.evidence === 'object')
+  const withSignals = items.some((it) => signalsAtTick(it.signals_at_tick).length > 0)
   const head = [t('or.xl.col.date'), t('or.xl.col.period'), t('or.xl.col.periodKey'), t('or.xl.col.section'), t('or.xl.col.task'),
     t('or.xl.col.state'), t('or.xl.col.stateBy'), t('or.xl.col.stateAt'), t('or.xl.col.skipReason'), t('or.xl.col.note'),
     ...(withQuality ? [t('or.xl.col.measure'), t('or.xl.col.measureAlert'), t('or.xl.col.verified'), t('or.xl.col.approvedBy'),
-      t('or.xl.col.approvedAt'), t('or.xl.col.stepsDone')] : [])]
+      t('or.xl.col.approvedAt'), t('or.xl.col.stepsDone')] : []),
+    ...(withEvidence ? [t('or.xl.col.evidence')] : []),
+    ...(withSignals ? [t('or.xl.col.signalsAtTick')] : [])]
   const rows = items.map((it) => [
     text(it.date), coded(t, PERIOD_KINDS, 'or.xl.kind.', it.period_kind), text(it.period_key), text(it.section_title),
     text(it.task_title), coded(t, ITEM_STATES, 'or.xl.state.', it.state), text(it.state_by_name), stamp(it.state_at),
@@ -121,6 +148,8 @@ function itemRows(data, t) {
       it.verified_signal ? `${t(`or.sig.${it.verified_signal}.label`)} = ${it.verified_value ?? ''}` : null,
       text(it.approved_by_name), stamp(it.approved_at), num(it.steps_done),
     ] : []),
+    ...(withEvidence ? [evidenceText(t, it.evidence)] : []),
+    ...(withSignals ? [signalsAtTickText(t, it.signals_at_tick)] : []),
   ])
   return [head, ...rows]
 }

@@ -63,14 +63,23 @@ public final class OnCallRoutinePlan {
      */
     public record RowExtra(String qualityJson, String measureValue, Boolean measureAlert, String verifiedSignal,
                            Long verifiedValue, Long approvedById, String approvedByName, String approvedAt, String stepsJson,
-                           Long assigneeId, String assigneeName) {
-        public static final RowExtra EMPTY = new RowExtra(null, null, null, null, null, null, null, null, null, null, null);
+                           Long assigneeId, String assigneeName, String evidenceJson, String signalsJson) {
+        public static final RowExtra EMPTY = new RowExtra(null, null, null, null, null, null, null, null, null, null, null,
+                null, null);
+
+        /** N-B öncesi biçim (izleme kanıtı ve tik anı sinyalleri yok). */
+        public RowExtra(String qualityJson, String measureValue, Boolean measureAlert, String verifiedSignal,
+                        Long verifiedValue, Long approvedById, String approvedByName, String approvedAt, String stepsJson,
+                        Long assigneeId, String assigneeName) {
+            this(qualityJson, measureValue, measureAlert, verifiedSignal, verifiedValue, approvedById, approvedByName, approvedAt,
+                    stepsJson, assigneeId, assigneeName, null, null);
+        }
 
         /** N-C öncesi biçim (atanan yok). */
         public RowExtra(String qualityJson, String measureValue, Boolean measureAlert, String verifiedSignal,
                         Long verifiedValue, Long approvedById, String approvedByName, String approvedAt, String stepsJson) {
             this(qualityJson, measureValue, measureAlert, verifiedSignal, verifiedValue, approvedById, approvedByName, approvedAt,
-                    stepsJson, null, null);
+                    stepsJson, null, null, null, null);
         }
     }
 

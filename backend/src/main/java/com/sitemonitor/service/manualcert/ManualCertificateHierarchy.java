@@ -115,6 +115,8 @@ public final class ManualCertificateHierarchy {
         m.put("expired", now.isAfter(notAfter));
         m.put("not_yet_valid", now.isBefore(notBefore));
         m.put("signature_algorithm", c.getSigAlgName());
+        // Paket K-A: ML-DSA / SLH-DSA imzası (yalnız bilgi; güven kararı değişmez)
+        com.sitemonitor.service.crypto.PqSignatureAlgs.put(m, c.getSigAlgName());
         m.put("public_key_algorithm", c.getPublicKey().getAlgorithm());
         m.put("public_key_size", keySize > 0 ? keySize : null);
         m.put("san", subjectAltNames(c));

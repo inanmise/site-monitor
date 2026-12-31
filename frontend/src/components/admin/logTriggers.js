@@ -118,6 +118,7 @@ const COMMON_KEYS = {
   PQC_WEEKLY: 'userpush.trigger.PQC_WEEKLY',           // kuantum haftalık takım özeti (paket G1): e-posta + push
   ONCALL_WEEKLY: 'userpush.trigger.ONCALL_WEEKLY',   // haftalık nöbet bildirimi (2026-11-15): e-posta + push
   ONCALL_START: 'userpush.trigger.ONCALL_START',   // kişisel nöbet başlangıç hatırlatması (İ3 §12, 2026-12-03): e-posta + push
+  MYDASH_SUMMARY: 'logtrig.MYDASH_SUMMARY',   // Kişisel Panom sabah özeti (P-D, 2026-12-25): yalnız e-posta
   DOMAIN_EXPIRY_REMINDER: 'userpush.trigger.DOMAIN_EXPIRY_REMINDER',
   TECH_ERROR_REPORT: 'logtrig.TECH_ERROR_REPORT',
   TECH_ERROR_REPORT_TEST: 'logtrig.TECH_ERROR_REPORT_TEST',

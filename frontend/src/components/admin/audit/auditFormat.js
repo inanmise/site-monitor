@@ -182,6 +182,7 @@ const SPECIAL = {
   ONCALL_OVERRIDE_ADD: 'audit.ev.ONCALL_OVERRIDE_ADD',
   ONCALL_OVERRIDE_DELETE: 'audit.ev.ONCALL_OVERRIDE_DELETE',
   USER_ONCALL_REMINDER_SAVE: 'audit.ev.USER_ONCALL_REMINDER_SAVE',   // kişisel nöbet başlangıç hatırlatması (İ3 §12, 2026-12-03)
+  USER_MYDASH_MAIL_SAVE: 'audit.ev.USER_MYDASH_MAIL_SAVE',   // Kişisel Panom sabah özeti aboneliği (P-D, 2026-12-25)
   TEAM_GUIDE_SAVE: 'audit.ev.TEAM_GUIDE_SAVE',   // takım × aile çalışma kılavuzu (İ3 §13, 2026-12-03)
   NOTIFICATION_GROUP_WEBHOOK_SAVE: 'audit.ev.NOTIFICATION_GROUP_WEBHOOK_SAVE',   // bildirim grubu Teams / Slack kanalı (İ3 §9, 2026-12-03)
   // Nöbet Rutinleri (2026-11-26) — "ONCALL_ROUTINE" nesne sözlüğünde yok; görev işaretleri / notlar denetime YAZILMAZ (alanın
@@ -275,6 +276,7 @@ const SPECIAL = {
   SESSION_ENDED_INACTIVE: 'audit.ev.SESSION_ENDED_INACTIVE',
   HTTP_DIAGNOSTICS_RUN: 'audit.ev.HTTP_DIAGNOSTICS_RUN',
   CERT_TLS_PROFILE_RESCAN: 'audit.ev.CERT_TLS_PROFILE_RESCAN',   // TLS profili elle yeniden tarandı (2026-10-10)
+  CERT_PQ_DEEP_MEASURE: 'audit.ev.CERT_PQ_DEEP_MEASURE',         // derin PQ ölçümü elle yapıldı (2026-12-24)
   KEYWORD_DIAGNOSTICS_RUN: 'audit.ev.KEYWORD_DIAGNOSTICS_RUN',   // keyword uçtan uca tanılama (2026-10-04)
   // Ping / Port / DNS uçtan uca tanılama (2026-10-05)
   PING_DIAGNOSTICS_RUN: 'audit.ev.PING_DIAGNOSTICS_RUN',
@@ -359,6 +361,9 @@ const SPECIAL = {
   TECH_ERROR_REPORT_APPROVAL_REQUEST: 'audit.ev.TECH_ERROR_REPORT_APPROVAL_REQUEST',
   TECH_ERROR_REPORT_APPROVE: 'audit.ev.TECH_ERROR_REPORT_APPROVE',
   TECH_ERROR_REPORT_REJECT: 'audit.ev.TECH_ERROR_REPORT_REJECT',
+  TECH_ERROR_REVIEW_NOTE_ADD: 'audit.ev.TECH_ERROR_REVIEW_NOTE_ADD',
+  TECH_ERROR_REVIEW_NOTE_DELETE: 'audit.ev.TECH_ERROR_REVIEW_NOTE_DELETE',
+  TECH_ERROR_REVIEW_NOTE_RESOLVE: 'audit.ev.TECH_ERROR_REVIEW_NOTE_RESOLVE',
   TECH_ERROR_APPROVAL_LINK_DENIED: 'audit.ev.TECH_ERROR_APPROVAL_LINK_DENIED',
   // Onay akışı kaldırılmış kanalın bağlantısı açıldı (2026-10-18): güvenlik olayı değil, nötr bilgi
   TECH_ERROR_APPROVAL_LINK_NOT_NEEDED: 'audit.ev.TECH_ERROR_APPROVAL_LINK_NOT_NEEDED',

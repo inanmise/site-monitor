@@ -1,6 +1,6 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowDown, ArrowUp, ChartLine, CheckCircle2, CircleAlert, CirclePause, FileClock, FileText, FileWarning, Hourglass, LayoutTemplate,
+  ArrowDown, ArrowUp, ChartLine, CheckCircle2, CircleAlert, CirclePause, FileClock, FilePlus2, FileText, FileWarning, Hourglass, LayoutTemplate,
   LibraryBig, MailWarning, Plus, Radio, RefreshCw, Search, UserCheck, Users, X,
 } from 'lucide-react'
 import { api } from '../../api/client'
@@ -30,6 +30,8 @@ import { errorInfoOf } from '../../utils/errorMessages.js'
 import ChannelDialog from './ChannelDialog.jsx'
 import { LibraryManagerDialog } from './TemplateLibrary.jsx'
 import { ApprovalBadge, StatusBadge, periodLabel } from './TechErrorParts.jsx'
+import PeriodReadinessMeter from './progress/PeriodReadinessMeter.jsx'
+import BulkOpenDialog, { bulkOpenCount } from './progress/BulkOpenDialog.jsx'
 import {
   CHANNEL_SORTS, CHANNEL_TABLE_MIN_PX, TE_PAGE, TE_PS, TE_Q, TE_SORT, TE_STATUS, applyReorderPlan, approvalBadgeKey, approvalCounts,
   approverTeamIds, channelCounts, filterChannels, fullOrderPlan, inverseReorderPlan, moveInTeam, normalizeChannelSort,
@@ -75,6 +77,8 @@ export default function ChannelsView({ team, onTeamChange, onOpenChannel, onOpen
   const [dialog, setDialog] = useState(null)   // { mode: 'create' | 'edit', channel? }
   // Takım şablon kütüphanesi (2026-10-18, D17): takımın KENDİ kapsamıyla okunan takımlar (`library_read`; eski sunucuda yok → düğme yok)
   const [libraryOpen, setLibraryOpen] = useState(false)
+  // "Bu ayın tüm raporlarını aç" (2026-12-25, A): plan pencere açılırken listeden dondurulur
+  const [bulkOpen, setBulkOpen] = useState(false)
   const libraryBtnRef = useRef(null)
   // Meşgul durumu SAHİPLİ (inceleme 2026-10-17): bir eylem (rapor açma, pasife alma, silme, taşıma) sürerken diğeri başlamaz;
   // bitiren yalnız KENDİ anahtarını temizler — taşımanın meşgul durumunu başka bir eylemin `finally`si silemez.
@@ -146,6 +150,7 @@ export default function ChannelsView({ team, onTeamChange, onOpenChannel, onOpen
   const aCounts = useMemo(() => approvalCounts(channels, approverTeams), [channels, approverTeams])
   const visible = useMemo(() => sortChannels(filterChannels(channels, { q: deferredQ, status, approverTeams }), sort),
     [channels, deferredQ, status, sort, approverTeams])
+  const bulkCount = useMemo(() => bulkOpenCount(visible, period), [visible, period])
   // Bağlantıdaki onay süzgeci bu kullanıcıya / bu listeye anlamsızsa (onaylayıcı değil, onay akışlı kanal yok) "tümü"ne döner —
   // boş bir listede mahsur kalmasın. Veri gelmeden karar verilmez.
   useEffect(() => {
@@ -480,12 +485,21 @@ export default function ChannelsView({ team, onTeamChange, onOpenChannel, onOpen
                 </Button>
               )}
               {/* Kanal analizi (2026-10-18, R22): aynı alanlar kanallar ve aylar boyunca — grafik + tablo */}
-              {onOpenAnalytics && (
-                <Button type="button" variant="outline" onClick={onOpenAnalytics} className="pointer-coarse:min-h-10 sm:ml-auto"
-                  data-slot="te-analytics-open" title={t('te.an.openHint')}>
-                  <ChartLine aria-hidden="true" /> {t('te.an.open')}
-                </Button>
-              )}
+              <div className="flex flex-wrap gap-2 sm:ml-auto">
+                {/* Bu ayın tüm raporlarını aç (2026-12-25, A): yalnız açılacak en az bir kanal varsa */}
+                {bulkCount > 0 && (
+                  <Button type="button" variant="outline" onClick={() => setBulkOpen(true)} className="pointer-coarse:min-h-10"
+                    data-slot="te-bulkopen-open" data-count={bulkCount}>
+                    <FilePlus2 aria-hidden="true" /> {t('te.bulkopen.open', pLabel, bulkCount)}
+                  </Button>
+                )}
+                {onOpenAnalytics && (
+                  <Button type="button" variant="outline" onClick={onOpenAnalytics} className="pointer-coarse:min-h-10"
+                    data-slot="te-analytics-open" title={t('te.an.openHint')}>
+                    <ChartLine aria-hidden="true" /> {t('te.an.open')}
+                  </Button>
+                )}
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
               <span data-slot="te-count">{t('te.filters.count', visible.length, counts.total)}</span>
@@ -536,6 +550,10 @@ export default function ChannelsView({ team, onTeamChange, onOpenChannel, onOpen
           )}
           {(pager.totalPages > 1 || visible.length > pager.pageSize) && <PaginationBar {...pager} />}
         </div>
+      )}
+
+      {bulkOpen && (
+        <BulkOpenDialog channels={visible} period={period} onClose={() => setBulkOpen(false)} onFinished={load} />
       )}
 
       {libraryTeams.length > 0 && (
@@ -659,6 +677,7 @@ const ChannelRow = memo(function ChannelRow({ ch, period, busy, onOpen, onTempla
             <StatusBadge status={pr?.status || null} sendState={pr?.last_send_status} />
             <ApprovalBadge badgeKey={approvalBadgeKey(pr, ch)} />
           </div>
+          <PeriodReadinessMeter ch={ch} />
           <PeriodReportButton ch={ch} period={period} busy={busy} onReport={onReport} />
         </div>
       </TableCell>
@@ -699,6 +718,7 @@ const ChannelCard = memo(function ChannelCard({ ch, period, busy, onOpen, onTemp
       </CardHeader>
       <CardContent className="flex flex-col gap-2 text-sm">
         {ch.description && <p className="text-muted-foreground [overflow-wrap:anywhere]">{ch.description}</p>}
+        <PeriodReadinessMeter ch={ch} />
         <p className="text-xs text-muted-foreground">
           {t('te.channelMeta', ch.report_count || 0, ch.section_count || 0, ch.slot_count || 0)}
         </p>

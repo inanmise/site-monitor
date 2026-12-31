@@ -530,7 +530,9 @@ public class PqcWatchService {
             long budget = Math.min(HOST_CAP_MS - 5_000L, runDeadline - clock.getAsLong());
             return mail.probe(t.host(), t.useProxy(), budget, () -> PqcBulkScanService.takeSlot(mxPool), halted);
         }
-        return probe.probe(t.host(), t.port(), t.useProxy());
+        // Paket K-A: IP başına düğümler yönetici ayarıyla (site.monitor.pqc.deep.nodes, varsayılan kapalı)
+        return probe.nodesSetting() ? probe.probe(t.host(), t.port(), t.useProxy(), true)
+                : probe.probe(t.host(), t.port(), t.useProxy());
     }
 
     /** Talep: yeni gün satırı ekle, ya da yarıda kalmış (INTERRUPTED) satırı koşullu olarak yeniden al. */

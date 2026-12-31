@@ -38,7 +38,7 @@ describe('pqcVendorModel ↔ Java', () => {
 
   it('mektup cümlesi her PqcReadiness gerekçesi için var (iki dil)', () => {
     const reasons = [...READINESS.matchAll(/"([A-Z0-9_]+)"/g)].map((m) => m[1])
-      .filter((r) => Object.keys(LETTER_REASONS.tr).includes(r) || /^(CHROME_P256_CA|NO_TLS13|NO_PQ_KEX|LEAF_P256|KEX_UNMEASURED|CHAIN_UNKNOWN|PRIVATE_PKI|LARGE_HELLO_DROPPED)$/.test(r))
+      .filter((r) => Object.keys(LETTER_REASONS.tr).includes(r) || /^(CHROME_P256_CA|NO_TLS13|NO_PQ_KEX|LEAF_P256|KEX_UNMEASURED|CHAIN_UNKNOWN|PRIVATE_PKI|LARGE_HELLO_DROPPED|PQ_DRAFT_GROUP|PQ_NODE_NOT_READY|PQ_NODE_UNMEASURED)$/.test(r))
     for (const r of new Set(reasons)) {
       expect(LETTER_REASONS.tr[r], r).toBeTruthy()
       expect(LETTER_REASONS.en[r], r).toBeTruthy()

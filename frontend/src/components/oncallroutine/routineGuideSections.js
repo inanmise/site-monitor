@@ -12,6 +12,7 @@ export const GUIDE_SECTIONS = Object.freeze([
   { id: 'shifts', items: 6 },
   { id: 'daily', items: 7 },
   { id: 'quality', items: 6 },
+  { id: 'monitor', items: 6 },
   { id: 'handover', items: 4 },
   { id: 'notify', items: 5 },
   { id: 'share', items: 6 },

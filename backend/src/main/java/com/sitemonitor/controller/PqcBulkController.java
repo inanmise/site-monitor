@@ -70,7 +70,10 @@ public class PqcBulkController {
                     + " karakter).", "The list is too long (at most " + PqcHostList.MAX_INPUT_CHARS + " characters)."));
         }
         boolean useProxy = body != null && Boolean.TRUE.equals(body.get("use_proxy"));
-        PqcBulkScanService.StartResult r = bulk.start(uid, displayName(session), text, useProxy);
+        // Paket K-A: her A/AAAA adresini ayrıca ölç (isteğe bağlı; vekilden geçen kayıtta yapılmaz)
+        boolean nodes = body != null && Boolean.TRUE.equals(body.get("nodes"));
+        PqcBulkScanService.StartResult r = nodes ? bulk.start(uid, displayName(session), text, useProxy, true)
+                : bulk.start(uid, displayName(session), text, useProxy);
         Map<String, Object> parsed = parsedDto(r.parsed());
         switch (r.outcome()) {
             case NO_HOSTS -> {
@@ -115,6 +118,7 @@ public class PqcBulkController {
             detail.put("duplicates", r.parsed().duplicates());
             detail.put("kinds", kindCounts(r.parsed()));
             detail.put("use_proxy", useProxy);
+            if (nodes) detail.put("nodes", true);
             auditService.recordAction("PQC_BULK_SCAN_START", session, "PQC_BULK_SCAN",
                     r.scan() == null ? null : String.valueOf(r.scan().get("id")), toJson(detail), null);
         }

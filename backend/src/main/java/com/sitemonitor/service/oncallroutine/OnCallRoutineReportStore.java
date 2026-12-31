@@ -117,7 +117,16 @@ public class OnCallRoutineReportStore {
     /** Görev işareti satırı (denetim izi). */
     public record TrailItem(String day, String periodKind, String periodKey, String section, String title, String state,
                             String stateBy, String stateAt, String skipReason, String note, String noteBy, String noteAt,
-                            String measureValue, Boolean measureAlert, String approvedBy, String approvedAt) {
+                            String measureValue, Boolean measureAlert, String approvedBy, String approvedAt,
+                            String evidenceJson, String signalsJson) {
+        /** N-B öncesi biçim (kanıt / tik anı sinyalleri yok). */
+        public TrailItem(String day, String periodKind, String periodKey, String section, String title, String state,
+                         String stateBy, String stateAt, String skipReason, String note, String noteBy, String noteAt,
+                         String measureValue, Boolean measureAlert, String approvedBy, String approvedAt) {
+            this(day, periodKind, periodKey, section, title, state, stateBy, stateAt, skipReason, note, noteBy, noteAt,
+                    measureValue, measureAlert, approvedBy, approvedAt, null, null);
+        }
+
         /** Kalite alanları olmadan (eski çağıranlar / testler). */
         public TrailItem(String day, String periodKind, String periodKey, String section, String title, String state,
                          String stateBy, String stateAt, String skipReason, String note, String noteBy, String noteAt) {
@@ -127,16 +136,16 @@ public class OnCallRoutineReportStore {
     }
 
     private static final String TRAIL_WHERE = "FROM oncall_routine_items WHERE team_id = ? AND due_day >= ? AND due_day <= ? "
-            + "AND (state <> 'PENDING' OR note IS NOT NULL)";
+            + "AND (state <> 'PENDING' OR note IS NOT NULL OR evidence_json IS NOT NULL)";
 
     public List<TrailItem> trailItems(Long teamId, String from, String to, int limit) {
         return jdbc.query("SELECT due_day, period_kind, period_key, section_title, title, state, state_by_name, state_at, "
-                + "skip_reason, note, note_by_name, note_at, measure_value, measure_alert, approved_by_name, approved_at "
-                + TRAIL_WHERE + " ORDER BY due_day, id LIMIT ?",
+                + "skip_reason, note, note_by_name, note_at, measure_value, measure_alert, approved_by_name, approved_at, "
+                + "evidence_json, signals_json " + TRAIL_WHERE + " ORDER BY due_day, id LIMIT ?",
                 (rs, i) -> new TrailItem(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
                         rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10),
                         rs.getString(11), rs.getString(12), rs.getString(13), (Boolean) rs.getObject(14),
-                        rs.getString(15), rs.getString(16)), teamId, from, to, limit);
+                        rs.getString(15), rs.getString(16), rs.getString(17), rs.getString(18)), teamId, from, to, limit);
     }
 
     /** Aralıkta açılan ya da çözülen sorunlar (en çok {@code limit}, eski önce). */

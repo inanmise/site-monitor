@@ -649,7 +649,7 @@ sunucuya dosya yüklenmez.
 ## Veritabanı sorgu izleme
 
 11. izleme türü (`?tab=dbquery`, 2026-10-31): kayıtlı bir veritabanı bağlantısında (PostgreSQL, Microsoft SQL Server,
-Oracle) **yalnız okuyan** bir SELECT çalıştırır, sonucu kurallara göre değerlendirir; kural ihlalinde (uyarı / kritik) ya da
+Oracle, MySQL / MariaDB) **yalnız okuyan** bir SELECT çalıştırır, sonucu kurallara göre değerlendirir; kural ihlalinde (uyarı / kritik) ya da
 sorgu çalıştırılamadığında alarm üretir. Alarm türleri: `DBQUERY_FAIL` (bağlantı / kimlik / sorgu hatası, zaman aşımı —
 kesinti), `DBQUERY_THRESHOLD` (kural ihlali — iş alarmı, kesinti değil), `DBQUERY_SLOW` (sorgu süresi eşiği). Taramaları
 yalnız tarama lideri koşar (dağıtık kontrollere dahil değil).
@@ -657,15 +657,23 @@ yalnız tarama lideri koşar (dağıtık kontrollere dahil değil).
 **Bağlantı hesabı (ZORUNLU ön koşul).** İzleme bağlantısında **en az ayrıcalıklı, salt-okur** bir veritabanı hesabı kullanın:
 yalnız izlenecek tablo / görünümlerde SELECT; EXECUTE, DML, DDL ve yönetici rolü YOK. Sorgu güvenlik denetimi ve salt-okur
 oturum (PostgreSQL `READ ONLY` işlem + `statement_timeout` / `lock_timeout`, MSSQL `READ UNCOMMITTED` + `LOCK_TIMEOUT`, Oracle
-`SET TRANSACTION READ ONLY`) çok katmanlı korumadır, ama veritabanında **önceden var olan** bir fonksiyonun yan etkisini
-bilemez: Oracle'da `PRAGMA AUTONOMOUS_TRANSACTION` ile yazan bir fonksiyon salt-okur işleme tabi değildir. Asıl güvence
+`SET TRANSACTION READ ONLY`, MySQL / MariaDB `READ ONLY` işlem + `READ COMMITTED` + `innodb_lock_wait_timeout` 2 sn +
+`max_execution_time` / `max_statement_time`) çok katmanlı korumadır, ama veritabanında **önceden var olan** bir fonksiyonun yan etkisini
+bilemez: Oracle'da `PRAGMA AUTONOMOUS_TRANSACTION` ile yazan bir fonksiyon salt-okur işleme tabi değildir; MySQL / MariaDB'de
+niteliksiz bir saklı fonksiyon ya da FEDERATED tablo metinden ayırt edilemez. Asıl güvence
 hesabın yetkileridir.
 
 **Sorgu kuralları (kayıtta, denemede ve her çalıştırmadan önce denetlenir).** Tek ifade; yalnız `SELECT` / `WITH`; DDL / DML /
 DCL / TCL, `SELECT … INTO`, `FOR UPDATE`, kilit ipuçları, veri değiştiren CTE, uzak nesne (Oracle dblink, MSSQL dört parçalı
 ad), tehlikeli fonksiyonlar (`pg_sleep`, `pg_read_file`, `dblink`, `xp_*`, `sp_*`, `OPENROWSET`, `DBMS_*`, `UTL_*`, `WAITFOR`,
 sıra / sequence …), kullanıcı / paket fonksiyonu çağrıları ve JDBC `{…}` kaçışları reddedilir. **MSSQL'de her tablo
-`WITH (NOLOCK)` taşımalıdır** (yalnız NOLOCK / READUNCOMMITTED ipucu kabul). Ayrıştırılamayan sorgu kaydedilmez (KATI).
+`WITH (NOLOCK)` taşımalıdır** (yalnız NOLOCK / READUNCOMMITTED ipucu kabul). **MySQL / MariaDB'de** ayrıca `/*! … */` /
+`/*M! … */` çalıştırılabilir yorumlar, `SLEEP`, `BENCHMARK`, `LOAD_FILE`, `GET_LOCK` / `RELEASE_LOCK` / `IS_FREE_LOCK`,
+`INTO OUTFILE` / `DUMPFILE` / `@değişken`, `FOR UPDATE` / `FOR SHARE` / `LOCK IN SHARE MODE`, `HANDLER`, `SET`, `:=`, `LOAD DATA`,
+`CALL`, `DO`, `PREPARE` / `EXECUTE` ve `sys` / `mysql` şemalarının okunması reddedilir (`information_schema` /
+`performance_schema` serbest); `--` yorumu ancak ardından boşluk gelirse yorumdur. Bağlantı `sql_mode`'undaki
+`ANSI_QUOTES`, `NO_BACKSLASH_ESCAPES` gibi bayraklar sorgudan önce oturumdan kaldırılır (denetimin okuduğu dil sunucunun
+okuduğuyla aynı kalsın). Ayrıştırılamayan sorgu kaydedilmez (KATI).
 Sorgu ≤ 10 000 karakter. Red iletisi nedeni ve düzeltmeyi söyler (`dbq.guard.<KOD>`).
 
 **Veri görünürlüğü.** Sorgunun sonuç satırları arayüzde hiçbir yerde gösterilmez ("Sorguyu dene" yalnız durum, süre, satır
@@ -693,7 +701,7 @@ ya da güvenlik gevşetilince parola yeniden istenir. Ana makine SSRF kuralında
 varken bağlantı silinemez (409). Sağlık paneli son denemeyi, son kullanımı, son hatayı ve kullanan izlemeleri gösterir.
 
 **Çıkış (egress).** İzlemenin çalıştığı pod (tarama lideri; her pod lider olabilir) izlenen veritabanının portuna erişebilmeli
-(varsayılan PostgreSQL 5432, MSSQL 1433, Oracle 1521). Çok pod'da her düğümde doğrulayın:
+(varsayılan PostgreSQL 5432, MSSQL 1433, Oracle 1521, MySQL / MariaDB 3306). Çok pod'da her düğümde doğrulayın:
 `NS=… REL=… TARGETS="db1.kurum:1433 db2.kurum:1521" bash scripts/multipod-egress-check.sh <düğüm…>`.
 
 **Zamanlama.** Aralık (60 sn – 7 gün) ya da cron (5 / 6 alan, `@hourly` / `@daily` / `@weekly` / `@monthly`, Europe/Istanbul;
@@ -720,7 +728,7 @@ koşar, öteki izleme türlerinin iş parçacıklarını meşgul etmez.
 | `max-rows-cap` | 5000 | Okunacak satır tavanı |
 | `mail-max-rows` / `mail-max-columns` | 50 / 20 | Alarm satırı sınırları |
 | `min-interval-seconds` | 60 | En sık çalışma |
-| `plan-check-mode` | WARN | Kayıtta maliyet ön kontrolü (PG + MSSQL EXPLAIN): OFF / WARN / BLOCK |
+| `plan-check-mode` | WARN | Kayıtta maliyet ön kontrolü (PG + MSSQL + MySQL / MariaDB EXPLAIN): OFF / WARN / BLOCK |
 | `max-plan-cost` / `max-plan-rows` | 1 000 000 / 10 000 000 | BLOCK / WARN eşikleri |
 | `manual-cooldown-seconds` | 20 | "Şimdi kontrol et" beklemesi |
 | `test-per-hour` | 60 | Kullanıcı başına saatlik "Sorguyu dene" + "Maliyeti denetle" + "Şimdi kontrol et" + "Bağlantıyı dene" (2026-11-05'ten beri) sınırı (küme çapında, 5–600) |
@@ -735,6 +743,17 @@ yazar. `writable-account-mode` (OFF / WARN / BLOCK, varsayılan WARN): BLOCK'ta 
 verilmiş GRANT görülmez. Bağlantı formundaki salt-okur hesap betiğini DBA'ya verin. Kurum CA demeti PostgreSQL ve MSSQL
 sürücülerine bağlıdır; Oracle'da TCPS (port 2484) seçilebilir. Yeni PostgreSQL bağlantısı varsayılan `require`. DBA tarafında
 oturum `SiteMonitor dbq#<id>` adıyla görünür, sorgunun başında aynı adla bir yorum vardır.
+
+**MySQL / MariaDB (2026-12).** Sürücü MariaDB Connector/J (LGPL-2.1; MySQL 8 sunucularına da bağlanır — GPL'li MySQL
+Connector/J kullanılmaz). JDBC adresi yalnız formdaki alanlardan kurulur (`jdbc:mariadb://…`, kullanıcı adresi / özellik yok);
+soket SSRF denetiminden geçen IP'ye sabitlenir. TLS kipleri `verify-full` (varsayılan: zincir + sunucu adı, kurum CA demetiyle),
+`verify-ca`, `trust`, `disable` (son ikisi formda uyarı). "Bağlantıyı dene" sunucunun türünü ve sürümünü gösterir
+(ör. `MariaDB 10.11.6-MariaDB`, `MySQL 8.0.36`) ve `SHOW GRANTS FOR CURRENT_USER()` ile yazma / `FILE` / yönetici yetkisini
+okur (hesaba rol verilmişse rolün yetkileri görünmez: bilgi notu çıkar ve salt-okur olup olmadığı "bilinmiyor" kalır). Maliyet denetimi `EXPLAIN FORMAT=JSON`. Parolanın son kullanma
+tarihi ek yetki olmadan okunamadığı için bu türde her zaman "bilinmiyor" (bildirim gitmez). Ek sunucu / yük devretme alanları
+bu türde yoktur. Sorgu süresi MySQL'de `max_execution_time`, MariaDB'de `max_statement_time` ile sınırlanır; ikisi de yoksa
+yalnız JDBC sorgu zaman aşımı geçerlidir. **Gerçek bir MySQL / MariaDB sunucusuyla doğrulanmadı** (sahte JDBC ile test edildi);
+ilk kurulumda bir test bağlantısıyla TLS, sürüm satırı ve salt-okur oturumu doğrulayın.
 
 **Değerlendirilemeyen sonuç.** Sorgu çalışıp kural ölçülemezse (kolon yok, sayı değil, zaman damgası değil) çalıştırma
 "değerlendirilemedi" kaydedilir (kesinti değil); `unknown-alert-runs` (3) ardışık böyle çalıştırma "Hatalı sorgu"

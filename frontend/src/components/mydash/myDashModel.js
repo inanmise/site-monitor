@@ -527,7 +527,8 @@ export function formatPct(v, lang, digits = 1) {
 export const TV_INTERVALS = Object.freeze([0, 15, 30, 60, 120])
 /** `panels`: TV'de kutular renkli panel (`stat`, varsayılan — uzaktan tek bakışta okunur) ya da ayrıntılı (`detail`). */
 export const TV_PANELS = Object.freeze(['stat', 'detail'])
-export const TV_DEFAULT = Object.freeze({ interval: 30, panels: 'stat', density: TV_DEFAULT_DENSITY })
+/** `sound` (P-D, 2026-12-25): yeni kritik alarmda kısa ses — varsayılan KAPALI; tarayıcı bir tıklamayla açılmasını ister. */
+export const TV_DEFAULT = Object.freeze({ interval: 30, panels: 'stat', density: TV_DEFAULT_DENSITY, sound: false })
 const TV_KEY = 'sm.mydash.tv'
 
 /** TV ayarı (dönüş aralığı + panel görünümü) — izleyici başına kolaylık, yalnız bu tarayıcıda (eşitlenmez). */
@@ -539,6 +540,7 @@ export function readTvSettings() {
       interval: TV_INTERVALS.includes(interval) ? interval : TV_DEFAULT.interval,
       panels: TV_PANELS.includes(raw?.panels) ? raw.panels : TV_DEFAULT.panels,
       density: normalizeDensity(raw?.density),
+      sound: raw?.sound === true,
     }
   } catch {
     return { ...TV_DEFAULT }
@@ -549,7 +551,7 @@ export function writeTvSettings(s) {
   try {
     localStorage.setItem(TV_KEY, JSON.stringify({
       interval: s.interval, panels: TV_PANELS.includes(s.panels) ? s.panels : TV_DEFAULT.panels,
-      density: normalizeDensity(s.density),
+      density: normalizeDensity(s.density), sound: s.sound === true,
     }))
   } catch { /* depolama kapalı */ }
 }

@@ -9,6 +9,7 @@ import { Card } from '@/components/shadcn/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/shadcn/collapsible'
 import { cn } from '@/lib/utils'
 import { colonHex } from './sslModel.js'
+import PqSignatureBadge from '../pqc/PqSignatureBadge.jsx'
 
 /**
  * SSL Kontrol sekmesi — sertifika ZİNCİRİ: sunucu sertifikası → ara sertifika(lar) → kök, yukarıdan aşağı sıralı
@@ -113,6 +114,7 @@ function ChainNode({ node, index, t }) {
           {t(`sslv.role.${node.role}`)}
         </Badge>
         {node.selfSigned && <Badge variant="warning">{t('sslv.selfSigned')}</Badge>}
+        <PqSignatureBadge sig={node.pqSig} t={t} />
         <span className="ml-auto">{daysBadge(node, t)}</span>
       </div>
 

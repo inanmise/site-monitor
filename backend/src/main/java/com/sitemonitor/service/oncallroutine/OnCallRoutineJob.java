@@ -68,6 +68,10 @@ public class OnCallRoutineJob {
     @Autowired(required = false) OnCallRoutineShareSender shareSender;
     /** Sorun çözüm süresi bildirimleri (2026-12-11, paket B) — takım ayarı kapalıyken hiçbir şey okumaz. */
     @Autowired(required = false) OnCallRoutineProblemSla problemSla;
+    /** Otomatik tamamlama (N-B, varsayılan kapalı; takım ayarı + görev bazında açılır). */
+    @Autowired(required = false) OnCallRoutineAutoComplete autoComplete;
+    /** Otomatik tamamlamanın tur başına değerlendirme bütçesi (sayfalar arasında ortak; her turda yenilenir). */
+    private volatile int[] autoBudget = {OnCallRoutineAutoComplete.PER_TICK};
 
     @Value("${site.monitor.oncall-routine.tick-ms:60000}")
     long tickMs = 60_000;
@@ -196,6 +200,7 @@ public class OnCallRoutineJob {
             int[] budget = {MAX_DAY_CLOSES};
             int[] periodBudget = {MAX_PERIOD_CLOSES};
             int[] slaBudget = {OnCallRoutineProblemSla.SEND_MAX};
+            autoBudget = new int[]{OnCallRoutineAutoComplete.PER_TICK};
             // 3–6) Etkin takımlar: kimlik sayfaları (tam satır yalnız sayfadaki takımlar için, bağlam sayfa başına bir kez)
             long deadline = nanoClock.getAsLong() + TEAM_BUDGET.toNanos();
             Long after = resumeAfter;
@@ -291,6 +296,15 @@ public class OnCallRoutineJob {
      */
     int[] processEnabledPage(List<TeamCtx> ctxs, Instant now, int[] budget, int[] periodBudget, int[] slaBudget) {
         int reminders = 0, closedDays = 0, periods = 0, handovers = 0;
+        // Otomatik tamamlama (N-B): hatırlatmalardan ÖNCE — otomatik tamamlanan görev hatırlatmada bekleyen sayılmaz
+        int[] auto = autoBudget;
+        if (autoComplete != null && !stopping() && auto[0] > 0) {
+            try {
+                autoComplete.run(ctxs, now, this::stopping, auto);
+            } catch (RuntimeException e) {
+                log.warn("Nöbet rutini otomatik tamamlama koşamadı: {}", e.toString());
+            }
+        }
         for (TeamCtx c : ctxs) {
             if (stopping()) break;
             try {

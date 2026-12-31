@@ -327,4 +327,18 @@ public final class OnCallRoutineErrors {
                         + "birini silin.",
                 "A task can have at most " + OnCallRoutineCodes.MAX_ITEM_IMAGES + " evidence images. Delete one first."));
     }
+
+    /** Görevin şablonda bağlı izlemesi yok ya da izleme artık bulunamıyor (2026-12-25, N-B). */
+    public static CodedNotFoundException taskMonitorMissing() {
+        return new CodedNotFoundException("TASK_MONITOR_MISSING", Msg.t(
+                "Bu göreve bağlı bir izleme yok ya da izleme silinmiş. Şablonda göreve izleme seçin, sonra yeniden deneyin.",
+                "This task has no linked monitor or the monitor was deleted. Pick a monitor for the task in the template, then try again."));
+    }
+
+    /** İzlemenin "Şimdi kontrol et" yetkisi yok (izleme yetkisi + takım kapsamı; paylaşım ve 7/24 yetmez). */
+    public static CodedForbiddenException monitorCheckNotAllowed() {
+        return new CodedForbiddenException("MONITOR_CHECK_NOT_ALLOWED", Msg.t(
+                "Bu izlemeyi şimdi kontrol etme yetkiniz yok. İzlemenin takımında kontrol yetkisi olan birine başvurun.",
+                "You can't run a check on this monitor. Ask someone who can check monitors in that monitor's team."));
+    }
 }
