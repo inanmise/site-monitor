@@ -3,9 +3,10 @@ import { render, screen, fireEvent, waitFor, within } from './test-utils.jsx'
 import { channel, templateResponse, TEMPLATE } from './helpers/techErrorFixtures.js'
 
 // Şablon düzenleyicisinde katlanır bölümler (2026-10-16, kullanıcı kararı): bölümler kapalı başlar, açılanlar kanal
-// başına hatırlanır (`sm.te.open.t.<kanal>`), "Tümünü aç / kapat", kullanıcının eklediği bölüm açık gelir (yükleme /
-// yedekten geri yükleme ile gelenler kapalı), hatası olan bölüm kendiliğinden açılır ve kapalıyken başlıkta hatalı alan
-// sayısı görünür; salt okuyan ve kayıt sürerken de bölümler açılıp kapanır (alanlar kilitli kalır); kapalı bölüm taşınır.
+// başına hatırlanır (`sm.te.open.t.<kanal>`), aynı anda TEK bölüm açık (2026-12-25: biri açılınca öteki kapanır, "Tümünü
+// kapat" yalnız açık bölüm varken), kullanıcının eklediği bölüm açık gelir (yükleme / yedekten geri yükleme ile gelenler
+// kapalı), kayıt reddi ekran sırasındaki ilk hatalı bölümü açar ve kapalı hatalı bölümün başlığında sayı görünür; salt
+// okuyan ve kayıt sürerken de bölümler açılıp kapanır (alanlar kilitli kalır); kapalı bölüm taşınır.
 const { withApiFallback } = await vi.hoisted(() => import('./apiMock.js'))
 vi.mock('../api/client', () => ({
   formatDate: (s) => s ?? '',
@@ -99,23 +100,34 @@ describe('şablon düzenleyici — katlanır bölümler', () => {
     expect(openOf()).toEqual({ summary: 'false', issues: 'true', 'trend-note': 'false', charts: 'false' })
   })
 
-  it('"Tümünü aç" hepsini açar ve "Tümünü kapat" olur; "hepsi açık"ken bir bölüm kapatılınca diğerleri açık kalır', async () => {
+  it('tek açık bölüm: biri açılınca öteki kapanır; "Tümünü kapat" yalnız açık bölüm varken görünür, odağı başlığa verir', async () => {
     await openEditor()
-    fireEvent.click(screen.getByRole('button', { name: 'Tümünü aç' }))
-    expect(openOf()).toEqual({ summary: 'true', issues: 'true', 'trend-note': 'true', charts: 'true' })
-    expect(stored()).toEqual({ all: true })
-    expect(screen.getAllByRole('textbox', { name: 'Bölüm başlığı' })).toHaveLength(4)
+    // "Tümünü aç" yok; hiçbir bölüm açık değilken "Tümünü kapat" da yok
+    expect(screen.queryByRole('button', { name: 'Tümünü aç' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Tümünü kapat' })).toBeNull()
 
-    fireEvent.click(toggle('issues'))
-    expect(openOf()).toEqual({ summary: 'true', issues: 'false', 'trend-note': 'true', charts: 'true' })
-    // Biri kapalı → düğme yine "Tümünü aç"
-    fireEvent.click(screen.getByRole('button', { name: 'Tümünü aç' }))
-    expect(card('issues')).toHaveAttribute('data-open', 'true')
+    fireEvent.click(toggle('summary'))
+    expect(openOf()).toEqual({ summary: 'true', issues: 'false', 'trend-note': 'false', charts: 'false' })
+    fireEvent.click(toggle('charts'))
+    expect(openOf()).toEqual({ summary: 'false', issues: 'false', 'trend-note': 'false', charts: 'true' })
+    expect(stored()).toEqual({ ids: ['charts'] })
+    expect(screen.getAllByRole('textbox', { name: 'Bölüm başlığı' })).toHaveLength(1)
 
     fireEvent.click(screen.getByRole('button', { name: 'Tümünü kapat' }))
     expect(openOf()).toEqual({ summary: 'false', issues: 'false', 'trend-note': 'false', charts: 'false' })
     expect(stored()).toEqual({ ids: [] })
-    expect(screen.getByRole('button', { name: 'Tümünü aç' })).toBeInTheDocument()
+    // Düğme kalktı; odak az önce açık olan bölümün başlık düğmesinde (gövdeye düşmez)
+    expect(screen.queryByRole('button', { name: 'Tümünü kapat' })).toBeNull()
+    expect(toggle('charts')).toHaveFocus()
+  })
+
+  it('eski kayıttaki birden çok açık bölümden yalnız sonuncusu açık gösterilir', async () => {
+    rememberSectionsOpen('t', 10, ['issues', 'charts'])
+    await openEditor()
+    expect(openOf()).toEqual({ summary: 'false', issues: 'false', 'trend-note': 'false', charts: 'true' })
+    // İlk yazımda kayıt da tek kimliğe iner
+    fireEvent.click(toggle('summary'))
+    expect(stored()).toEqual({ ids: ['summary'] })
   })
 
   it('kullanıcının eklediği bölüm açık gelir; kayıt yanıtıyla yeniden kurulan bölümler açılmaz', async () => {
@@ -167,31 +179,27 @@ describe('şablon düzenleyici — katlanır bölümler', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Şablonu kaydet' }))
     expect(te().saveTemplate).not.toHaveBeenCalled()
-    // Hatalı iki bölüm açıldı, hatasız olanlar kapalı
-    await waitFor(() => expect(card('trend-note')).toHaveAttribute('data-open', 'true'))
-    expect(openOf()).toEqual({ summary: 'true', issues: 'false', 'trend-note': 'true', charts: 'false' })
-    expect(within(card('trend-note')).getByText('Bölüm başlığı boş olamaz; PDF\'te bu başlık görünür.')).toBeInTheDocument()
+    // Tek açık: ekran sırasındaki İLK hatalı bölüm (Göstergeler) açılır; öteki hatalı bölüm kapalı, başlığında sayı
+    await waitFor(() => expect(card('summary')).toHaveAttribute('data-open', 'true'))
+    expect(openOf()).toEqual({ summary: 'true', issues: 'false', 'trend-note': 'false', charts: 'false' })
     expect(within(card('summary')).getByText('Alan adı boş olamaz; raporda ve PDF\'te bu ad görünür.')).toBeInTheDocument()
-    // Açıkken sayı rozeti yok
-    expect(document.querySelector('[data-slot="te-section-invalid"]')).toBeNull()
-
-    // Kullanıcı kapatırsa hata sürdükçe kapalı kalır, başlıkta sayı görünür
-    fireEvent.click(toggle('trend-note'))
-    expect(card('trend-note')).toHaveAttribute('data-open', 'false')
     expect(within(card('trend-note')).getByText('1 alan düzeltilmeli')).toBeInTheDocument()
-    fireEvent.click(toggle('summary'))
+    // Açık bölümde sayı rozeti yok
+    expect(within(card('summary')).queryByText(/alan düzeltilmeli/)).toBeNull()
+
+    // Kullanıcı öteki hatalı bölümü açar → Göstergeler kapanır, başlığında sayı görünür
+    fireEvent.click(toggle('trend-note'))
+    expect(card('summary')).toHaveAttribute('data-open', 'false')
+    expect(within(card('trend-note')).getByText('Bölüm başlığı boş olamaz; PDF\'te bu başlık görünür.')).toBeInTheDocument()
     expect(within(card('summary')).getByText('1 alan düzeltilmeli')).toBeInTheDocument()
     expect(within(card('issues')).queryByText(/alan düzeltilmeli/)).toBeNull()
 
-    // Yeniden kaydet → hatalı bölümler yine açılır
-    fireEvent.click(screen.getByRole('button', { name: 'Şablonu kaydet' }))
-    expect(card('trend-note')).toHaveAttribute('data-open', 'true')
-    expect(card('summary')).toHaveAttribute('data-open', 'true')
-    expect(te().saveTemplate).not.toHaveBeenCalled()
-
-    // Düzeltilince hata kalkar; kapalı bölümde sayı da kalkar
+    // Düzelt, yeniden kaydet → kalan ilk hatalı bölüm (Göstergeler) açılır, düzeltilen bölüm kapanır ve sayısı kalkar
     fireEvent.change(within(card('trend-note')).getByRole('textbox', { name: 'Bölüm başlığı' }), { target: { value: 'Notlar' } })
-    fireEvent.click(toggle('trend-note'))
+    fireEvent.click(screen.getByRole('button', { name: 'Şablonu kaydet' }))
+    expect(te().saveTemplate).not.toHaveBeenCalled()
+    expect(card('summary')).toHaveAttribute('data-open', 'true')
+    expect(card('trend-note')).toHaveAttribute('data-open', 'false')
     expect(within(card('trend-note')).queryByText(/alan düzeltilmeli/)).toBeNull()
   })
 
@@ -207,9 +215,11 @@ describe('şablon düzenleyici — katlanır bölümler', () => {
     expect(within(card('issues')).getByRole('button', { name: /aşağı taşı$/ })).toBeDisabled()
     expect(screen.getByLabelText('Rapor başlığı')).toBeDisabled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tümünü aç' }))
-    expect(openOf()).toEqual({ summary: 'true', issues: 'true', 'trend-note': 'true', charts: 'true' })
-    for (const input of screen.getAllByRole('textbox', { name: 'Bölüm başlığı' })) expect(input).toBeDisabled()
+    // Tek açık kuralı salt okuyanda da: başka bölüm açılınca öncekisi kapanır
+    fireEvent.click(toggle('charts'))
+    expect(openOf()).toEqual({ summary: 'false', issues: 'false', 'trend-note': 'false', charts: 'true' })
+    expect(within(card('charts')).getByRole('textbox', { name: 'Bölüm başlığı' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Tümünü kapat' })).not.toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Bölüm ekle' })).toBeNull()
   })
 
@@ -228,7 +238,7 @@ describe('şablon düzenleyici — katlanır bölümler', () => {
     expect(card('charts')).toHaveAttribute('data-open', 'true')
     expect(within(card('charts')).getByRole('textbox', { name: 'Bölüm başlığı' })).toBeDisabled()
     expect(within(card('charts')).getByRole('button', { name: '“Grafikler” yukarı taşı' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Tümünü aç' })).not.toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Tümünü kapat' })).not.toBeDisabled()
 
     pending.resolve({ success: true, data: { template: { ...TEMPLATE, title: '{kanal} Kanalı Teknik Hata Raporu' }, version: 4 } })
     await waitFor(() => expect(screen.getByLabelText('Rapor başlığı')).not.toBeDisabled())

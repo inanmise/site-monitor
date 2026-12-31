@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { BellRing, CalendarDays, Clock, Mail, MessageSquareText, PauseCircle, Plus, RotateCcw, Smartphone, Timer, Trash2, X } from 'lucide-react'
+import { Activity, BellRing, CalendarDays, Clock, Mail, MessageSquareText, PauseCircle, Plus, RotateCcw, Smartphone, Timer, Trash2, X } from 'lucide-react'
 import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import { useToast } from '../ui/Toast.jsx'
@@ -86,6 +86,8 @@ export default function RoutineTeamSettings({
   const [problemsKnown, setProblemsKnown] = useState(false)
   // N-C gün sonu bildirimleri (kanal özeti, müdür bildirimi) yalnız sunucu anahtarları gönderiyorsa (eski sürüm yok sayardı)
   const [dayNoticesKnown, setDayNoticesKnown] = useState(false)
+  // N-B otomatik tamamlama yalnız sunucu `auto_complete` gönderiyorsa (eski sürüm anahtarı yok sayardı)
+  const [autoKnown, setAutoKnown] = useState(false)
   const [meta, setMeta] = useState({
     version: 0, by: null, at: null, canEditTemplate: true, canDelete: false, deleted: null, templateVersion: 0,
   })
@@ -124,6 +126,7 @@ export default function RoutineTeamSettings({
     setForm(s)
     setProblemsKnown(!!d.settings && typeof d.settings.problems === 'object' && d.settings.problems != null)
     setDayNoticesKnown(!!d.settings && typeof d.settings.channel_summary === 'boolean' && typeof d.settings.manager_notice === 'boolean')
+    setAutoKnown(!!d.settings && typeof d.settings.auto_complete === 'boolean')
     setMeta({
       version: Number.isInteger(d.settings_version) ? d.settings_version : 0,
       by: d.settings_updated_by_name || null,
@@ -503,6 +506,15 @@ export default function RoutineTeamSettings({
             </>
           )}
         </SectionCard>
+
+        {autoKnown && (
+          <SectionCard slot="or-set-auto" icon={Activity} title={t('or.set.autoTitle')} description={t('or.set.autoDesc')}>
+            <SwitchRow id={`${uid}-ac`} slot="or-set-auto-complete" field="settings.auto_complete"
+              label={t('or.set.autoComplete')} hint={t('or.set.autoCompleteHint')} checked={form.auto_complete}
+              disabled={locked} error={errors['settings.auto_complete']}
+              onChange={(v) => set((f) => ({ ...f, auto_complete: v }), 'settings.auto_complete')} />
+          </SectionCard>
+        )}
 
         {form.problems && problemsKnown && (
           <SectionCard slot="or-set-problems" icon={Timer} title={t('or.set.problemsTitle')} description={t('or.set.problemsDesc')}>

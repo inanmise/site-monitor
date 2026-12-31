@@ -16,6 +16,18 @@ vi.mock('../contexts/PermissionsProvider.jsx', () => ({
   }),
   PermissionsProvider: ({ children }) => children,
 }))
+// Kart düzeni (dar kap) için genişlik: 0 = jsdom'un varsayılanı (tablo); testler ayarlayabilir
+const width = vi.hoisted(() => ({ value: 0 }))
+vi.mock('../hooks/useElementWidth.js', async (orig) => {
+  const actual = await orig()
+  return {
+    ...actual,
+    useElementWidth: () => {
+      const [ref, w] = actual.useElementWidth()
+      return [ref, width.value || w]
+    },
+  }
+})
 const { withApiFallback } = await vi.hoisted(() => import('./apiMock.js'))
 vi.mock('../api/client', () => ({
   formatDate: (s) => s ?? '',
@@ -30,6 +42,7 @@ vi.mock('../api/client', () => ({
 }))
 import { api } from '../api/client'
 import { LANG_STORAGE_KEY } from '../i18n/dateLocale.js'
+import { personalKey } from '../utils/personalStorage.js'
 import TechErrorReportsPage from '../components/techerror/TechErrorReportsPage.jsx'
 import IncidentImportDialog from '../components/techerror/incidents/IncidentImportDialog.jsx'
 
@@ -84,6 +97,7 @@ function deferred() {
 beforeEach(() => {
   vi.clearAllMocks()
   perm.incidents = true
+  width.value = 0
   try { localStorage.clear(); localStorage.setItem(LANG_STORAGE_KEY, 'tr') } catch { /* yok */ }
   openAllSections()
   window.history.replaceState({}, '', '/?tab=channelreports&te_view=report&te_ch=10&te_rep=100')
@@ -828,5 +842,218 @@ describe('düzenleyiciyle bağlantı — inceleme düzeltmeleri (2026-11-20)', (
     expect(dlg.querySelector('[data-slot="te-inc-import-error"]').textContent).toContain('başka biri tarafından bu rapora alındı')
     await waitFor(() => expect(te().report.mock.calls.length).toBeGreaterThan(reportCalls))
     expect(screen.getByRole('dialog', { name: 'Olay kaydından konu al' })).toBeInTheDocument()
+  })
+})
+
+describe('içe alma penceresi — kanal süzgeci ve ayrıntılar (2026-12-25)', () => {
+  const FACET = [{ name: 'Mobil', count: 2 }, { name: 'İnternet Şubesi', count: 5 }]
+  const withChannels = (items, channels = FACET, extra = {}) => ({ success: true, data: { items, total: items.length, page: 0,
+    size: 10, period: { year: 2026, month: 9 }, channels, channels_truncated: false, report_channel_match: 'Mobil', ...extra } })
+  const storeKey = () => personalKey('sm.te.incChan.10')
+  const filter = () => document.querySelector('[data-slot="te-inc-channel-filter"]')
+  const lastParams = () => te().incidentCandidates.mock.calls.at(-1)[1]
+  const channelBox = (dlg) => within(dlg).getByRole('combobox', { name: 'Olay kanalı' })
+  const openDialog = (props = {}) => render(<IncidentImportDialog open reportId="100" sections={SECTIONS} initialSectionId="issues"
+    counts={{ issues: 0 }} importedIds={new Set()} period={{ year: 2026, month: 9 }} onClose={vi.fn()}
+    onImport={vi.fn(async () => ({ ok: true }))} channelId={10} channelName="Mobil" {...props} />)
+  const RICH = {
+    service: 'odeme.example.com', affected_services: 'Kart ödemesi, EFT', duration_minutes: 95, outage_id: 'INC-2026-0915',
+    category: 'DATABASE', error_code: 'E-4012', function_code: 'FN-77', channel_code: 'MOB', problem_types: 'Zaman aşımı',
+    detected_at: '2026-09-12T11:05:00', affected_app: 'Mobil Şube Uygulaması (Android ve iOS)', affected_systems: 'Ödeme API',
+    description_excerpt: 'Veritabanı bağlantı havuzu doldu.\nİşlemler zaman aşımına düştü.', rca_excerpt: 'Havuz sınırı düşük ayarlanmıştı.',
+  }
+
+  it('raporun kanalı ön seçilir: ilk istek kanalla gider, süzgeç o kanalı gösterir; otomatik karar hatırlanmaz', async () => {
+    te().incidentCandidates.mockResolvedValue(withChannels([cand(9, 'Ödeme API kesintisi')]))
+    openDialog()
+    const dlg = await dialog()
+    await waitFor(() => expect(rowOf(9)).not.toBeNull())
+    expect(te().incidentCandidates).toHaveBeenCalledTimes(1)
+    expect(te().incidentCandidates.mock.calls[0][1]).toMatchObject({ channel: 'Mobil', q: '', page: 0, overlap: false })
+    expect(filter().getAttribute('data-channel')).toBe('Mobil')
+    expect(channelBox(dlg).textContent).toContain('Mobil (2 olay)')
+    expect(dlg.querySelector('[data-slot="te-inc-channel-all"]')).not.toBeNull()
+    expect(dlg.querySelector('[data-slot="te-inc-channel-note"]')).toBeNull()
+    expect(localStorage.getItem(storeKey())).toBeNull()
+  })
+
+  it('kanal adı Türkçe harf ve büyük/küçük harf duyarsız eşleşir', async () => {
+    te().incidentCandidates.mockResolvedValue(withChannels([cand(9, 'Ödeme API kesintisi', { channel: 'İnternet Şubesi' })]))
+    openDialog({ channelName: 'İNTERNET ŞUBESİ' })
+    const dlg = await dialog()
+    await waitFor(() => expect(rowOf(9)).not.toBeNull())
+    expect(te().incidentCandidates).toHaveBeenCalledTimes(1)
+    expect(channelBox(dlg).textContent).toContain('İnternet Şubesi (5 olay)')
+    expect(dlg.querySelector('[data-slot="te-inc-channel-note"]')).toBeNull()
+  })
+
+  it('raporun kanalının olayı yoksa tümüne düşer ve bunu söyler; ilk (eski süzgeçli) yanıt gösterilmez', async () => {
+    const pos = [{ name: 'POS', count: 3 }]
+    te().incidentCandidates
+      .mockResolvedValueOnce(withChannels([], pos, { total: 0, report_channel_match: null }))
+      .mockResolvedValue(withChannels([cand(9, 'Ödeme API kesintisi', { channel: 'POS' })], pos, { report_channel_match: null }))
+    openDialog()
+    const dlg = await dialog()
+    await waitFor(() => expect(rowOf(9)).not.toBeNull())
+    expect(te().incidentCandidates).toHaveBeenCalledTimes(2)
+    expect(te().incidentCandidates.mock.calls[0][1]).toMatchObject({ channel: 'Mobil' })
+    expect('channel' in te().incidentCandidates.mock.calls[1][1]).toBe(false)
+    expect(dlg.querySelector('[data-slot="te-inc-channel-note"]').textContent)
+      .toContain('“Mobil” kanalına ait olay kaydı bulunamadı; tüm kanalların olayları gösteriliyor')
+    expect(filter().getAttribute('data-channel')).toBeNull()
+    expect(dlg.querySelector('[data-slot="te-inc-channel-all"]')).toBeNull()
+    expect(dlg.querySelector('[data-slot="te-inc-empty"]')).toBeNull()
+    expect(localStorage.getItem(storeKey())).toBeNull()
+  })
+
+  it('"Tüm kanalları göster" süzgeci kaldırır, seçim bu kanal için hatırlanır; sonraki açılış hatırlananı kullanır', async () => {
+    te().incidentCandidates.mockResolvedValue(withChannels([cand(9, 'Ödeme API kesintisi')]))
+    const view = openDialog()
+    const dlg = await dialog()
+    await waitFor(() => expect(rowOf(9)).not.toBeNull())
+    fireEvent.click(dlg.querySelector('[data-slot="te-inc-channel-all"]'))
+    await waitFor(() => expect(te().incidentCandidates).toHaveBeenCalledTimes(2))
+    expect('channel' in lastParams()).toBe(false)
+    await waitFor(() => expect(filter().getAttribute('data-channel')).toBeNull())
+    expect(JSON.parse(localStorage.getItem(storeKey()))).toBe('')
+    view.unmount()
+
+    te().incidentCandidates.mockClear()
+    openDialog()
+    await dialog()
+    await waitFor(() => expect(rowOf(9)).not.toBeNull())
+    expect(te().incidentCandidates).toHaveBeenCalledTimes(1)
+    expect('channel' in te().incidentCandidates.mock.calls[0][1]).toBe(false)
+  })
+
+  it('listeden kanal seçilir: istek o kanalla gider ve seçim hatırlanır; hatırlanan seçim raporun kanalından önce gelir', async () => {
+    te().incidentCandidates.mockResolvedValue(withChannels([cand(9, 'Ödeme API kesintisi')]))
+    const view = openDialog()
+    const dlg = await dialog()
+    await waitFor(() => expect(rowOf(9)).not.toBeNull())
+    fireEvent.mouseDown(channelBox(dlg))
+    fireEvent.mouseDown(await screen.findByText('İnternet Şubesi (5 olay)'))
+    await waitFor(() => expect(lastParams()).toMatchObject({ channel: 'İnternet Şubesi', page: 0 }))
+    expect(JSON.parse(localStorage.getItem(storeKey()))).toBe('İnternet Şubesi')
+    view.unmount()
+
+    te().incidentCandidates.mockClear()
+    openDialog()
+    await dialog()
+    await waitFor(() => expect(rowOf(9)).not.toBeNull())
+    expect(te().incidentCandidates.mock.calls[0][1]).toMatchObject({ channel: 'İnternet Şubesi' })
+    expect(filter().getAttribute('data-channel')).toBe('İnternet Şubesi')
+  })
+
+  it('eski sunucu (kanal listesi yok): süzgeç ve not çizilmez, ön seçim sessizce düşer', async () => {
+    openDialog()
+    const dlg = await dialog()
+    await waitFor(() => expect(rowOf(9)).not.toBeNull())
+    expect(filter()).toBeNull()
+    expect(dlg.querySelector('[data-slot="te-inc-channel-note"]')).toBeNull()
+    expect('channel' in lastParams()).toBe(false)
+  })
+
+  it('seçili kanalda aramayla eşleşme yoksa boş durum kanalı adlandırır ve "Tüm kanalları göster" sunar', async () => {
+    te().incidentCandidates.mockResolvedValue(withChannels([cand(9, 'Ödeme API kesintisi')]))
+    openDialog()
+    const dlg = await dialog()
+    await waitFor(() => expect(rowOf(9)).not.toBeNull())
+    te().incidentCandidates.mockResolvedValue(withChannels([], FACET, { total: 0 }))
+    fireEvent.change(screen.getByLabelText('Olay kaydı ara'), { target: { value: 'kart' } })
+    const empty = await waitFor(() => {
+      const el = dlg.querySelector('[data-slot="te-inc-empty"][data-kind="channel"]')
+      expect(el).not.toBeNull()
+      return el
+    })
+    expect(lastParams()).toMatchObject({ q: 'kart', channel: 'Mobil' })
+    expect(empty.textContent).toContain('“Mobil” kanalında bu süzgeçlerle eşleşen olay kaydı yok')
+    te().incidentCandidates.mockResolvedValue(withChannels([cand(11, 'Kart doğrulama gecikmesi')]))
+    fireEvent.click(dlg.querySelector('[data-slot="te-inc-empty-all"]'))
+    await waitFor(() => expect(rowOf(11)).not.toBeNull())
+    expect(lastParams()).toMatchObject({ q: 'kart' })
+    expect('channel' in lastParams()).toBe(false)
+  })
+
+  it('satır özeti yalnız olan değerleri yazar; tabloda "Ayrıntılar" alt satırı açıp kapatır', async () => {
+    te().incidentCandidates.mockResolvedValue(withChannels([
+      cand(9, 'Ödeme API kesintisi', RICH),
+      cand(11, 'Kart doğrulama gecikmesi', { tech_error_count: null, outage_related: null, affected_customers: null, resolved_at: null,
+        channel: null }),
+    ]))
+    openDialog({ channelId: null, channelName: '' })
+    const dlg = await dialog()
+    await waitFor(() => expect(rowOf(9)).not.toBeNull())
+    const r9 = rowOf(9)
+    expect(r9.textContent).toContain('Kanal: Mobil')
+    expect(r9.textContent).toContain('Alan adı / servis: odeme.example.com')
+    expect(r9.textContent).toContain('Etkilenen servisler: Kart ödemesi, EFT')
+    expect(r9.textContent).toContain('Süre: 1 sa 35 dk')
+    expect(r9.textContent).toContain('Kesinti kaynaklı (Kesinti ID: INC-2026-0915)')
+    // Bilinmeyen değerler yazılmaz (0 değil); ayrıntısı olmayan satırda düğme yok
+    const r11 = rowOf(11)
+    expect(r11.querySelector('[data-slot="te-inc-place"]')).toBeNull()
+    expect(r11.textContent).toContain('Sayı girilmemiş')
+    expect(r11.textContent).not.toContain('Süre:')
+    expect(r11.querySelector('[data-slot="te-inc-details-toggle"]')).toBeNull()
+
+    const toggle = within(r9).getByRole('button', { name: 'Ayrıntılar: Ödeme API kesintisi' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(dlg.querySelector('[data-slot="te-inc-details"]')).toBeNull()
+    fireEvent.click(toggle)
+    const det = await waitFor(() => {
+      const el = dlg.querySelector('[data-slot="te-inc-details-row"][data-incident="9"] [data-slot="te-inc-details"]')
+      expect(el).not.toBeNull()
+      return el
+    })
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.getAttribute('aria-controls')).toBe(det.id)
+    const detail = (k) => det.querySelector(`[data-detail="${k}"]`)?.textContent || ''
+    expect(detail('category')).toContain('Veritabanı')
+    expect(detail('ecode')).toContain('E-4012')
+    expect(detail('fcode')).toContain('FN-77')
+    expect(detail('ccode')).toContain('MOB')
+    expect(detail('types')).toContain('Zaman aşımı')
+    expect(detail('detected')).toContain('Tespit zamanı')
+    expect(detail('app')).toContain('Mobil Şube Uygulaması (Android ve iOS)')
+    expect(detail('systems')).toContain('Ödeme API')
+    expect(detail('description')).toContain('Veritabanı bağlantı havuzu doldu.')
+    expect(detail('rca')).toContain('Havuz sınırı düşük ayarlanmıştı.')
+    fireEvent.click(toggle)
+    await waitFor(() => expect(dlg.querySelector('[data-slot="te-inc-details-row"]')).toBeNull())
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('dar kapta (kart düzeni) "Ayrıntılar" açılır kapanır', async () => {
+    width.value = 400
+    te().incidentCandidates.mockResolvedValue(withChannels([cand(9, 'Ödeme API kesintisi', RICH)]))
+    openDialog()
+    const dlg = await dialog()
+    await waitFor(() => expect(dlg.querySelector('[data-slot="te-inc-cards"]')).not.toBeNull())
+    const r9 = rowOf(9)
+    expect(r9.tagName).toBe('LI')
+    expect(r9.textContent).toContain('Kanal: Mobil')
+    const toggle = within(r9).getByRole('button', { name: 'Ayrıntılar: Ödeme API kesintisi' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(r9.querySelector('[data-slot="te-inc-details"]')).toBeNull()
+    fireEvent.click(toggle)
+    await waitFor(() => expect(r9.querySelector('[data-slot="te-inc-details"]')).not.toBeNull())
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(r9.querySelector('[data-detail="ecode"]').textContent).toContain('E-4012')
+    fireEvent.click(toggle)
+    await waitFor(() => expect(r9.querySelector('[data-slot="te-inc-details"]')).toBeNull())
+  })
+
+  it('düzenleyici raporun kanalını pencereye verir: ilk aday isteği o kanalla gider', async () => {
+    te().report.mockResolvedValue(respond())
+    te().incidentCandidates.mockResolvedValue(withChannels([cand(9, 'Ödeme API kesintisi')]))
+    render(<TechErrorReportsPage />)
+    await screen.findByRole('heading', { name: TITLE })
+    await waitFor(() => expect(document.querySelector('[data-slot="te-inc-import"]')).not.toBeNull())
+    fireEvent.click(document.querySelector('[data-slot="te-inc-import"]'))
+    await dialog()
+    await waitFor(() => expect(rowOf(9)).not.toBeNull())
+    expect(te().incidentCandidates.mock.calls[0][1]).toMatchObject({ channel: 'Mobil' })
+    expect(filter().getAttribute('data-channel')).toBe('Mobil')
   })
 })

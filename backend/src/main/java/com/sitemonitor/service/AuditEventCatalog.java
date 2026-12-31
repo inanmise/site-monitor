@@ -422,6 +422,9 @@ public final class AuditEventCatalog {
             "TECH_ERROR_REPORT_APPROVAL_REQUEST", // PO onayına gönderildi (2026-10-17, S6)
             "TECH_ERROR_REPORT_APPROVE",  // PO onayladı → yöneticilere gönderim (via=app | email_token)
             "TECH_ERROR_REPORT_REJECT",   // PO reddetti (not)
+            "TECH_ERROR_REVIEW_NOTE_ADD",     // PO onay beklerken bölüme / alana not düştü (taslak; UX paket B, 2026-12-25)
+            "TECH_ERROR_REVIEW_NOTE_DELETE",  // PO kendi taslak notunu sildi
+            "TECH_ERROR_REVIEW_NOTE_RESOLVE", // takım gönderilmiş bölüm notunu çözüldü işaretledi
             "TECH_ERROR_APPROVAL_LINK_DENIED", // onay bağlantısı geçersiz / süresi dolmuş / bakım
             "TECH_ERROR_APPROVAL_LINK_NOT_NEEDED", // onay bağlantısı açıldı ama kanalın onay akışı kaldırılmış (nötr bilgi, 2026-10-18)
             "TECH_ERROR_SETTINGS_SAVE",   // modül görünürlüğü (takım listesi) kaydedildi
@@ -442,6 +445,7 @@ public final class AuditEventCatalog {
             "USER_AD_SYNC_ABORT",         // gece AD eşitlemesi eşik aşıldığı için durdu — hiçbir hesap değişmedi (sistem; Y2)
             "USER_AD_SYNC_RUN",           // yönetici gece AD eşitlemesini elle başlattı (Y2)
             "USER_ONCALL_REMINDER_SAVE",  // kişisel nöbet başlangıç hatırlatması tercihi (İ3 §12, 2026-12-03)
+            "USER_MYDASH_MAIL_SAVE",      // Kişisel Panom sabah özeti aboneliği (P-D, 2026-12-25)
             "USER_FIELD_UNLOCK",          // global yönetici: LDAP alan kilidini kaldır (2026-09-30)
             "USER_LDAP_RESYNC",           // yönetici: kullanıcıyı AD'den yeniden eşitle (2026-09-26)
             "USER_PROVISION_FROM_AD",     // yönetici: AD'den kullanıcı çek (giriş olmadan ekle, 2026-11-11)

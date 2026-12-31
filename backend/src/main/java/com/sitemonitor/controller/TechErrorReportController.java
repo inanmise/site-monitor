@@ -192,13 +192,18 @@ public class TechErrorReportController {
         service.reconcileQueued(ids);                        // kuyruktaki gönderimler sonuçlandıysa durum güncel
         Map<Long, TechErrorReportRepository.Row> periodRows = service.periodRows(ids, period);
         Map<Long, Long> counts = service.reportCounts(ids);
+        // Dönem raporunun doluluk ölçüsü (2026-12-25, UX A): toplu, sabit sayıda sorgu; okunamayan raporda alan yok
+        Map<Long, com.sitemonitor.service.techerror.TechErrorReadiness.Progress> readiness =
+                service.periodReadiness(periodRows, period);
 
         List<Map<String, Object>> channelRows = new ArrayList<>();
         for (TechErrorChannel ch : shown) {
             Map<String, Object> m = channelDto(ch, teamMap.get(ch.getTeamId()), session, writer);
             m.put("report_count", counts.getOrDefault(ch.getId(), 0L));
             TechErrorReportRepository.Row pr = periodRows.get(ch.getId());
-            m.put("period_report", pr == null ? null : maskSharedPeople(statusDto(pr, service.now()), session, ch.getTeamId()));
+            Map<String, Object> prDto = pr == null ? null : maskSharedPeople(statusDto(pr, service.now()), session, ch.getTeamId());
+            if (prDto != null && readiness.get(ch.getId()) != null) prDto.put("readiness", readiness.get(ch.getId()).asMap());
+            m.put("period_report", prDto);
             channelRows.add(m);
         }
         // Eksikler penceresi (2026-11-15): onay akışlı (yönetici alıcısı dolu) ETKİN kanalı olan takımlar — yalnız onlar için

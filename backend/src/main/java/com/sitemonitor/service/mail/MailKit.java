@@ -245,13 +245,18 @@ public final class MailKit {
 
     /** Alt bilgi: (isteğe bağlı) "Neden bu e-postayı aldınız?" + meta satırı. Kartın alt köşeleri yuvarlak. */
     public static String footer(String whyHtml, String metaHtml) {
+        return footer(whyHtml, metaHtml, "Neden bu e-postayı aldınız?");
+    }
+
+    /** {@link #footer(String, String)} — etiket verilir (İngilizce belge: {@link MailDoc#english()}). */
+    public static String footer(String whyHtml, String metaHtml, String whyLabel) {
         StringBuilder sb = new StringBuilder();
         sb.append("<tr><td class=\"px\" bgcolor=\"").append(SUBTLE).append("\" style=\"padding:16px 24px 20px;background-color:")
           .append(SUBTLE).append(";border-top:1px solid ").append(BORDER).append(";border-radius:0 0 ")
           .append(RADIUS_CARD).append("px ").append(RADIUS_CARD).append("px;").append(font()).append("\">");
         if (whyHtml != null && !whyHtml.isBlank()) {
             sb.append("<p style=\"margin:0 0 2px;font-size:13px;line-height:20px;font-weight:600;color:").append(FG)
-              .append("\">Neden bu e-postayı aldınız?</p>")
+              .append("\">").append(esc(whyLabel)).append("</p>")
               .append("<p style=\"margin:0 0 10px;font-size:13px;line-height:20px;color:").append(MUTED).append("\">")
               .append(whyHtml).append("</p>");
         }

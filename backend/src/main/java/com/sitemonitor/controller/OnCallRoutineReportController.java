@@ -285,7 +285,8 @@ public class OnCallRoutineReportController {
             }
             OnCallRoutineAuditReportService.Built b;
             try {
-                b = audits.build(c, f, t, OnCallRoutineController.actor(session));
+                b = audits.build(c, f, t, OnCallRoutineController.actor(session),
+                        (res, act) -> permissionService.allows(session, res, act));
             } catch (RuntimeException e) {
                 auditLimiter.refund(key, now);
                 throw e;

@@ -74,13 +74,16 @@ public interface LatestCheckRepository extends JpaRepository<LatestCheck, String
     int renameDomain(@Param("oldDomain") String oldDomain, @Param("newDomain") String newDomain);
 
     /**
-     * Derin PQ ölçümü sahiplenmesi (2026-12-24, paket K-A): damga yoksa ya da {@code cutoff}'tan eskiyse {@code now} yazar.
-     * 1 satır = bu pod ölçer; 0 = başka pod / başka tur ölçtü (günde en çok bir ölçüm).
+     * Derin PQ ölçümü sahiplenmesi (2026-12-24, paket K-A): ölçüm ({@code pq_deep_at}) ve sahiplenme
+     * ({@code pq_deep_claim_at}) damgaları yoksa ya da {@code cutoff}'tan eskiyse {@code pq_deep_claim_at = now} yazar.
+     * 1 satır = bu pod ölçer; 0 = başka pod / başka tur ölçtü ya da bugün denendi (günde en çok bir ölçüm). Ölçüm zamanına
+     * dokunmaz: eski ölçüm ölçüm sürerken de eski kalır.
      */
     @Modifying
     @org.springframework.transaction.annotation.Transactional
-    @Query("UPDATE LatestCheck l SET l.pqDeepAt = :now WHERE l.domain = :domain "
-         + "AND (l.pqDeepAt IS NULL OR l.pqDeepAt < :cutoff)")
+    @Query("UPDATE LatestCheck l SET l.pqDeepClaimAt = :now WHERE l.domain = :domain "
+         + "AND (l.pqDeepAt IS NULL OR l.pqDeepAt < :cutoff) "
+         + "AND (l.pqDeepClaimAt IS NULL OR l.pqDeepClaimAt < :cutoff)")
     int claimPqDeep(@Param("domain") String domain, @Param("now") String now, @Param("cutoff") String cutoff);
 
     /** Derin PQ ölçümünün sonucu (yalnız bu üç sütun; hafif kontrolün kaydı bunlara dokunmaz). */

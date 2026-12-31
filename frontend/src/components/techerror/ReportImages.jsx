@@ -1,5 +1,5 @@
 import { memo, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { History, ImagePlus, RefreshCw, Trash2, Upload, ZoomIn } from 'lucide-react'
+import { History, ImagePlus, PenLine, RefreshCw, Trash2, Upload, ZoomIn } from 'lucide-react'
 import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import { useToast } from '../ui/Toast.jsx'
@@ -25,10 +25,26 @@ import {
 } from './capture/CaptureParts.jsx'
 import { postImagesChanged } from './capture/imageSync.js'
 import { UNDO_MS, registerUndo, snapshotImage } from './imageUndo.js'
+import { importWithDeadline, isImportTimeout } from '../../utils/importWithDeadline.js'
 
 /** Tarayıcının açıp PNG / JPEG'e çevirebildiği türler (sunucu yalnız PNG / JPEG alır — imagePrep çevirir). */
 const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif'
 const BYTE_PARAMS = new Set(['te.img.errTooBig', 'te.img.errStillLarge'])
+
+/*
+ * Görsel düzenleme (2026-12-25, C): düzenleyici ayrı (tembel) bir parçadır — ilk "Düzenle"de süre sınırlı yüklenir, sonra
+ * bellekte kalır. Asıl baytlar görsel ucundan okunur (≤ 5 MB, süre sınırlı); düzenleme tarayıcıda yapılır, sonuç yuvanın
+ * OLAĞAN yükleme yolundan gider.
+ */
+const EDIT_FETCH_TIMEOUT_MS = 30000
+let annotateDialog = null
+function loadAnnotateDialog() {
+  if (annotateDialog) return Promise.resolve(annotateDialog)
+  return importWithDeadline(() => import('./annotate/ImageAnnotateDialog.jsx')).then((m) => {
+    annotateDialog = m.default
+    return annotateDialog
+  })
+}
 /**
  * Konu görselinden önceki kayıt neden olmadı (inceleme 2026-10-18 — "işaretli alanları düzeltin" her nedende yanlıştı):
  * `beforeUpload` `{ ok, reason }` döner; bilinmeyen / eski boolean cevap `invalid` gibi okunur.
@@ -231,7 +247,7 @@ function SlotTile({ slot, image, reportId, resolve, uiLang, readOnly, onImagesCh
   // görsel bellekte bekletilir (son inceleme 2026-10-18: kırpılmış ekran görüntüsü yeniden alınmak zorundaydı); başarıda, yeni
   // yüklemede ya da "Vazgeç"te bırakılır. `{ prepared, startId }`: startId = yükleme BAŞLADIĞINDA yuvadaki görselin kimliği
   // (yeniden deneme öteki pencerenin o arada koyduğu görseli sormadan ezmesin — inceleme 2026-10-19)
-  const [kept, setKept] = useState(null)
+  const [kept, setKeptState] = useState(null)
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -244,6 +260,8 @@ function SlotTile({ slot, image, reportId, resolve, uiLang, readOnly, onImagesCh
   busyRef.current = busy
   const keptRef = useRef(kept)
   keptRef.current = kept
+  // Başvuru hemen güncellenir: görsel düzenleyicinin kaydı (C) yükleme biter bitmez bekletilen görseli okur (çizim beklenmez)
+  const setKept = useCallback((v) => { keptRef.current = v; setKeptState(v) }, [])
 
   // Geri alma (2026-11-20, A3): yuva başına EN ÇOK bir bildirim — yeni silme / değiştirme öncekini kapatır; bildirim
   // kapanınca (süre, X, yuva sökülmesi, oturum sıfırlama) tutulan baytlar bırakılır
@@ -269,10 +287,11 @@ function SlotTile({ slot, image, reportId, resolve, uiLang, readOnly, onImagesCh
 
   // Geri alma için görsel okumaları (inceleme 2026-11-20): yuva sökülünce kesilir; okuma hiç atmaz (kesilince null)
   const snapAborts = useRef(new Set())
-  const startSnapshot = useCallback((target) => {
+  const startSnapshot = useCallback((target, { timeoutMs } = {}) => {
     const ctl = new AbortController()
     snapAborts.current.add(ctl)
-    const promise = snapshotImage(target, api.techErrors.imageUrl(target.id), { signal: ctl.signal })
+    const opts = timeoutMs ? { signal: ctl.signal, timeoutMs } : { signal: ctl.signal }
+    const promise = snapshotImage(target, api.techErrors.imageUrl(target.id), opts)
       .finally(() => { snapAborts.current.delete(ctl) })
     return { promise, abort: () => ctl.abort() }
   }, [])
@@ -545,6 +564,113 @@ function SlotTile({ slot, image, reportId, resolve, uiLang, readOnly, onImagesCh
     }
   }
 
+  // ── Görsel düzenleme (2026-12-25, C) ─────────────────────────────────────────────────────────────────────────
+  // "Düzenle": yuvadaki görselin baytları okunur, düzenleyici (tembel parça) açılır; bulanıklaştırma / kapatma / kutu / ok /
+  // yazı tarayıcıda görsele işlenir. Kayıt yuvanın OLAĞAN yolundan gider (hazırlama, toplam sınırı, kilit çakışmasında tek
+  // yeniden deneme, öteki pencereye duyuru) ve asıl görsel için "Geri al" sunulur. Kayıt olmazsa pencere AÇIK kalır.
+  const [editing, setEditing] = useState(null)      // { Comp, file (asıl baytlar), target (açıldığındaki görsel) }
+  const editingRef = useRef(null)
+  editingRef.current = editing
+  const [opening, setOpening] = useState(false)
+  const openingRef = useRef(false)
+  const editBtnRef = useRef(null)
+  // Düzenlemenin gönderilemeyen (bekletilen) hâli: `{ kept, file }` — yalnız AYNI dışa aktarılmış dosya yeniden kaydedilirse
+  // bekletilen hazırlanmış dosya gider; o arada düzenleme değiştiyse (yeni dosya) yenisi olağan yoldan yüklenir
+  const editKeptRef = useRef(null)
+
+  async function openEditor() {
+    const target = imageRef.current
+    if (!target || readOnlyRef.current || busyRef.current || openingRef.current) return
+    openingRef.current = true
+    setOpening(true)
+    setError(null)
+    const snap = startSnapshot(target, { timeoutMs: EDIT_FETCH_TIMEOUT_MS })
+    try {
+      let Comp
+      try {
+        Comp = await loadAnnotateDialog()
+      } catch (e) {
+        snap.abort()
+        if (alive.current) setError(isImportTimeout(e) && e?.message ? e.message : t('te.ann.chunkFailed'))
+        return
+      }
+      const file = await snap.promise
+      if (!alive.current || readOnlyRef.current) return
+      if (!file) { setError(t('te.ann.loadFailed')); return }
+      // Baytlar okunurken yuvaya başka görsel geldiyse (öteki pencere) eskisi düzenlenmez
+      if ((imageRef.current?.id ?? null) !== target.id) { setError(t('te.ann.changed')); return }
+      editKeptRef.current = null
+      setEditing({ Comp, file, target })
+    } finally {
+      openingRef.current = false
+      if (alive.current) setOpening(false)
+    }
+  }
+
+  /** Düzenleyicinin kaydı: `{ ok: true }` → pencere kapanır; aksi hâlde `{ ok: false, message }` pencerede gösterilir. */
+  async function saveEdited(file) {
+    const ed = editingRef.current
+    if (!ed || !file) return { ok: false }
+    if (readOnlyRef.current) return { ok: false, message: t('te.ann.readOnly') }
+    if (busyRef.current) return { ok: false, message: t('te.ann.busy') }
+    // Önceki kayıt gönderilemediyse (ağ hatası / kilit çakışması) aynı hazırlanmış dosya yeniden gönderilir: yuva yeniden
+    // okunur, sunucu o arada kaydetmişse iş bitmiş sayılır (yuvanın "Yeniden dene" kuralı)
+    const heldEntry = editKeptRef.current
+    const held = heldEntry?.kept && heldEntry.kept === keptRef.current && heldEntry.file === file ? heldEntry.kept : null
+    if (!held && (imageRef.current?.id ?? null) !== ed.target.id) {
+      const yes = await showConfirm({ title: t('te.ann.changedTitle'), message: t('te.ann.changedBody', fullLabel),
+        confirmText: t('te.img.replace'), cancelText: t('te.cancel') })
+      if (!alive.current) return { ok: false }
+      if (!yes) return { ok: false, message: t('te.ann.notSaved') }
+    }
+    let uploaded = null
+    if (held) {
+      setError(null)
+      setBusy(true)
+      busyRef.current = true
+      setPhase('upload')
+      try {
+        uploaded = (await send(held.prepared, held.startId, true)) || null
+      } finally {
+        if (alive.current) {
+          setBusy(false)
+          setPhase(null)
+        }
+      }
+    } else {
+      // Kendi okuması yok: asıl baytlar zaten elde (aşağıda "Geri al"a verilir)
+      uploaded = (await upload(file, { undo: false, advance: false })) || null
+    }
+    if (!alive.current) return { ok: !!uploaded }
+    if (uploaded) {
+      editKeptRef.current = null
+      offerUndo('replace', ed.file, uploaded.id ?? null)
+      setEditing(null)
+      return { ok: true }
+    }
+    editKeptRef.current = { kept: keptRef.current, file }
+    return { ok: false, message: errorRef.current || t('te.ann.notSaved') }
+  }
+
+  /** Vazgeç: düzenlemenin gönderilemeyen hâli de bırakılır (yuvanın "Yeniden dene"si düzenlenmiş görseli yüklemesin). */
+  function closeEditor() {
+    const heldEntry = editKeptRef.current
+    if (heldEntry?.kept && heldEntry.kept === keptRef.current) {
+      setKept(null)
+      setError(null)
+    }
+    editKeptRef.current = null
+    setEditing(null)
+  }
+
+  // Yuva salt okunur olunca (onay kilidi yeniden uygulandı, B3) açık düzenleyici kapanır — kilitli rapora görsel gitmesin
+  useEffect(() => {
+    if (!readOnly || !editingRef.current) return
+    editKeptRef.current = null
+    setEditing(null)
+    toastRef.current?.info?.(t('te.ann.lockedClosed'))
+  }, [readOnly, t])
+
   // Yapıştırma (Ctrl/⌘+V, "Panodan yapıştır") ve "Ekrandan al" aynı yükleme yoluna varır (capture/SlotCapture) — anomali
   // konusu görselinde de (ImageSlotTile): `beforeUpload` (kaydedilmemiş konu önce kaydedilir) ve nedenli ret metni aynı.
   // Ad bağlamlı ("Konu — Görsel 1"): iki konunun "Görsel 1" yuvası ekran okuyucuda / onayda karışmasın
@@ -663,9 +789,20 @@ function SlotTile({ slot, image, reportId, resolve, uiLang, readOnly, onImagesCh
               <ZoomIn className="size-4" />
             </span>
           </Button>
-          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-            {[image.file_name, `${image.width} × ${image.height}`, formatBytes(image.size_bytes, uiLang)].filter(Boolean).join(' · ')}
-          </p>
+          {/* Görsel düzenleme (C): ana eylem ızgarasının DIŞINDA (ızgara her yuvada aynı dört düğme kalır) */}
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            <p className="m-0 min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+              {[image.file_name, `${image.width} × ${image.height}`, formatBytes(image.size_bytes, uiLang)].filter(Boolean).join(' · ')}
+            </p>
+            {!readOnly && (
+              <Button ref={editBtnRef} type="button" size="sm" variant="outline" disabled={busy || opening} onClick={openEditor}
+                className="gap-1.5 pointer-coarse:min-h-10" data-slot="te-image-edit" aria-busy={opening || undefined}
+                aria-label={`${opening ? t('te.ann.opening') : t('te.ann.edit')}: ${fullLabel}`}>
+                {opening ? <Spinner className="size-3.5" /> : <PenLine aria-hidden="true" />}
+                {opening ? t('te.ann.opening') : t('te.ann.edit')}
+              </Button>
+            )}
+          </div>
           {note && note.imageId === image.id && (
             <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="te-image-note">{noteText(note.info)}</p>
           )}
@@ -770,6 +907,11 @@ function SlotTile({ slot, image, reportId, resolve, uiLang, readOnly, onImagesCh
       {cap.notes}
     </div>
     {cap.dialog}
+    {/* Görsel düzenleyici (C) de bırakma alanının dışında (aynı portal kabarcıklanması nedeniyle) */}
+    {editing && (
+      <editing.Comp file={editing.file} image={editing.target} label={fullLabel} onSave={saveEdited}
+        onClose={closeEditor} returnFocusRef={editBtnRef} />
+    )}
     {/* Büyük görünüm yuvanın bırakma alanının DIŞINDA: portal olayları React ağacında kabarcıklanır — içerideyken açık
         pencereye bırakılan dosya bu yuvaya sessizce yükleniyordu (inceleme 2026-10-16) */}
     {(image || prevImage) && (

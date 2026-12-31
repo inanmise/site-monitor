@@ -58,7 +58,7 @@ public final class OnCallRoutineTemplate {
                        boolean required, boolean active, String frequency, Integer weekday, String monthlyRule,
                        Integer monthDay, Integer nth, String windowFrom, String windowTo, List<Long> contactUserIds,
                        OnCallRoutineQuality.Quality quality, String onceDate, String condition, String shiftId,
-                       Long assigneeUserId) {
+                       Long assigneeUserId, OnCallRoutineMonitorRef.Ref monitor) {
         public Task {
             links = links == null ? List.of() : List.copyOf(links);
             signals = signals == null ? List.of() : List.copyOf(signals);
@@ -68,6 +68,16 @@ public final class OnCallRoutineTemplate {
             if (condition != null && condition.isBlank()) condition = null;
             if (shiftId != null && shiftId.isBlank()) shiftId = null;
             if (assigneeUserId != null && assigneeUserId <= 0) assigneeUserId = null;
+        }
+
+        /** Bağlı izlemesi olmayan görev (2026-12-25 N-B öncesi biçim). */
+        public Task(String id, String title, String description, List<Link> links, List<String> signals,
+                    boolean required, boolean active, String frequency, Integer weekday, String monthlyRule,
+                    Integer monthDay, Integer nth, String windowFrom, String windowTo, List<Long> contactUserIds,
+                    OnCallRoutineQuality.Quality quality, String onceDate, String condition, String shiftId,
+                    Long assigneeUserId) {
+            this(id, title, description, links, signals, required, active, frequency, weekday, monthlyRule, monthDay, nth,
+                    windowFrom, windowTo, contactUserIds, quality, onceDate, condition, shiftId, assigneeUserId, null);
         }
 
         /** Vardiya ve varsayılan sorumlusu olmayan görev (2026-12-24 N-C öncesi biçim). */
@@ -338,7 +348,8 @@ public final class OnCallRoutineTemplate {
                                 "A template can have at most " + MAX_LINKS + " links. Remove some links.");
                         t = new Task(t.id(), t.title(), t.description(), List.of(), t.signals(), t.required(), t.active(),
                                 t.frequency(), t.weekday(), t.monthlyRule(), t.monthDay(), t.nth(), t.windowFrom(), t.windowTo(),
-                                t.contactUserIds(), t.quality(), t.onceDate(), t.condition(), t.shiftId(), t.assigneeUserId());
+                                t.contactUserIds(), t.quality(), t.onceDate(), t.condition(), t.shiftId(), t.assigneeUserId(),
+                                t.monitor());
                     }
                     ids.add(t.id());
                     tasks.add(t);
@@ -551,7 +562,8 @@ public final class OnCallRoutineTemplate {
             }
         }
         return new Task(tid, title, desc, links, signals, required, activeFlag, freq, weekday, rule, monthDay, nth, win[0], win[1],
-                contacts, quality, onceDate, condition, shiftId, assignee);
+                contacts, quality, onceDate, condition, shiftId, assignee,
+                OnCallRoutineMonitorRef.parse(tm, p, strict, OnCallRoutineMonitorRef.blocksAuto(quality)));
     }
 
     /**
@@ -838,6 +850,8 @@ public final class OnCallRoutineTemplate {
         if (k.assigneeUserId() != null) m.put("assignee_user_id", k.assigneeUserId());
         // Paket A (2026-12-11): kalite alanları yalnız tanımlıysa yazılır (eski şablonların JSON'u birebir aynı)
         OnCallRoutineQuality.putWire(m, k.quality());
+        // N-B (2026-12-25): bağlı izleme yalnız tanımlıysa yazılır
+        OnCallRoutineMonitorRef.putWire(m, k.monitor());
         return m;
     }
 

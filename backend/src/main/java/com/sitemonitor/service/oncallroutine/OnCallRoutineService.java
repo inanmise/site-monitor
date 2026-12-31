@@ -684,7 +684,8 @@ public class OnCallRoutineService {
         m.put("progress", recorded ? OnCallRoutineWire.progress(prog, problemsOpen) : OnCallRoutineWire.progress(
                 new Progress(0, 0, 0, 0, 0, 0), problemsOpen));
         m.put("week", weekBlock(c, d, today, nowLocal));
-        m.put("groups", groups(c, sheet, d, today, nowLocal, p.me(), byItem));
+        m.put("groups", groups(c, sheet, d, today, nowLocal, p, row != null && OnCallRoutineCodes.completed(row.status()),
+                byItem));
         // N-C: vardiyalar (yalnız şablonda vardiya varsa — vardiyasız takımın teli eskisiyle aynı)
         List<Map<String, Object>> shiftBlock = shiftsBlock(c, p, sheet, d, today, now);
         if (shiftBlock != null) m.put("shifts", shiftBlock);
@@ -727,8 +728,9 @@ public class OnCallRoutineService {
      * Görev grupları (DAY / WEEK / MONTH; boş türler yok; bölümler şablon sırasında). Bölüm adı / penceresi güncel
      * şablondan; şablonda olmayan (kaldırılmış) bölüm satırın anlık görüntüsündeki adla gelir.
      */
-    List<Map<String, Object>> groups(TeamCtx c, Sheet sheet, LocalDate d, LocalDate today, LocalTime nowLocal, Long me,
-                                     Map<Long, Integer> byItem) {
+    List<Map<String, Object>> groups(TeamCtx c, Sheet sheet, LocalDate d, LocalDate today, LocalTime nowLocal, Perms p,
+                                     boolean dayCompleted, Map<Long, Integer> byItem) {
+        Long me = p.me();
         Map<String, OnCallRoutineTemplate.Section> tplSections = new HashMap<>();
         for (OnCallRoutineTemplate.Section s : c.template().sections()) tplSections.put(s.id(), s);
         Map<Long, List<OnCallRoutineStore.ItemImageMeta>> imgs = imagesFor(sheet.items());
@@ -782,6 +784,8 @@ public class OnCallRoutineService {
         }
         // N-C: vardiya + atanan alanları tek toplu okumayla (atananı olan görev yoksa sorgu yok)
         annotateItems(c, allItems, allWires, me);
+        // N-B: izleme bağı, "Şimdi kontrol et", kanıt ve tik anı sayaçları (bağ / kanıt yoksa okuma yok)
+        annotateMonitors(c, p, d, today, dayCompleted, allItems, allWires);
         return out;
     }
 
@@ -1316,7 +1320,7 @@ public class OnCallRoutineService {
             Sheet all = OnCallRoutinePlan.sheet(c.template(), c.settings(), c.holidays(), ctx, rows, fz);
             Sheet bands = new Sheet(all.items().stream()
                     .filter(i -> !OnCallRoutineCodes.KIND_DAY.equals(i.periodKind())).toList());
-            groups = groups(c, bands, ctx, today, nowLocal, p.me(), store.openProblemsByItem(c.teamId()));
+            groups = groups(c, bands, ctx, today, nowLocal, p, false, store.openProblemsByItem(c.teamId()));
         }
         m.put("groups", groups);
         Period period = c.period(ctx);
@@ -1524,7 +1528,18 @@ public class OnCallRoutineService {
     public record SaveResult(boolean changed, Map<String, Object> data, Map<String, Object> audit) { }
 
     public SaveResult saveTemplate(Long teamId, Integer expectedVersion, Object templateRaw, String source, Actor actor) {
+        return saveTemplate(teamId, expectedVersion, templateRaw, source, actor, null);
+    }
+
+    /**
+     * Şablon kaydı; {@code viewer} verildiyse yeni / değişen izleme bağları kaydedenin görebildiği izlemeler arasında olmalı
+     * (N-B). Bağın izlemesi her durumda var olmalı ve takımın (SY ya da UG) olmalı.
+     */
+    public SaveResult saveTemplate(Long teamId, Integer expectedVersion, Object templateRaw, String source, Actor actor,
+                                   OnCallRoutineProblemLinks.Viewer viewer) {
         Template t = OnCallRoutineTemplate.parseStrict(templateRaw, today());
+        // N-B: izleme bağları işlemden ÖNCE doğrulanır (dış dizin işlem içinde okunmaz); sürüm CAS eşzamanlı kaydı yakalar
+        checkMonitorRefs(teamId, t, viewer);
         String json = OnCallRoutineTemplate.toJson(t);
         OnCallRoutineTemplate.checkSize(json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
         String src = source != null && OnCallRoutineCodes.TEMPLATE_SOURCES.contains(source) ? source : "EDITOR";
@@ -2176,9 +2191,16 @@ public class OnCallRoutineService {
      * "Yapıldı" tikiyle gelen paket A girdileri (2026-12-11). {@code measureRaw}: ölçüm değeri (yoksa null). {@code verify}:
      * kullanıcı "Sistem doğruladı — onayla" ile işaretledi; {@code verifyValue} sinyalin SUNUCUDA okunan değeri,
      * {@code verifyReadable} false = sinyal gizli / okunamadı / kısmi (doğrulama yapılmaz, öneri hiç yeşil değildir).
+     * {@code signalsJson} (2026-12-25, N-B): görevin bağlı sinyallerinin tik anındaki değerleri (denetleyici işlemin
+     * DIŞINDA okur — {@link OnCallRoutineEvidence#signalsSnapshot}); yalnız "yapıldı" ile yazılır.
      */
-    public record TickInput(Object measureRaw, boolean verify, Long verifyValue, boolean verifyReadable) {
-        public static final TickInput NONE = new TickInput(null, false, null, false);
+    public record TickInput(Object measureRaw, boolean verify, Long verifyValue, boolean verifyReadable, String signalsJson) {
+        public static final TickInput NONE = new TickInput(null, false, null, false, null);
+
+        /** N-B öncesi biçim (tik anı sinyalleri yok). */
+        public TickInput(Object measureRaw, boolean verify, Long verifyValue, boolean verifyReadable) {
+            this(measureRaw, verify, verifyValue, verifyReadable, null);
+        }
     }
 
     /**
@@ -2262,6 +2284,11 @@ public class OnCallRoutineService {
             }
             String reason = OnCallRoutineCodes.SKIPPED.equals(state) ? skipReason : null;
             OnCallRoutineStore.TickQuality tq = OnCallRoutineCodes.DONE.equals(state) ? tickQuality(c, d, row, in) : null;
+            if (OnCallRoutineCodes.DONE.equals(state) && in.signalsJson() != null) {
+                tq = tq == null ? new OnCallRoutineStore.TickQuality(null, null, null, null, in.signalsJson())
+                        : new OnCallRoutineStore.TickQuality(tq.measureValue(), tq.measureAlert(), tq.verifiedSignal(),
+                        tq.verifiedValue(), in.signalsJson());
+            }
             int n = store.setItemState(row.id(), row.version(), state, a.id(), a.name(), at, reason, tq);
             if (n != 1) throw OnCallRoutineErrors.itemChanged(itemWireOf(c, d, row));
             if (writeEvent) {
@@ -2324,7 +2351,7 @@ public class OnCallRoutineService {
         if (taskId != null) {
             Item i = s.find(kind, periodKey, taskId);
             m.put("item", i == null ? null : annotatedItem(c, i, OnCallRoutineWire.item(i, d, today, nowLocal, p.me(), byItem,
-                    imagesFor(List.of(i))), p.me()));
+                    imagesFor(List.of(i))), p, d, today, row));
         }
         m.put("progress", OnCallRoutineWire.progress(OnCallRoutinePlan.progress(s, today, nowLocal),
                 store.countProblems(c.teamId(), OnCallRoutineCodes.PROBLEM_OPEN)));
@@ -2342,7 +2369,7 @@ public class OnCallRoutineService {
         Sheet s = sheet(c, d, row, store.items(c.teamId(), OnCallRoutinePlan.periodsSeenFrom(d)), today);
         Item i = s.find(kind, periodKey, taskId);
         return i == null ? null : annotatedItem(c, i, OnCallRoutineWire.item(i, d, today, nowLocal(), p.me(),
-                store.openProblemsByItem(c.teamId()), imagesFor(List.of(i))), p.me());
+                store.openProblemsByItem(c.teamId()), imagesFor(List.of(i))), p, d, today, row);
     }
 
     // ── Paket A (2026-12-11): adımlar, dört göz onayı, kanıt görselleri ──────────────────────────
@@ -2404,6 +2431,119 @@ public class OnCallRoutineService {
             if (store.setSteps(row.id(), row.version(), json, at) != 1) {
                 throw OnCallRoutineErrors.itemChanged(itemWireOf(c, d, row));
             }
+            return true;
+        });
+        return Boolean.TRUE.equals(res);
+    }
+
+    // ── N-B (2026-12-25): izleme kanıtı ve otomatik tamamlama ─────────────────────────────────────
+
+    /** Otomatik tamamlamanın işaretleyen adı (kimlik yok — sistem). */
+    public static final String AUTO_ACTOR_NAME = "SiteMonitor (otomatik)";
+
+    /** Şablondaki görevin izleme bağı (yoksa null) — kontrol ucu ve otomatik tamamlama için. */
+    public OnCallRoutineMonitorRef.Ref monitorRefOf(TeamCtx c, String taskId) {
+        return c == null ? null : OnCallRoutineMonitorWire.refOf(c.template(), taskId);
+    }
+
+    /**
+     * "Şimdi kontrol et" izlemeyi TETİKLEMEDEN ÖNCE (N-B): görevin bu günde kanıt alabileceğini denetler — gün yazım kuralları
+     * {@link #lockedRowForWrite} ile aynı (yapılandırılmış, silinmemiş, pencere içinde, duraklatılmamış; tamamlanmış günün
+     * günlük görevi yazılmaz; planlanmamış / kaldırılmış görev reddedilir). Tetiklemeden sonra kilit altında yeniden denetlenir.
+     */
+    public void checkEvidenceWritable(TeamCtx c, LocalDate d, String taskId, String kind, String periodKey) {
+        checkDayWrite(c, d, today());
+        DayRow day = store.day(c.teamId(), d.toString());
+        if (OnCallRoutineCodes.KIND_DAY.equals(kind) && day != null && OnCallRoutineCodes.completed(day.status())) {
+            throw OnCallRoutineErrors.dayCompleted(dayBrief(day));
+        }
+        plannedItem(c, d, taskId, kind, periodKey, store.item(c.teamId(), kind, periodKey, taskId));
+    }
+
+    /**
+     * "Şimdi kontrol et" sonucunu görevin kanıtı olarak yazar (kilit sırası takım → gün → görev; hedefli UPDATE, sürüm
+     * artmaz). Gün yazım kuralları {@link #applyState} ile aynı (tamamlanmış günün günlük görevine yazılmaz). Dönen: yazıldı mı.
+     */
+    public boolean attachEvidence(TeamCtx c, LocalDate d, String taskId, String kind, String periodKey,
+                                  Map<String, Object> evidence, Actor a) {
+        checkDayWrite(c, d, today());
+        Instant now = now();
+        String at = OnCallRoutineStore.ts(now);
+        if (store.item(c.teamId(), kind, periodKey, taskId) == null) {
+            plannedItem(c, d, taskId, kind, periodKey, null);
+        }
+        ensureDayRow(c, d, now);
+        Boolean res = tx.execute(st -> {
+            lockLiveTeam(c.teamId());
+            Row row = lockedRowForWrite(c, d, taskId, kind, periodKey, now);
+            Map<String, Object> ev = new LinkedHashMap<>(evidence);
+            ev.remove("auto");
+            ev.put("by_name", a == null ? null : a.name());
+            ev.put("at", at);
+            if (store.setItemEvidence(row.id(), OnCallRoutineEvidence.json(ev), at) != 1) {
+                throw OnCallRoutineErrors.itemChanged(itemWireOf(c, d, row));
+            }
+            Map<String, Object> det = new LinkedHashMap<>();
+            det.put("title", row.title());
+            det.put("period_kind", kind);
+            if (ev.get("monitor_type") != null) det.put("monitor_type", ev.get("monitor_type"));
+            if (ev.get("status") != null) det.put("status", ev.get("status"));
+            event(c.teamId(), d.toString(), OnCallRoutineCodes.EV_ITEM_EVIDENCE, taskId, null, a, at, det);
+            return true;
+        });
+        return Boolean.TRUE.equals(res);
+    }
+
+    /**
+     * Otomatik tamamlamaya uygun satır: hâlâ bekliyor VE hiç kimse durumunu değiştirmedi (bir kişi geri aldıysa ya da
+     * kaçırıldı / atlandı işaretliyse dokunulmaz — insanın durumu ezilmez, satır başına en çok bir kez).
+     */
+    static boolean autoEligible(Row r) {
+        return r != null && OnCallRoutineCodes.PENDING.equals(r.state()) && r.stateAt() == null && r.stateById() == null;
+    }
+
+    /**
+     * İzlemenin sağlıklı sonucuyla görevi "yapıldı" işaretler (otomatik tamamlama). Yalnız BEKLEYEN ve hiç dokunulmamış satır,
+     * yalnız AÇIK gün (tamamlanmış / kapanmış gün değil); durum CAS'ı ile — iki pod aynı anda koşsa da bir kez. Dönen:
+     * işaretlendi mi (kural dışı / yarış kaybı = false, hata değil).
+     */
+    public boolean autoComplete(TeamCtx c, LocalDate d, String taskId, String kind, String periodKey,
+                                Map<String, Object> evidence) {
+        checkDayWrite(c, d, today());
+        Instant now = now();
+        String at = OnCallRoutineStore.ts(now);
+        Row existing = store.item(c.teamId(), kind, periodKey, taskId);
+        if (existing != null && !autoEligible(existing)) return false;
+        DayRow pre = store.day(c.teamId(), d.toString());
+        if (pre != null && !OnCallRoutineCodes.DAY_OPEN.equals(pre.status())) return false;
+        Item planned = plannedItem(c, d, taskId, kind, periodKey, existing);
+        ensureDayRow(c, d, now);
+        Actor a = new Actor(null, AUTO_ACTOR_NAME, null);
+        Boolean res = tx.execute(st -> {
+            lockLiveTeam(c.teamId());
+            DayRow day = store.lockDay(c.teamId(), d.toString());
+            if (day != null && !OnCallRoutineCodes.DAY_OPEN.equals(day.status())) return false;
+            if (planned != null) {
+                store.insertItemIfAbsent(c.teamId(), planned, OnCallRoutineCodes.PENDING, OnCallRoutineCodes.SRC_TOUCH,
+                        c.templateVersion(), now);
+            }
+            Row row = store.lockItem(c.teamId(), kind, periodKey, taskId);
+            if (!autoEligible(row)) return false;
+            if (store.setItemState(row.id(), row.version(), OnCallRoutineCodes.DONE, null, a.name(), at, null, null) != 1) {
+                return false;
+            }
+            Map<String, Object> ev = new LinkedHashMap<>(evidence);
+            ev.put("by_name", a.name());
+            ev.put("at", at);
+            ev.put("auto", true);
+            store.setItemEvidence(row.id(), OnCallRoutineEvidence.json(ev), at);
+            Map<String, Object> det = new LinkedHashMap<>();
+            det.put("title", row.title());
+            det.put("period_kind", kind);
+            det.put("from", OnCallRoutineCodes.PENDING);
+            if (ev.get("monitor_type") != null) det.put("monitor_type", ev.get("monitor_type"));
+            if (ev.get("status") != null) det.put("status", ev.get("status"));
+            event(c.teamId(), d.toString(), OnCallRoutineCodes.EV_ITEM_AUTO_DONE, taskId, null, a, at, det);
             return true;
         });
         return Boolean.TRUE.equals(res);
@@ -3542,6 +3682,88 @@ public class OnCallRoutineService {
         one.add(w);
         annotateItems(c, List.of(i), one, me);
         return w;
+    }
+
+    /**
+     * Yeni ya da değişen görev izleme bağlarını doğrular (N-B, 2026-12-25): izleme var, takımın (SY ya da UG) ve — okuyan
+     * verildiyse — kaydedenin görebildiği bir izleme. Saklı şablonla aynı bağ yeniden denetlenmez (izleme sonradan başka
+     * takıma geçse de alakasız düzenleme kilitlenmez). Tek toplu dizin okuması; okunamayan tür → alan hatası (yeniden dene).
+     */
+    void checkMonitorRefs(Long teamId, Template t, OnCallRoutineProblemLinks.Viewer viewer) {
+        if (problemLinks == null || t == null) return;
+        TeamRow cur = store.team(teamId);
+        Template old = null;
+        if (cur != null && cur.templateJson() != null) {
+            OnCallRoutineTemplate.Read r = OnCallRoutineTemplate.readStored(cur.templateJson());
+            if (!r.unreadable()) old = r.template();
+        }
+        Map<String, OnCallRoutineMonitorRef.Ref> oldRefs = OnCallRoutineMonitorWire.refs(old);
+        Map<String, String> fieldOf = new LinkedHashMap<>();
+        Map<String, OnCallRoutineMonitorRef.Ref> changed = new LinkedHashMap<>();
+        Map<com.sitemonitor.service.noc.NocType, Set<Long>> wanted =
+                new java.util.EnumMap<>(com.sitemonitor.service.noc.NocType.class);
+        for (OnCallRoutineTemplate.Section s : t.sections()) {
+            for (OnCallRoutineTemplate.Task k : s.tasks()) {
+                OnCallRoutineMonitorRef.Ref r = k.monitor();
+                if (r == null || r.nocType() == null) continue;
+                OnCallRoutineMonitorRef.Ref o = oldRefs.get(k.id());
+                if (o != null && o.sameMonitor(r)) continue;
+                changed.put(k.id(), r);
+                fieldOf.put(k.id(), "template." + s.id() + "." + k.id() + ".monitor");
+                wanted.computeIfAbsent(r.nocType(), x -> new LinkedHashSet<>()).add(r.id());
+            }
+        }
+        if (changed.isEmpty()) return;
+        Set<com.sitemonitor.service.noc.NocType> failed = java.util.EnumSet.noneOf(com.sitemonitor.service.noc.NocType.class);
+        Map<String, com.sitemonitor.service.noc.NocMonitorDirectory.Row> dir = new HashMap<>();
+        for (com.sitemonitor.service.noc.NocMonitorDirectory.Row row : problemLinks.monitorRows(wanted, failed)) {
+            dir.put(row.key(), row);
+        }
+        for (Map.Entry<String, OnCallRoutineMonitorRef.Ref> e : changed.entrySet()) {
+            OnCallRoutineMonitorRef.Ref r = e.getValue();
+            String f = fieldOf.get(e.getKey());
+            if (failed.contains(r.nocType())) {
+                throw OnCallRoutineErrors.field(f, "İzleme şu an doğrulanamadı; birkaç saniye sonra yeniden kaydedin.",
+                        "The monitor couldn't be checked right now; save again in a few seconds.");
+            }
+            com.sitemonitor.service.noc.NocMonitorDirectory.Row row = dir.get(r.nocType().name() + ":" + r.id());
+            boolean own = row != null && (teamId.equals(row.teamId()) || teamId.equals(row.ugTeamId()));
+            boolean visible = row != null && (viewer == null || (OnCallRoutineEvidence.mayRead(r.type(), viewer::allows)
+                    && viewer.monitor(r.nocType(), row.teamId(), row.ugTeamId())));
+            if (!own || !visible) {
+                throw OnCallRoutineErrors.field(f, "Seçilen izleme bulunamadı ya da bu takımın değil. Takımın görebildiğiniz bir izlemesini seçin.",
+                        "The selected monitor wasn't found or doesn't belong to this team. Pick a monitor of this team that you can see.");
+            }
+        }
+    }
+
+    /**
+     * Şablon ekranı için görev izleme bağlarının adları (N-B): {@code "tür:kimlik"} → ad / hedef / etkin / takımın mı, ya da
+     * missing / hidden / unavailable. Bağ yoksa null (tel eskisiyle aynı). Tek toplu dizin okuması.
+     */
+    public Map<String, Object> monitorRefsWire(TeamCtx c, Perms p) {
+        return OnCallRoutineMonitorWire.templateRefs(problemLinks, c.template(), p.links(), c.teamId());
+    }
+
+    /** Tek görevin tel biçimi + vardiya / atanan + izleme bağı / kanıt alanları (N-B). */
+    Map<String, Object> annotatedItem(TeamCtx c, Item i, Map<String, Object> w, Perms p, LocalDate d, LocalDate today,
+                                      DayRow row) {
+        if (i == null || w == null) return w;
+        annotatedItem(c, i, w, p.me());
+        annotateMonitors(c, p, d, today, row != null && OnCallRoutineCodes.completed(row.status()), List.of(i), List.of(w));
+        return w;
+    }
+
+    /**
+     * İzleme bağı + "Şimdi kontrol et" bayrağı + kanıt + tik anı sayaçları (N-B, 2026-12-25) —
+     * {@link OnCallRoutineMonitorWire#annotate}. Gün yazımı açık mı burada hesaplanır (kontrol ucu aynı kuralı yeniden uygular).
+     */
+    void annotateMonitors(TeamCtx c, Perms p, LocalDate d, LocalDate today, boolean dayCompleted, List<Item> items,
+                          List<Map<String, Object>> wires) {
+        boolean open = c.configured() && !c.deleted() && p.canWork() && inWindow(d, today) && !c.inDeletedSpan(d)
+                && !c.paused(d);
+        boolean dayOpen = open && c.workday(d) && !dayCompleted;
+        OnCallRoutineMonitorWire.annotate(problemLinks, c.template(), p.links(), c.teamId(), open, dayOpen, items, wires);
     }
 
     /**

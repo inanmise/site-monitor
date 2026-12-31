@@ -522,7 +522,8 @@ describe('B1 inceleme (2026-11-20) — "Git" odağı, hatasız ay', () => {
     await waitFor(() => expect(sheet()).not.toBeNull())
     fireEvent.click(within(sheet()).getByRole('button', { name: /^Git: Takımın e-posta adresi tanımlı değil/ }))
     await waitFor(() => expect(sheet()).toBeNull())
-    await waitFor(() => expect(document.activeElement).toBe(chip()))
+    // Hedefi olmayan kalem: düzenleyici 10 × 50 ms dener, sonra çipe döner — yük altında 1 sn'yi aşabilir
+    await waitFor(() => expect(document.activeElement).toBe(chip()), { timeout: 4000 })
   })
 
   const RATE_TPL = { ...TEMPLATE, sections: [

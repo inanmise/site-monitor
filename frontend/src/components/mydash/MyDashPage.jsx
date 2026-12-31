@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
-  ArrowLeft, ArrowRight, Building2, Check, ChevronDown, Copy, CopyPlus, Download, Eye, Filter, FolderPlus, LayoutGrid, Link2, Palette, Pencil,
-  Plus, RadioTower, Redo2, RefreshCw, RotateCcw, Send, Smartphone, Trash2, Tv, Undo2, Upload, Users,
+  ArrowLeft, ArrowRight, Building2, Check, ChevronDown, Copy, CopyPlus, Download, Eye, FileDown, Filter, FolderPlus, ImageDown, LayoutGrid, Link2, Mail,
+  Palette, Pencil, Plus, RadioTower, Redo2, RefreshCw, RotateCcw, Send, Smartphone, Trash2, Tv, Undo2, Upload, Users,
 } from 'lucide-react'
 import { api, formatDate } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
@@ -11,6 +11,8 @@ import { useCoarsePointer } from '../../hooks/useCoarsePointer.js'
 import { useIsMobile } from '../../hooks/use-mobile.js'
 import { usePermissions } from '../../contexts/PermissionsProvider.jsx'
 import { downloadBlob } from '../../utils/csvExport.js'
+import { importWithDeadline } from '../../utils/importWithDeadline.js'
+import { clientFailure } from '../../utils/errorMessages.js'
 import { setSubPageMeta, tabMetaKey } from '../../utils/pageMeta.js'
 import { hasOpenDialog, hasOpenPopup } from '../techerror/capture/panelWindow.js'
 import PageHeader from '../ui/PageHeader.jsx'
@@ -48,6 +50,8 @@ import { scopeChipsOf, scopeTeamOptions } from './scopeLabels.js'
 import ScopeDialog from './ScopeDialog.jsx'
 import { WIDGETS } from './widgets.jsx'
 import MyDashTv from './MyDashTv.jsx'
+import { buildSnapshot } from './mydashSnapshotModel.js'
+import MydashMailDialog from './MydashMailDialog.jsx'
 
 /** Pano dönemi seçeneklerinin etiketleri (`auto` = her kutu kendi dönemi). */
 const RANGE_LABEL = Object.freeze({ auto: 'mydash.dash.rangeAuto', '24h': 'mydash.dash.range24h', '7d': 'mydash.dash.range7d' })
@@ -124,6 +128,8 @@ export default function MyDashPage({ nocConsole = false }) {
   // Birden çok pano (P-A): istenen sekme (URL → tarayıcıda hatırlanan), paylaşım bağlantısı, açık pencere, bildirimler
   const [requested, setRequested] = useState(() => readUrlParam('md_d', null) || readStoredActive())
   const [importLink, setImportLink] = useState(() => readUrlParam('md_import', null))
+  // Sabah e-posta özeti aboneliği (P-D, 2026-12-25): e-postadaki "yönet" bağlantısı `md_mail=1` ile pencereyi açar
+  const [mailOpen, setMailOpen] = useState(() => readUrlParam('md_mail') === '1')
   const [dialog, setDialog] = useState(null)
   const [notice, setNotice] = useState(null)
   const [sizeRefused, setSizeRefused] = useState(false)
@@ -171,6 +177,7 @@ export default function MyDashPage({ nocConsole = false }) {
     md_tv: tv ? '1' : null,
     md_d: settled ? (activeId === MAIN_ID ? null : activeId) : (requested && requested !== MAIN_ID ? requested : null),
     md_import: importLink || null,
+    md_mail: mailOpen ? '1' : null,
   }, { debounceMs: 0 })
   useEffect(() => { if (settled) writeStoredActive(activeId) }, [settled, activeId])
 
@@ -430,6 +437,42 @@ export default function MyDashPage({ nocConsole = false }) {
     else setNotice({ tone: 'danger', text: t('mydash.boards.exportFailed') })
   }
 
+  // Anlık görüntü (P-D): ekrandaki kutuların VERİSİ PDF / PNG olarak (ekranın birebir resmi değil). Veri tıklama anında
+  // okunur, yazıcı tembel yüklenir (`importWithDeadline`); indirme başlamazsa başarı denmez.
+  const gridWrapRef = useRef(null)
+  const snapBusyRef = useRef(false)
+  const [snapBusy, setSnapBusy] = useState(null)
+  const downloadSnapshot = async (kind) => {
+    if (snapBusyRef.current) return
+    const root = gridWrapRef.current
+    if (!root || !root.querySelector('[data-slot="mydash-widget"]')) { setNotice({ tone: 'warning', text: t('mydash.snap.empty') }); return }
+    snapBusyRef.current = true
+    setSnapBusy(kind)
+    setAnnounce(t('mydash.snap.preparing'))
+    try {
+      const scopeLabel = typeof scope?.monitoring_all === 'boolean'
+        ? t(scope.monitoring_all ? (scope.noc_operator ? 'mydash.scope.noc' : 'mydash.scope.all') : 'mydash.scope.teams') : ''
+      const boardNote = isTeam
+        ? [t('mydash.team.banner'), (board.publishedBy || board.publishedAt)
+          ? t('mydash.team.publishedBy', board.publishedBy || t('mydash.team.someone'), board.publishedAt ? formatDate(board.publishedAt) : '—') : '']
+          .filter(Boolean).join(' ')
+        : ''
+      const snap = buildSnapshot({ name: boardTitle(board), scopeLabel, boardNote, generatedAt: new Date().toISOString(), root })
+      const mod = await importWithDeadline(() => import('./mydashSnapshotExport.js'))
+      const ok = kind === 'png' ? await mod.exportSnapshotPng(snap, t) : await mod.exportSnapshotPdf(snap, t)
+      if (ok) setAnnounce(t('mydash.snap.done', snap.name))
+      else setNotice({ tone: 'danger', text: t('mydash.snap.downloadFailed') })
+    } catch (e) {
+      const text = e?.message === 'PNG_EMPTY'
+        ? t('mydash.snap.pngTooLarge')
+        : clientFailure(e, { fallback: t('mydash.snap.buildFailed'), chunk: t('mydash.snap.buildFailed') }).message
+      setNotice({ tone: 'danger', text })
+    } finally {
+      snapBusyRef.current = false
+      setSnapBusy(null)
+    }
+  }
+
   const knownType = useCallback((type) => !!WIDGETS[type], [])
   const linkResult = useMemo(() => (importLink ? parseShareValue(importLink, knownType) : null), [importLink, knownType])
   const submitImport = ({ name, body: imported }) => addBoard(name, imported, t('mydash.boards.imported', name))
@@ -626,6 +669,7 @@ export default function MyDashPage({ nocConsole = false }) {
   const multiBoard = allBoards.length > 1
   const ownIndex = parts.extras.findIndex((e) => e.id === activeId)
   const menuItem = 'whitespace-normal [overflow-wrap:anywhere]'
+  const snapReady = !snapBusy && !loadingPrefs && !tv && gridShown.length > 0
 
   const boardsMenu = (
     <DropdownMenu modal={false}>
@@ -675,11 +719,23 @@ export default function MyDashPage({ nocConsole = false }) {
         <DropdownMenuItem className={menuItem} onSelect={exportActive} data-action="board-export">
           <Download aria-hidden="true" /> {t('mydash.boards.export')}
         </DropdownMenuItem>
+        <DropdownMenuItem className={menuItem} disabled={!snapReady} onSelect={() => downloadSnapshot('pdf')} data-action="board-snapshot-pdf"
+          aria-busy={snapBusy === 'pdf' || undefined}>
+          <FileDown aria-hidden="true" /> {t('mydash.snap.pdf')}
+        </DropdownMenuItem>
+        <DropdownMenuItem className={menuItem} disabled={!snapReady} onSelect={() => downloadSnapshot('png')} data-action="board-snapshot-png"
+          aria-busy={snapBusy === 'png' || undefined}>
+          <ImageDown aria-hidden="true" /> {t('mydash.snap.png')}
+        </DropdownMenuItem>
         <DropdownMenuItem className={menuItem} onSelect={() => setDialog({ kind: 'share' })} data-action="board-share">
           <Link2 aria-hidden="true" /> {t('mydash.boards.share')}
         </DropdownMenuItem>
         <DropdownMenuItem className={menuItem} disabled={!canEdit} onSelect={() => setDialog({ kind: 'import' })} data-action="board-import">
           <Upload aria-hidden="true" /> {t('mydash.boards.import')}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem className={menuItem} onSelect={() => setMailOpen(true)} data-action="board-mail">
+          <Mail aria-hidden="true" /> {t('mydash.mail.menu')}
         </DropdownMenuItem>
         {!isTeam && teamPublishOk && (
           <>
@@ -956,7 +1012,7 @@ export default function MyDashPage({ nocConsole = false }) {
       ) : (
         // TV kipi açıkken altındaki ızgara çizilmez: her kutu iki kez yoklanmasın (2026-10-12). Pano değişince ızgara yeniden
         // kurulur (aynı kimlikli kutular panolar arasında durumunu taşımasın)
-        <div key={activeId} className="@container" data-slot="mydash-grid-wrap">
+        <div key={activeId} ref={gridWrapRef} className="@container" data-slot="mydash-grid-wrap">
           <div className="grid grid-flow-row-dense grid-cols-1 gap-4 @2xl:grid-cols-2 @4xl:grid-cols-3 @7xl:grid-cols-4" data-slot="mydash-grid">
             {gridShown.map((w, i) => {
               const def = WIDGETS[w.type]
@@ -1113,6 +1169,7 @@ export default function MyDashPage({ nocConsole = false }) {
         <PublishDialog boardName={boardTitle(board)} body={currentBody()} manageable={team.manageable} onPublish={publish}
           onDone={onPublished} onStale={team.reload} onClose={() => setDialog(null)} />
       )}
+      {mailOpen && <MydashMailDialog open onClose={() => setMailOpen(false)} />}
 
       {tv && <MyDashTv widgets={shown} boards={tvBoards} currentId={activeId} refreshKey={refreshKey} onExit={() => setTv(false)}
         permsFailed={permsUnavailable} onRetryPerms={retryPerms} scopeOf={scopeProps} />}

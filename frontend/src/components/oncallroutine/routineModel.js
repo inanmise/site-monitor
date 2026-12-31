@@ -324,8 +324,9 @@ export function sameItem(a, b) {
     && JSON.stringify(a.signals || []) === JSON.stringify(b.signals || [])
 }
 const QUALITY_SCALARS = ['measure_value', 'measure_alert', 'verified_signal', 'verified_value', 'approved_by_name',
-  'approved_at', 'approved_by_me', 'awaiting_approval', 'state_by_me']
-const QUALITY_OBJECTS = ['quality', 'steps_done', 'evidence_images']
+  'approved_at', 'approved_by_me', 'awaiting_approval', 'state_by_me', 'can_check']
+// N-B: izleme bağı / kanıt / işaretleme anı sayaçları sürümü artırmadan gelebilir (kanıt yazımı yalnız kanıt sütununu yazar)
+const QUALITY_OBJECTS = ['quality', 'steps_done', 'evidence_images', 'monitor', 'evidence', 'signals_at_tick']
 
 /** Madde sürümü (sunucunun iyimser kilit sayacı); satırı henüz olmayan madde −1. */
 function itemVersion(it) {
@@ -572,7 +573,7 @@ export const ERROR_CODES = Object.freeze([
   'RATE_LIMITED', 'VALIDATION_FAILED', 'ROUTINE_DELETED', 'ROUTINE_NOT_DELETED', 'SHARE_SOURCE_NOT_FOUND', 'SHARE_NO_RECIPIENT',
   'COMMENT_NOT_FOUND', 'MESSAGE_TEMPLATES_MANAGER_ONLY', 'EVIDENCE_REQUIRED', 'VERIFY_NOT_MET', 'VERIFY_UNAVAILABLE',
   'APPROVAL_SAME_PERSON', 'APPROVAL_NOT_ALLOWED', 'APPROVAL_NOT_NEEDED', 'STEP_NOT_FOUND', 'ITEM_IMAGE_LIMIT',
-  'SHIFT_NOT_FOUND', 'SHIFT_NOTE_NOT_ALLOWED',
+  'SHIFT_NOT_FOUND', 'SHIFT_NOTE_NOT_ALLOWED', 'TASK_MONITOR_MISSING', 'MONITOR_CHECK_NOT_ALLOWED',
 ])
 
 /** Olay geçmişi türleri (§2.9) — her biri `or.ev.<TÜR>` metnine sahiptir. */
@@ -582,7 +583,7 @@ export const EVENT_KINDS = Object.freeze([
   'DAY_NOTE', 'DAY_CLOSE', 'HANDOVER_NOTE', 'HANDOVER_ACK', 'TAKEOVER', 'TAKEOVER_CLEAR', 'ROUTINE_DELETE',
   'ROUTINE_RESTORE', 'ROUTINE_START_FRESH', 'SHARE', 'PROBLEM_ASSIGN', 'PROBLEM_COMMENT', 'PROBLEM_COMMENT_DELETE',
   'ITEM_APPROVED', 'ITEM_UNAPPROVED', 'ITEM_IMAGE',
-  'PROBLEM_LINK', 'SHIFT_NOTE', 'TASK_ASSIGN',
+  'PROBLEM_LINK', 'SHIFT_NOTE', 'TASK_ASSIGN', 'ITEM_EVIDENCE', 'ITEM_AUTO_DONE',
 ])
 
 /** Canlı sayaç anahtarları (§6, sunucu `OnCallRoutineSignals.KEYS` sırası). */

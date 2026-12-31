@@ -79,7 +79,91 @@ final class DbJdbcUrls {
             case POSTGRESQL -> postgres(spec, ip, more, p, connectSec, readSec);
             case MSSQL -> mssql(spec, ip, p, connectSec, readSec);
             case ORACLE -> oracle(spec, ip, more, p, connectMs, readSec);
+            case MYSQL -> mysql(spec, ip, p, connectMs, readSec);
         };
+    }
+
+    /** MySQL / MariaDB TLS kipleri (sürücü {@code sslMode} değerleri; V-B). */
+    static final java.util.List<String> MYSQL_SSL_MODES = java.util.List.of("disable", "trust", "verify-ca", "verify-full");
+
+    /** MySQL / MariaDB yeni bağlantı varsayılan TLS kipi: doğrulamalı (zincir + ad). */
+    static final String MYSQL_DEFAULT_SSL = "verify-full";
+
+    /**
+     * Sürücünün izin verdiği kimlik doğrulama eklentileri (V-B): parolayı düz metin gönderen {@code mysql_clear_password} ve
+     * {@code dialog} (PAM) yok; GSSAPI yok. Sunucu başka bir eklenti isterse oturum açılmaz (SQLSTATE 08004).
+     */
+    static final String MYSQL_RESTRICTED_AUTH = "mysql_native_password,caching_sha2_password,client_ed25519,parsec";
+
+    /** MySQL veritabanı adı: {@code [A-Za-z0-9_$-]}, en çok 64 karakter (URL yoluna girer). */
+    static final int MYSQL_MAX_DB = 64;
+
+    /**
+     * MySQL / MariaDB (V-B, 2026-12-25) — MariaDB Connector/J. Soket HER kipte doğrulanmış IP'ye kilitlenir
+     * ({@link MariaDbPinnedSocketFactory}; sürücünün sorgu iptali için açtığı ikinci bağlantı da). Doğrulamalı kiplerde
+     * URL'de kullanıcının yazdığı ad kalır (SNI + sertifika adı) ve TLS {@link MariaDbTlsPlugin} ile kurum CA paketine göre
+     * doğrulanır. Tehlikeli sürücü özellikleri sabit kapalı: yönlendirme, LOCAL INFILE, çoklu sorgu, işlem yeniden oynatma,
+     * açık anahtarı sunucudan alma; düz metin parola eklentileri yok.
+     */
+    private static Target mysql(DbConnectionSpec spec, InetAddress ip, Properties p, int connectMs, int readSec) {
+        String db = spec.database() == null || spec.database().isBlank() ? null : requireMysqlDatabase(spec.database());
+        String ssl = mysqlSslMode(spec.sslMode());
+        boolean verify = ssl.equals("verify-ca") || ssl.equals("verify-full");
+        String host = verify ? requireHostName(spec.host()) : hostLiteral(ip);
+        String url = "jdbc:mariadb://" + host + ":" + spec.port() + "/" + (db == null ? "" : db);
+        p.setProperty("socketFactory", MariaDbPinnedSocketFactory.class.getName());
+        p.setProperty(MariaDbPinnedSocketFactory.ARG, bareAddress(ip));
+        p.setProperty("connectTimeout", String.valueOf(connectMs));
+        p.setProperty("socketTimeout", String.valueOf(readSec * 1_000));
+        p.setProperty("sslMode", ssl);
+        if (verify) p.setProperty("tlsSocketType", MariaDbTlsPlugin.TYPE);
+        p.setProperty("restrictedAuth", MYSQL_RESTRICTED_AUTH);
+        p.setProperty("permitRedirect", "false");
+        p.setProperty("allowLocalInfile", "false");
+        p.setProperty("allowMultiQueries", "false");
+        p.setProperty("allowPublicKeyRetrieval", "false");
+        p.setProperty("transactionReplay", "false");
+        p.setProperty("useServerPrepStmts", "false");
+        p.setProperty("dumpQueriesOnException", "false");
+        // Sayılar sayı kalsın: TINYINT(1) ve YEAR kural değerlendirmesinde sayı (mantıksal / tarih değil)
+        p.setProperty("tinyInt1isBit", "false");
+        p.setProperty("yearIsDateType", "false");
+        // DBA izi: performance_schema.session_connect_attrs — güvenli ad ('[A-Za-z0-9 #._-]'), ':' ve ',' içermez
+        p.setProperty("connectionAttributes", "program_name:" + spec.safeAppName());
+        return new Target(url, p);
+    }
+
+    /** {@code null} / boş → {@link #MYSQL_DEFAULT_SSL}; bilinmeyen → hata (URL'e serbest değer girmez). */
+    static String mysqlSslMode(String raw) {
+        String s = raw == null || raw.isBlank() ? MYSQL_DEFAULT_SSL : raw.trim().toLowerCase(Locale.ROOT);
+        if (!MYSQL_SSL_MODES.contains(s)) throw new IllegalArgumentException("geçersiz ssl kipi");
+        return s;
+    }
+
+    /**
+     * Varsayılan veritabanı olarak SEÇİLEMEYEN MySQL / MariaDB sistem şemaları ({@code mysql}, {@code sys}): denetim
+     * nitelikli {@code mysql.user} okumasını reddeder, ama varsayılan veritabanı {@code mysql} olsaydı niteliksiz
+     * {@code SELECT … FROM user} aynı tabloyu okurdu (V-B). Büyük / küçük harf duyarsız.
+     */
+    static final java.util.Set<String> MYSQL_SYSTEM_DATABASES = java.util.Set.of("mysql", "sys");
+
+    /** Ad bir MySQL / MariaDB sistem şeması mı ({@link #MYSQL_SYSTEM_DATABASES}; boşluklar kırpılır). */
+    static boolean isMysqlSystemDatabase(String raw) {
+        return raw != null && MYSQL_SYSTEM_DATABASES.contains(raw.trim().toLowerCase(Locale.ROOT));
+    }
+
+    /** MySQL veritabanı adı: {@code [A-Za-z0-9_$-]{1,64}} — URL yoluna parametre / parça sızamaz; sistem şeması olamaz. */
+    static String requireMysqlDatabase(String raw) {
+        String s = raw.trim();
+        if (s.isEmpty() || s.length() > MYSQL_MAX_DB) throw new IllegalArgumentException("veritabanı adı geçersiz");
+        if (isMysqlSystemDatabase(s)) throw new IllegalArgumentException("sistem şeması varsayılan veritabanı olamaz");
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                    || c == '_' || c == '$' || c == '-';
+            if (!ok) throw new IllegalArgumentException("veritabanı adı geçersiz karakter içeriyor");
+        }
+        return s;
     }
 
     private static Target postgres(DbConnectionSpec spec, InetAddress ip, java.util.List<Extra> extras, Properties p,

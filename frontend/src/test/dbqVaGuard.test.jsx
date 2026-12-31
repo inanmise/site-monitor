@@ -96,6 +96,13 @@ describe('ek sunucular ve form kuralları', () => {
 
   it('günlük sınır: boş = sınırsız; 1..100000; aksi alan hatası', () => {
     expect(validateConnection(valid({ max_runs_per_day: '' }))).toEqual({})
+    // V-B: MySQL veritabanı adı isteğe bağlı, kendi karakter kuralı; mysql / sys sistem şemaları varsayılan olamaz
+    expect(validateConnection(valid({ db_type: 'MYSQL', database_name: '' }))).toEqual({})
+    expect(validateConnection(valid({ db_type: 'MYSQL', database_name: 'mysql_app' }))).toEqual({})
+    expect(validateConnection(valid({ db_type: 'MYSQL', database_name: 'a.b' }))).toMatchObject({ database_name: 'database_invalid_mysql' })
+    for (const sys of ['mysql', 'SYS', ' Mysql ']) {
+      expect(validateConnection(valid({ db_type: 'MYSQL', database_name: sys })), sys).toMatchObject({ database_name: 'database_system' })
+    }
     expect(validateConnection(valid({ max_runs_per_day: '500' }))).toEqual({})
     for (const bad of ['0', '100001', '1.5', '-3', 'abc']) {
       expect(validateConnection(valid({ max_runs_per_day: bad })), bad).toMatchObject({ max_runs_per_day: 'runs_range' })

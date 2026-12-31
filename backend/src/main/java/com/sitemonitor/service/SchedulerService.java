@@ -1022,6 +1022,7 @@ public class SchedulerService {
         patch("ALTER TABLE latest_checks ADD COLUMN pq_groups VARCHAR(500)");
         patch("ALTER TABLE latest_checks ADD COLUMN pq_nodes TEXT");
         patch("ALTER TABLE latest_checks ADD COLUMN pq_deep_at VARCHAR(30)");
+        patch("ALTER TABLE latest_checks ADD COLUMN pq_deep_claim_at VARCHAR(30)");
         // Kuantum geçişi paket K-B (2026-12-24): tedarikçi girdisinin ölçüm türü (ssh / mail / tls; NULL = port kuralı)
         patch("ALTER TABLE pqc_watch_hosts ADD COLUMN scan_kind VARCHAR(8)");
         // Uygulama katmanı satırları (istemli koşar, sonucu tarihiyle saklanır).
@@ -2263,6 +2264,9 @@ public class SchedulerService {
         patch("ALTER TABLE oncall_routine_assignments ALTER COLUMN scope_key TYPE VARCHAR(60)");
         patch("ALTER TABLE oncall_routine_items ADD COLUMN assignee_id BIGINT");
         patch("ALTER TABLE oncall_routine_items ADD COLUMN assignee_name VARCHAR(200)");
+        // Nöbet rutini izleme kanıtı (2026-12-25, N-B): görevden "Şimdi kontrol et" kanıtı ve tik anındaki sinyal değerleri.
+        patch("ALTER TABLE oncall_routine_items ADD COLUMN evidence_json TEXT");
+        patch("ALTER TABLE oncall_routine_items ADD COLUMN signals_json TEXT");
         // Nabız anahtarı yeniden görülebilir (2026-12-25): güncel anahtarın SecretCipher kopyası. NULL = eski anahtar
         // (bir kez yenilenince görülebilir olur); yalnız anahtar CAS'ları yazar.
         patch("ALTER TABLE heartbeat_monitors ADD COLUMN key_enc TEXT");

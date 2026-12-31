@@ -174,6 +174,25 @@ public final class DbConnectionSteps {
                 yield new Step(TLS, OK, null, null, Msg.t("Şifreli; sunucu sertifikası doğrulandı.",
                         "Encrypted; the server certificate was verified."));
             }
+            case MYSQL -> {
+                String ssl;
+                try {
+                    ssl = DbJdbcUrls.mysqlSslMode(spec.sslMode());
+                } catch (IllegalArgumentException e) {
+                    ssl = DbJdbcUrls.MYSQL_DEFAULT_SSL;
+                }
+                yield switch (ssl) {
+                    case "verify-full", "verify-ca" -> new Step(TLS, OK, null, null, Msg.t(
+                            "TLS açık; sunucu sertifikası doğrulandı (" + ssl + ").", "TLS on; the server certificate was verified (" + ssl + ")."));
+                    case "trust" -> new Step(TLS, WARN, null, DbConnectionProfileService.SEC_SSL_NOT_VERIFIED, Msg.t(
+                            "TLS açık ama sunucu sertifikası doğrulanmıyor (trust) · Araya giren bir sunucu fark edilmez · "
+                                    + "SSL kipini verify-full yapın.", "TLS is on but the server certificate is not verified "
+                                    + "(trust) · A server in the middle would go unnoticed · Set the SSL mode to verify-full."));
+                    default -> new Step(TLS, WARN, null, DbConnectionProfileService.SEC_SSL_DISABLED, Msg.t(
+                            "TLS kapalı (disable) · Parola ve sorgular ağda açık metin gider · SSL kipini verify-full yapın.",
+                            "TLS is off (disable) · The password and queries travel in clear text · Set the SSL mode to verify-full."));
+                };
+            }
             case ORACLE -> spec.oracleTcps()
                     ? new Step(TLS, OK, null, null, Msg.t("TCPS (TLS) açık; sunucu sertifikası ve adı doğrulandı.",
                             "TCPS (TLS) on; the server certificate and name were verified."))
@@ -213,6 +232,8 @@ public final class DbConnectionSteps {
                 String st = se.getSQLState() == null ? "" : se.getSQLState().trim().toUpperCase(Locale.ROOT);
                 int v = se.getErrorCode();
                 if ("3D000".equals(st) || v == 4060 || v == 12514 || v == 12505) notFound = true;
+                // MySQL / MariaDB (V-B): 1049 "Unknown database" (SQLSTATE 42000)
+                if (v == 1049) notFound = true;
             }
             String m = t.getMessage();
             if (m != null && text.length() < 4_000) text.append(' ').append(m.length() > 1_000 ? m.substring(0, 1_000) : m);

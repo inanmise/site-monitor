@@ -21,9 +21,11 @@ import { useToast } from '../ui/Toast.jsx'
 import { isUnsureResult } from '../../utils/unsureResult.js'
 import { applyOptimistic, codeOf, findItem, hmOf, keyOf, replaceItem, thrownResult } from './routineModel.js'
 import { serverText } from './routineUi.jsx'
+import { pendingKey } from './monitorEvidenceModel.js'
 
 /** Kalite işlemi yanıtında, tik kuyruğundaki maddeye yazılan alanlar (durum alanları değil). */
-const QUALITY_FIELDS = ['steps_done', 'evidence_images', 'approved_by_name', 'approved_at', 'approved_by_me', 'awaiting_approval', 'version']
+const QUALITY_FIELDS = ['steps_done', 'evidence_images', 'approved_by_name', 'approved_at', 'approved_by_me', 'awaiting_approval', 'version',
+  'evidence', 'monitor', 'can_check']
 
 /**
  * @param {object} p
@@ -326,7 +328,7 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
 
   /**
    * Paket A kalite işlemleri (iyimser DEĞİL — sunucu yanıtı yazılır): `step` {stepId, checked}, `approve` {approve},
-   * `upload` {file}, `deleteImage` {imageId}. Dönüş `{ ok, data?, res? }`. Madde o an tik kuyruğundaysa yanıtın yalnız
+   * `upload` {file}, `deleteImage` {imageId}, `check` (bağlı izlemeyi şimdi kontrol et, sonucu kanıt yaz). Dönüş `{ ok, data?, res? }`. Madde o an tik kuyruğundaysa yanıtın yalnız
    * kalite alanları yazılır (uçuştaki tikin iyimser durumu ezilmez).
    */
   const quality = useCallback(async (item, op, p = {}) => {
@@ -346,6 +348,8 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
         res = await api.oncallRoutines.uploadItemImage(teamId0, p.file, ref)
       } else if (op === 'deleteImage') {
         res = await api.oncallRoutines.deleteItemImage(teamId0, item.item_id, p.imageId, date)
+      } else if (op === 'check') {
+        res = await api.oncallRoutines.checkItemMonitor(teamId0, ref)
       } else {
         return { ok: false }
       }
@@ -373,6 +377,7 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
       }
       markSettled([key])
       cbs.current.onChanged?.(data)
+      if (op === 'check' && data.pending) ts.info(tt(pendingKey(data.pending)), 6000)
       return { ok: true, data }
     }
     const code = codeOf(res)

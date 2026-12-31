@@ -102,6 +102,10 @@ public class TechErrorReportService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     TechErrorIncidentLinkHooks incidentLinks;
 
+    /** PO bölüm notları (UX paket B, 2026-12-25): rapor / kanal silinince aynı işlemde silinir (yoksa saklama kuralı temizler). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    com.sitemonitor.repository.TechErrorReviewNoteRepository reviewNotes;
+
     public TechErrorReportService(TechErrorChannelRepository channels, TechErrorReportRepository reports,
                                   TechErrorReportImageRepository images, AppUserRepository users,
                                   TechErrorHistoryService history) {
@@ -476,6 +480,9 @@ public class TechErrorReportService {
             history.deleteForReports(ids);
             if (approvalTokens != null) for (Long rid : ids) approvalTokens.deleteByReportId(rid);
             if (incidentLinks != null) incidentLinks.deleteForReports(ids);
+            if (reviewNotes != null) {
+                for (int i = 0; i < ids.size(); i += 500) reviewNotes.deleteAllForReports(ids.subList(i, Math.min(ids.size(), i + 500)));
+            }
         }
         history.deleteForChannel(ch.getId());
         if (reminders != null) reminders.deleteByChannel(ch.getId());
@@ -545,6 +552,116 @@ public class TechErrorReportService {
             out.put(r.getChannelId(), r);
         }
         return out;
+    }
+
+    /** Doluluk ölçüsünün bir istekte en çok hesaplandığı dönem raporu (fazlası ölçüsüz döner — çizilmez). */
+    static final int READINESS_MAX_REPORTS = 1000;
+    /** Metin kolonları kaçar raporluk dilimlerle okunur (bellek sınırı). */
+    static final int READINESS_CHUNK = 50;
+    /** Ölçü önbelleği (rapor + içerik sayacı anahtarlı, LRU). */
+    static final int READINESS_MEMO_MAX = 4000;
+
+    private final Map<String, TechErrorReadiness.Progress> readinessMemo = Collections.synchronizedMap(
+            new LinkedHashMap<>(256, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, TechErrorReadiness.Progress> eldest) {
+                    return size() > READINESS_MEMO_MAX;
+                }
+            });
+
+    /**
+     * Dönem raporlarının doluluk ölçüsü (2026-12-25, UX paketi A — "kanal listesinde hazırlık yüzdesi"): kanal → ölçü. Kanal
+     * başına sorgu YOK: geçen ayın satırları tek sorgu; önbellekte olmayanların şablon + değerleri ve görsel yuvaları
+     * {@link #READINESS_CHUNK}'lık dilimlerle iki sorguda okunur. Önbellek anahtarı rapor kimliği + içerik sayacı + içerik /
+     * güncelleme anı ve geçen ayın raporunun aynıları (değişim formüllerinin durumu geçen aya bağlı). Bir rapor okunamazsa
+     * (bozuk JSON) o kanal ölçüsüz kalır — "bilinmiyor", sıfır değil. Haritada olmayan kanal = ölçü yok (istemci çizmez).
+     */
+    public Map<Long, TechErrorReadiness.Progress> periodReadiness(Map<Long, TechErrorReportRepository.Row> periodRows,
+                                                                 YearMonth period) {
+        Map<Long, TechErrorReadiness.Progress> out = new HashMap<>();
+        if (periodRows == null || periodRows.isEmpty() || period == null) return out;
+        List<TechErrorReportRepository.Row> rows = new ArrayList<>(periodRows.values());
+        rows.sort(Comparator.comparing(TechErrorReportRepository.Row::getId));
+        if (rows.size() > READINESS_MAX_REPORTS) rows = rows.subList(0, READINESS_MAX_REPORTS);
+        Map<Long, TechErrorReportRepository.Row> prevRows;
+        try {
+            prevRows = periodRows(rows.stream().map(TechErrorReportRepository.Row::getChannelId).toList(), period.minusMonths(1));
+        } catch (RuntimeException e) {
+            log.warn("Teknik hata raporu doluluk ölçüsü: geçen ayın raporları okunamadı: {}", e.getClass().getSimpleName());
+            return out;
+        }
+        List<TechErrorReportRepository.Row> misses = new ArrayList<>();
+        Map<Long, String> keys = new HashMap<>();
+        for (TechErrorReportRepository.Row r : rows) {
+            String key = readinessKey(r, prevRows.get(r.getChannelId()));
+            keys.put(r.getId(), key);
+            TechErrorReadiness.Progress hit = readinessMemo.get(key);
+            if (hit != null) out.put(r.getChannelId(), hit);
+            else misses.add(r);
+        }
+        for (int i = 0; i < misses.size(); i += READINESS_CHUNK) {
+            List<TechErrorReportRepository.Row> chunk = misses.subList(i, Math.min(misses.size(), i + READINESS_CHUNK));
+            try {
+                computeReadiness(chunk, prevRows, keys, out);
+            } catch (RuntimeException e) {
+                log.warn("Teknik hata raporu doluluk ölçüsü hesaplanamadı: {}", e.getClass().getSimpleName());
+            }
+        }
+        return out;
+    }
+
+    private void computeReadiness(List<TechErrorReportRepository.Row> chunk, Map<Long, TechErrorReportRepository.Row> prevRows,
+                                  Map<Long, String> keys, Map<Long, TechErrorReadiness.Progress> out) {
+        Set<Long> ids = new HashSet<>();
+        for (TechErrorReportRepository.Row r : chunk) {
+            ids.add(r.getId());
+            TechErrorReportRepository.Row p = prevRows.get(r.getChannelId());
+            if (p != null) ids.add(p.getId());
+        }
+        Map<Long, TechErrorReportRepository.ContentRow> content = new HashMap<>();
+        for (TechErrorReportRepository.ContentRow c : reports.findContentByIdIn(ids)) content.put(c.getId(), c);
+        Map<Long, Set<String>> slots = new HashMap<>();
+        for (TechErrorReportRepository.Row r : chunk) slots.put(r.getId(), new HashSet<>());
+        for (Object[] row : images.slotIdsByReportIn(chunk.stream().map(TechErrorReportRepository.Row::getId).toList())) {
+            Set<String> set = slots.get(((Number) row[0]).longValue());
+            if (set != null && row[1] != null) set.add((String) row[1]);
+        }
+        for (TechErrorReportRepository.Row r : chunk) {
+            TechErrorReportRepository.ContentRow c = content.get(r.getId());
+            if (c == null) continue;                                    // arada silinmiş
+            try {
+                Template t = TechErrorTemplate.fromStored(c.getTemplateJson());
+                Values v = TechErrorValues.fromStored(c.getValuesJson(), t);
+                Map<String, Object> previous = null;
+                TechErrorReportRepository.Row p = prevRows.get(r.getChannelId());
+                TechErrorReportRepository.ContentRow pc = p == null ? null : content.get(p.getId());
+                if (pc != null) {
+                    Template pt = TechErrorTemplate.fromStored(pc.getTemplateJson());
+                    previous = sameTypeFields(pt, TechErrorValues.fromStored(pc.getValuesJson(), pt), t);
+                }
+                TechErrorReadiness.Progress pr = TechErrorReadiness.progress(t, v, previous, slots.get(r.getId()));
+                if (pr == null) continue;
+                readinessMemo.put(keys.get(r.getId()), pr);
+                out.put(r.getChannelId(), pr);
+            } catch (RuntimeException e) {
+                log.debug("Rapor #{} doluluk ölçüsü hesaplanamadı: {}", r.getId(), e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    static String readinessKey(TechErrorReportRepository.Row r, TechErrorReportRepository.Row prev) {
+        StringBuilder b = new StringBuilder(96);
+        b.append(r.getId()).append(':').append(r.getContentRev()).append(':').append(r.getContentChangedAt())
+                .append(':').append(r.getUpdatedAt()).append('|');
+        if (prev == null) b.append('-');
+        else b.append(prev.getId()).append(':').append(prev.getContentRev()).append(':').append(prev.getContentChangedAt())
+                .append(':').append(prev.getUpdatedAt());
+        return b.toString();
+    }
+
+    /** Testler için: doluluk önbelleğini boşaltır. */
+    void resetReadinessMemo() {
+        readinessMemo.clear();
     }
 
     /**
@@ -925,6 +1042,7 @@ public class TechErrorReportService {
         history.deleteForReport(r.getId());
         if (approvalTokens != null) approvalTokens.deleteByReportId(r.getId());
         if (incidentLinks != null) incidentLinks.deleteForReport(r.getId());
+        if (reviewNotes != null) reviewNotes.deleteAllForReport(r.getId());
         int n = reports.deleteIfAllowed(r.getId(), onlyUnsent, now().minus(TechErrorReportSender.STALE_CLAIM));
         if (n == 0) {
             // İşlem geri alınır (görseller de) — sebep: gönderildi ya da gönderiliyor
@@ -1474,6 +1592,8 @@ public class TechErrorReportService {
                     r.getReportYear(), r.getReportMonth(), t.lang()));
         }
         if (img.getFileName() != null) m.put("file_name", img.getFileName());
+        // Yuvanın kimliği (2026-12-25, UX paket B): "son değiştiren" satırı görsel yuvasını bununla bulur.
+        m.put("slot_id", img.getSlotId());
         m.put("width", img.getWidth());
         m.put("height", img.getHeight());
         m.put("size_bytes", img.getSizeBytes());

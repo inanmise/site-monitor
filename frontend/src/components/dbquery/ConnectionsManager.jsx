@@ -27,7 +27,7 @@ import { DbTypeBadge, HealthBadge } from './dbqueryParts.jsx'
 import { ConnectionHealthCard, ConnectionSteps, ConnectionUsedBy, useConnectionHealth } from './ConnectionDiagnostics.jsx'
 import ToneBadge from '../admin/ToneBadge.jsx'
 import {
-  PG_WEAK_SSL, changedConnectionPayload, copyFormFromProfile, emptyForm, formFromProfile, healthState, payloadFromForm, privilegeFindings, privilegeKey, isInfoPrivilege,
+  weakSsl, changedConnectionPayload, copyFormFromProfile, emptyForm, formFromProfile, healthState, payloadFromForm, privilegeFindings, privilegeKey, isInfoPrivilege,
   privilegeState, serverFieldErrors, serverLabel, validateConnection,
 } from './connectionModel.js'
 import { countText, rateLimitText } from './dbqueryPageModel.js'
@@ -406,11 +406,12 @@ function DetailView({ t, p, editable, inUse, inUseMessage, onBack, onEdit, onDel
               <PrivilegesSummary t={t} priv={h.privileges} compact />
             </Fact>
           )}
-          {p.db_type === 'POSTGRESQL' && PG_WEAK_SSL.includes(p.ssl_mode) && (
+          {weakSsl(p.db_type, p.ssl_mode) && (
             <Fact label={t('dbq.conn.h.encryption')} className="sm:col-span-2">
               <span data-slot="dbq-conn-ssl-weak" data-mode={p.ssl_mode} className="inline-flex items-start gap-1.5 text-xs text-amber-800 dark:text-amber-200">
                 <ShieldAlert aria-hidden="true" className="mt-px size-3.5 shrink-0" />
-                <span className="[overflow-wrap:anywhere]">{t(p.ssl_mode === 'disable' ? 'dbq.conn.sslWeak.disable' : 'dbq.conn.sslWeak.prefer')}</span>
+                <span className="[overflow-wrap:anywhere]">{t(p.db_type === 'MYSQL' ? `dbq.conn.sslWeak.mysql.${p.ssl_mode}`
+                  : p.ssl_mode === 'disable' ? 'dbq.conn.sslWeak.disable' : 'dbq.conn.sslWeak.prefer')}</span>
               </span>
             </Fact>
           )}
