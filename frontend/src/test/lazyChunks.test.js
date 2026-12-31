@@ -432,6 +432,16 @@ describe('tembel parça kapısı — açılış paketi ve ekran ön-yükleme gra
     expect(hasDynamic('components/heartbeat/HeartbeatGuideButton.jsx', dynamicPathRe('HeartbeatUsageGuide'))).toBe(true)
   })
 
+  it('Panom anlık görüntüsü (2026-12-25, P-D): PDF / PNG yazıcısı yalnız Panom menüsünden import() ile; jsPDF yalnız onun içinde', () => {
+    const exportRe = /(^|\/)mydashSnapshotExport(\.js)?$/
+    expect(FILES.filter(({ src }) => staticImports(src).some((s) => exportRe.test(s))).map((x) => x.rel)).toEqual([])
+    expect(FILES.filter(({ src }) => dynamicImports(src).some((s) => exportRe.test(s))).map((x) => x.rel)).toEqual(['components/mydash/MyDashPage.jsx'])
+    // Saf model sayfaya statik girer ama jsPDF / yazıcıyı çekmez
+    const model = read('components/mydash/mydashSnapshotModel.js')
+    expect([...staticImports(model), ...dynamicImports(model)].filter((s) => /jspdf|mydashSnapshotExport/.test(s))).toEqual([])
+    expect(staticImports(read('components/mydash/mydashSnapshotExport.js')).filter((s) => /^jspdf/.test(s))).toEqual([])
+  })
+
   it('Kanal raporu görsel düzenleyicisi (2026-12-25, C): pencere yalnız "Düzenle" ile import(); çizim modülleri annotate/ dışından statik alınmaz', () => {
     const users = FILES.filter(({ src }) => staticImports(src).some((s) => /(^|\/)ImageAnnotateDialog(\.jsx)?$/.test(s))).map((x) => x.rel)
     expect(users).toEqual([])
