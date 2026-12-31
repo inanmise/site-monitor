@@ -9,6 +9,7 @@ import PqcPlanBlock from './PqcPlanBlock.jsx'
 import PqcLatestChange from './levelChanges/PqcLatestChange.jsx'
 import PqcCertInsight from './PqcCertInsight.jsx'
 import PqDeepMeasure from './PqDeepMeasure.jsx'
+import PqcReminderButton from './roadmap/PqcReminderButton.jsx'
 import { planFromExtra } from './pqcPlanModel.js'
 import { PQC_TONE } from './pqcModel.js'
 import {
@@ -140,6 +141,9 @@ export default function PqcCertSection({ data, now, plan: planIn = null, history
               className="h-auto min-h-8 whitespace-normal pointer-coarse:min-h-10" onClick={() => open('ca')}>
               <Building2 aria-hidden="true" />{t('pqc.fix.openCa')}
             </Button>
+          )}
+          {level === 'CRITICAL' && history?.domain && !input.upload && (
+            <PqcReminderButton domain={history.domain} teamId={history.teamId ?? null} compact />
           )}
         </div>
       )}

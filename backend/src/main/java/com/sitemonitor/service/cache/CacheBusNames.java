@@ -38,8 +38,11 @@ public final class CacheBusNames {
     public static final String HOLIDAYS = "holidays";
     /** Alarm iletimleri (2026-11-05) — {@code AlertForwardService}. */
     public static final String ALERT_FORWARDS = "alert-forwards";
+    /** Kuantum geçişi özet belleği (paket K-D, 2026-12-31: kabul edilmiş risk kaydı değişti) — {@code PqcOverviewService}. */
+    public static final String PQC_OVERVIEW = "pqc-overview";
 
     /** Hepsi (kapı testi: biçim + tekillik). */
     public static final List<String> ALL = List.of(WEAK_ALGO, TECH_ERROR_ANALYTICS, ONCALL, QUIET_HOURS, INACTIVE_RECIPIENTS,
-            NOC_OPERATORS, TEAM_GRANTS, MAINTENANCE_WINDOWS, SYSTEM_MAINTENANCE, USER_GATE, HOLIDAYS, ALERT_FORWARDS);
+            NOC_OPERATORS, TEAM_GRANTS, MAINTENANCE_WINDOWS, SYSTEM_MAINTENANCE, USER_GATE, HOLIDAYS, ALERT_FORWARDS,
+            PQC_OVERVIEW);
 }

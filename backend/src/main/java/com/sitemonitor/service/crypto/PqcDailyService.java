@@ -183,6 +183,66 @@ public class PqcDailyService {
         return out;
     }
 
+    /** Takım hızı (paket K-D): okunan geçmiş (gün) — hız penceresi {@value PqcTeamPace#WINDOW_DAYS} + payı. */
+    public static final int PACE_READ_DAYS = 42;
+    static final String SQL_TEAM_CRITICAL = "SELECT snap_day, team_key, critical_count FROM pqc_daily "
+            + "WHERE snap_day >= ? AND team_key <> 0";
+    static final long PACE_CACHE_MS = 600_000L;
+    private volatile Object[] paceMemo;   // {String today, Long atMs, TeamHistory}
+
+    /**
+     * Takım kovalarının son {@value #PACE_READ_DAYS} günlük KRİTİK sayıları (paket K-D, takım hızı). Kurum geneli okunur
+     * (SABİT 2 sorgu: takım satırları + görüntü günleri), kapsam süzgecini çağıran uygular; sonuç gün değişene ya da
+     * {@value #PACE_CACHE_MS} ms dolana dek bellekte (başarısız okuma saklanmaz). Okuma hatası FIRLAR.
+     */
+    public TeamHistory teamCriticalHistory() {
+        LocalDate today = LocalDate.now(IST);
+        Object[] memo = paceMemo;
+        long now = System.currentTimeMillis();
+        if (memo != null && today.toString().equals(memo[0]) && now - (Long) memo[1] < PACE_CACHE_MS) {
+            return (TeamHistory) memo[2];
+        }
+        String from = today.minusDays(PACE_READ_DAYS - 1L).toString();
+        Map<Long, TreeMap<String, Integer>> byTeam = new LinkedHashMap<>();
+        jdbc.query(SQL_TEAM_CRITICAL, rs -> {
+            byTeam.computeIfAbsent(rs.getLong(2), k -> new TreeMap<>()).put(rs.getString(1), rs.getInt(3));
+        }, from);
+        java.util.TreeSet<String> days = new java.util.TreeSet<>();
+        jdbc.query(SQL_ORG_DAYS, rs -> { days.add(rs.getString(1)); }, from);
+        TeamHistory h = new TeamHistory(today, java.util.Collections.unmodifiableMap(byTeam),
+                java.util.Collections.unmodifiableSortedSet(days));
+        paceMemo = new Object[]{today.toString(), now, h};
+        return h;
+    }
+
+    /**
+     * Takım hızının girdisi: {@code teams} = kova → gün → kritik sayısı; {@code snapshotDays} = kurum görüntüsünün
+     * yazıldığı günler (takım satırı olmayan bir görüntü günü o takımın o gün sertifikası yoktu → 0; takımın İLK satırından
+     * önceki günler sayılmaz — yeni takım "artış" gibi okunmasın).
+     */
+    public record TeamHistory(LocalDate today, Map<Long, TreeMap<String, Integer>> teams,
+                              java.util.SortedSet<String> snapshotDays) {
+        /** Bir kovanın gün sıralı noktaları (gün, kritik). */
+        public List<PqcTeamPace.Point> pointsOf(long key) {
+            TreeMap<String, Integer> rows = teams.get(key);
+            if (rows == null || rows.isEmpty()) return List.of();
+            String first = rows.firstKey();
+            java.util.TreeSet<String> all = new java.util.TreeSet<>(snapshotDays.tailSet(first));
+            all.addAll(rows.keySet());
+            List<PqcTeamPace.Point> out = new ArrayList<>();
+            for (String d : all) {
+                LocalDate day;
+                try {
+                    day = LocalDate.parse(d);
+                } catch (RuntimeException e) {
+                    continue;
+                }
+                out.add(new PqcTeamPace.Point(day, rows.getOrDefault(d, 0)));
+            }
+            return out;
+        }
+    }
+
     /** Kova → seviye sayaçları ({@code PqcReadiness.LEVELS} sırası). Seviyesiz satır UNKNOWN sayılır (sayfanın kuralı). */
     static Map<Long, int[]> counts(Collection<CertificateDto> rows) {
         Map<Long, int[]> out = new LinkedHashMap<>();

@@ -172,6 +172,44 @@ public class PqcNoticeService {
     static final String SQL_CD_UNKNOWN = "UPDATE pqc_countdown_notices SET state = 'UNKNOWN', detail = ?, finished_at = ? "
             + "WHERE team_id = ? AND threshold_days = ? AND state = 'SENDING' AND claimed_at = ?";
 
+    // İç hedef geri sayımı (K-D inceleme düzeltmesi): ayrı tablo, anahtar hedef tarihini taşır. Hedef parametresi HER
+    // ifadede SONDA durur (Chrome ifadeleriyle aynı parametre sırası + sonda hedef — bkz. Track.args).
+    static final String SQL_TCD_ALL = "SELECT team_id, threshold_days, state, attempts, claimed_at FROM pqc_target_countdown_notices "
+            + "WHERE target_date = ? ORDER BY team_id, threshold_days FETCH FIRST 20000 ROWS ONLY";
+    static final String SQL_TCD_CLAIM = "INSERT INTO pqc_target_countdown_notices (team_id, threshold_days, state, detail, days_left, "
+            + "cert_count, attempts, claimed_at, claimed_by, finished_at, created_at, target_date) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    static final String SQL_TCD_FINISH = "UPDATE pqc_target_countdown_notices SET state = ?, detail = ?, finished_at = ? "
+            + "WHERE team_id = ? AND threshold_days = ? AND state = 'SENDING' AND claimed_at = ? AND target_date = ?";
+    static final String SQL_TCD_RECLAIM = "UPDATE pqc_target_countdown_notices SET state = 'SENDING', attempts = ?, claimed_at = ?, "
+            + "claimed_by = ?, days_left = ?, cert_count = ? "
+            + "WHERE team_id = ? AND threshold_days = ? AND state = 'FAILED' AND claimed_at = ? AND target_date = ?";
+    static final String SQL_TCD_STALE = "SELECT team_id, threshold_days, claimed_at, target_date FROM pqc_target_countdown_notices "
+            + "WHERE state = 'SENDING' AND claimed_at < ? ORDER BY team_id FETCH FIRST 100 ROWS ONLY";
+    static final String SQL_TCD_UNKNOWN = "UPDATE pqc_target_countdown_notices SET state = 'UNKNOWN', detail = ?, finished_at = ? "
+            + "WHERE team_id = ? AND threshold_days = ? AND state = 'SENDING' AND claimed_at = ? AND target_date = ?";
+
+    /**
+     * Geri sayım izi: Chrome kural günü ({@code target == null}, {@code pqc_countdown_notices}) ya da iç hedef
+     * ({@code pqc_target_countdown_notices}, anahtar = takım × hedef × eşik). İki iz birbirinin eşiğini engellemez.
+     */
+    record Track(String all, String claim, String finish, String reclaim, String target, String dedupePrefix) {
+        static final Track CHROME = new Track(SQL_CD_ALL, SQL_CD_CLAIM, SQL_CD_FINISH, SQL_CD_RECLAIM, null, "pqc-cd:");
+
+        static Track internal(java.time.LocalDate target) {
+            String t = target.toString();
+            return new Track(SQL_TCD_ALL, SQL_TCD_CLAIM, SQL_TCD_FINISH, SQL_TCD_RECLAIM, t, "pqc-cdt:" + t + ":");
+        }
+
+        /** Chrome ifadesinin parametreleri; iç hedefte sonuna hedef tarihi eklenir. */
+        Object[] args(Object... base) {
+            if (target == null) return base;
+            Object[] out = java.util.Arrays.copyOf(base, base.length + 1);
+            out[base.length] = target;
+            return out;
+        }
+    }
+
     private static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
 
     private final JdbcTemplate jdbc;
@@ -553,7 +591,9 @@ public class PqcNoticeService {
     /** Dönüş: bildirimi ulaşan takım sayısı. */
     int countdown(List<CertificateDto> rows, Instant now, String appUrl) {
         if (!countdownEnabled()) return 0;
-        long daysLeft = PqcNoticeRules.daysLeft(now);
+        // Paket K-D: kurum iç hedef tarihi (gelecekteyse) geri sayımın hedefi olur; geçmişse Chrome kural günü.
+        java.time.LocalDate internal = countdownInternalTarget(now);
+        long daysLeft = internal != null ? PqcNoticeRules.daysLeft(now, internal) : PqcNoticeRules.daysLeft(now);
         if (daysLeft <= 0) return 0;   // kural yürürlükte — geri sayım bitti
         Set<Integer> thresholds = PqcNoticeRules.parseLenient(safeString(KEY_COUNTDOWN_DAYS, PqcNoticeRules.DEFAULT_DAYS_CSV));
         Integer pick = pickThreshold(daysLeft, thresholds);
@@ -571,9 +611,12 @@ public class PqcNoticeService {
         }
         if (byTeam.isEmpty() && teamless.isEmpty()) return 0;
 
+        // İç hedef ile Chrome kural günü ayrı izlerdir: biri diğerinin eşiğini engellemez, hedef değişince eski hedefin
+        // satırları yeni hedefi engellemez (K-D inceleme düzeltmesi).
+        Track track = internal != null ? Track.internal(internal) : Track.CHROME;
         Map<Long, Map<Integer, Map<String, Object>>> existing = new HashMap<>();
         try {
-            for (Map<String, Object> r : jdbc.queryForList(SQL_CD_ALL)) {
+            for (Map<String, Object> r : jdbc.queryForList(track.all(), track.args())) {
                 Long t = longOrNull(r.get("team_id"));
                 Object th = r.get("threshold_days");
                 if (t == null || !(th instanceof Number n)) continue;
@@ -590,10 +633,10 @@ public class PqcNoticeService {
         if (!teamless.isEmpty()) {
             Map<Integer, Map<String, Object>> ex = existing.getOrDefault(0L, Map.of());
             PqcNoticeRules.Countdown dec = PqcNoticeRules.decideCountdown(daysLeft, thresholds, ex.keySet());
-            if (dec.send() != null && insertRow(0L, dec.send(), ST_SKIPPED, SKIP_NO_TEAM, daysLeft, teamless.size(), at, instance, at)) {
-                saveLog("-", List.of(), PqcNoticeMail.countdownSubject(null, daysLeft, teamless.size(), false), SKIP_NO_TEAM,
+            if (dec.send() != null && insertRow(track, 0L, dec.send(), ST_SKIPPED, SKIP_NO_TEAM, daysLeft, teamless.size(), at, instance, at)) {
+                saveLog("-", List.of(), PqcNoticeMail.countdownSubject(null, daysLeft, teamless.size(), false, internal), SKIP_NO_TEAM,
                         TRIGGER_COUNTDOWN);
-                for (Integer c : dec.cover()) insertRow(0L, c, ST_COVERED, DETAIL_COVERED, daysLeft, teamless.size(), at, instance, at);
+                for (Integer c : dec.cover()) insertRow(track, 0L, c, ST_COVERED, DETAIL_COVERED, daysLeft, teamless.size(), at, instance, at);
             }
         }
 
@@ -606,8 +649,8 @@ public class PqcNoticeService {
             int attempt;
             int threshold;
             if (dec.send() != null) {
-                if (!insertRow(team, dec.send(), ST_SENDING, null, daysLeft, certs.size(), at, instance, null)) continue;
-                for (Integer c : dec.cover()) insertRow(team, c, ST_COVERED, DETAIL_COVERED, daysLeft, certs.size(), at, instance, at);
+                if (!insertRow(track, team, dec.send(), ST_SENDING, null, daysLeft, certs.size(), at, instance, null)) continue;
+                for (Integer c : dec.cover()) insertRow(track, team, c, ST_COVERED, DETAIL_COVERED, daysLeft, certs.size(), at, instance, at);
                 attempt = 1;
                 threshold = dec.send();
             } else {
@@ -617,7 +660,9 @@ public class PqcNoticeService {
                 int attempts = r.get("attempts") instanceof Number n ? n.intValue() : 1;
                 String seenAt = str(r.get("claimed_at"));
                 if (attempts >= MAX_ATTEMPTS || seenAt == null || seenAt.compareTo(ISO.format(now.minusMillis(RETRY_GAP_MS))) >= 0) continue;
-                if (jdbc.update(SQL_CD_RECLAIM, attempts + 1, at, instance, (int) daysLeft, certs.size(), team, pick, seenAt) != 1) continue;
+                if (jdbc.update(track.reclaim(), track.args(attempts + 1, at, instance, (int) daysLeft, certs.size(), team, pick, seenAt)) != 1) {
+                    continue;
+                }
                 attempt = attempts + 1;
                 threshold = pick;
             }
@@ -633,14 +678,15 @@ public class PqcNoticeService {
             int total = certs.size();
             try {
                 d = sendToTeam(team, TRIGGER_COUNTDOWN,
-                        name -> PqcNoticeMail.countdownSubject(name, daysLeft, total, false),
-                        name -> PqcNoticeMail.countdown(name, daysLeft, threshold, mailRows, total, appUrl, false),
-                        PqcNoticeMail.countdownPush(daysLeft, total, false), PqcNoticeMail.countdownPush(daysLeft, total, true),
+                        name -> PqcNoticeMail.countdownSubject(name, daysLeft, total, false, internal),
+                        name -> PqcNoticeMail.countdown(name, daysLeft, threshold, mailRows, total, appUrl, false, internal),
+                        PqcNoticeMail.countdownPush(daysLeft, total, false, internal),
+                        PqcNoticeMail.countdownPush(daysLeft, total, true, internal),
                         daysLeft <= 14 ? "HIGH" : "WARNING", null,
-                        "pqc-cd:" + team + ":" + threshold + (attempt > 1 ? ":r" + attempt : ""));
+                        track.dedupePrefix() + team + ":" + threshold + (attempt > 1 ? ":r" + attempt : ""));
             } catch (RuntimeException ex2) {
                 log.warn("Kuantum geçişi geri sayım bildirimi takım {} için gönderilemedi: {}", team, ex2.toString());
-                saveLog("Takım #" + team, List.of(), PqcNoticeMail.countdownSubject(null, daysLeft, total, false),
+                saveLog("Takım #" + team, List.of(), PqcNoticeMail.countdownSubject(null, daysLeft, total, false, internal),
                         "FAILED: bildirim hazırlanamadı (" + ex2.getClass().getSimpleName() + ")", TRIGGER_COUNTDOWN);
                 d = Delivery.FAILED;
             }
@@ -648,13 +694,24 @@ public class PqcNoticeService {
             String[] sd = rowState(List.of(d));
             if (d == Delivery.FAILED && attempt < MAX_ATTEMPTS) sd[1] = "yeniden denenecek (deneme " + attempt + " / " + MAX_ATTEMPTS + ")";
             try {
-                jdbc.update(SQL_CD_FINISH, sd[0], clip(sd[1], LOG_FIELD_MAX), ISO.format(now), team, threshold, at);
+                jdbc.update(track.finish(), track.args(sd[0], clip(sd[1], LOG_FIELD_MAX), ISO.format(now), team, threshold, at));
             } catch (RuntimeException ex3) {
                 log.warn("Kuantum geçişi geri sayım sonucu yazılamadı (takım {}): {}", team, ex3.toString());
             }
         }
         if (delivered > 0) log.info("Kuantum geçişi geri sayım bildirimi: {} gün kaldı, {} takıma ulaştı", daysLeft, delivered);
         return delivered;
+    }
+
+    /**
+     * Geri sayımın hedefi olacak iç hedef: ayarlı ve BUGÜNDEN SONRA ise o gün, yoksa null (Chrome kural günü).
+     * İç hedefin eşik satırları ayrı tablodadır ve anahtar hedef tarihini taşır (takım × hedef × eşik): hedef değişince yeni
+     * hedefin eşikleri yeniden gönderilir, Chrome geri sayımının satırları etkilenmez.
+     */
+    java.time.LocalDate countdownInternalTarget(Instant now) {
+        java.time.LocalDate internal = PqcTarget.internal(appSettings);
+        if (internal == null) return null;
+        return PqcNoticeRules.daysLeft(now, internal) > 0 ? internal : null;
     }
 
     /** {@code d ≤ t} olan en küçük eşik. */
@@ -666,9 +723,14 @@ public class PqcNoticeService {
     /** INSERT ile sahiplen; benzersiz kısıt ihlali = zaten var (başka pod / tur). */
     boolean insertRow(Long team, int threshold, String state, String detail, long daysLeft, int certs, String claimedAt,
                       String instance, String finishedAt) {
+        return insertRow(Track.CHROME, team, threshold, state, detail, daysLeft, certs, claimedAt, instance, finishedAt);
+    }
+
+    boolean insertRow(Track track, Long team, int threshold, String state, String detail, long daysLeft, int certs,
+                      String claimedAt, String instance, String finishedAt) {
         try {
-            return jdbc.update(SQL_CD_CLAIM, team, threshold, state, clip(detail, LOG_FIELD_MAX), (int) daysLeft, certs, 1,
-                    claimedAt, instance, finishedAt, claimedAt) == 1;
+            return jdbc.update(track.claim(), track.args(team, threshold, state, clip(detail, LOG_FIELD_MAX), (int) daysLeft, certs, 1,
+                    claimedAt, instance, finishedAt, claimedAt)) == 1;
         } catch (DataIntegrityViolationException dup) {
             return false;
         }
@@ -701,6 +763,20 @@ public class PqcNoticeService {
             }
         } catch (RuntimeException e) {
             log.warn("Kuantum geçişi yarıda kalan bildirimleri okunamadı (sonraki turda): {}", e.toString());
+        }
+        // İç hedef geri sayımı ayrı tablodadır; kendi denemesi (tablo henüz yoksa diğer kısımlar etkilenmez).
+        try {
+            for (Map<String, Object> r : jdbc.queryForList(SQL_TCD_STALE, cutoff)) {
+                if (jdbc.update(SQL_TCD_UNKNOWN, STATUS_RESULT_UNKNOWN, at, r.get("team_id"), r.get("threshold_days"),
+                        r.get("claimed_at"), r.get("target_date")) == 1) {
+                    n++;
+                    saveLog("Takım #" + r.get("team_id"), List.of(),
+                            "[Site Monitor] Kuantum geçişi iç hedef geri sayımı · " + r.get("threshold_days") + " gün eşiği",
+                            STATUS_RESULT_UNKNOWN, TRIGGER_COUNTDOWN);
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("Kuantum geçişi iç hedef geri sayımının yarıda kalan bildirimleri okunamadı (sonraki turda): {}", e.toString());
         }
         if (n > 0) log.warn("Kuantum geçişi bildirimi: {} yarıda kalmış talep UNKNOWN yapıldı (yeniden gönderilmedi)", n);
         return n;

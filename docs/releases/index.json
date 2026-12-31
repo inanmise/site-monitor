@@ -1,9 +1,65 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-31T07:06:09Z",
+  "generatedAt": "2026-12-31T09:08:39Z",
   "repo": "inanmise/site-monitor",
-  "count": 956,
+  "count": 957,
   "releases": [
+    {
+      "version": "20.285.0",
+      "tag": "v20.285.0",
+      "releasedAt": "2026-12-31T09:08:32Z",
+      "commit": "8ac56d48ba4c380f28d6df1bb8459417c2ffbf6b",
+      "prevVersion": "20.284.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 3,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "ci",
+          "breaking": false,
+          "sha": "8ac56d48",
+          "subject": "e2e 6 parçaya bölündü, parça süresi 40 dk"
+        },
+        {
+          "type": "test",
+          "scope": "kuantum",
+          "breaking": false,
+          "sha": "37637ec2",
+          "subject": "istisna penceresi bileşen testi"
+        },
+        {
+          "type": "fix",
+          "scope": "kuantum",
+          "breaking": false,
+          "sha": "7ab9dd52",
+          "subject": "istisna testi takım adı çakışması ve meşgul bayrağı finally"
+        },
+        {
+          "type": "fix",
+          "scope": "kuantum",
+          "breaking": false,
+          "sha": "a47a10cb",
+          "subject": "K-D inceleme düzeltmeleri — iç hedef sayacı, istisna kilitleri, maskeleme, önbellek"
+        },
+        {
+          "type": "feat",
+          "scope": "kuantum",
+          "breaking": false,
+          "sha": "88e14817",
+          "subject": "yol haritası ve yönetişim — zaman çizelgesi, risk kabulü, iç hedef, takım hızı (K-D)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.284.0",
       "tag": "v20.284.0",

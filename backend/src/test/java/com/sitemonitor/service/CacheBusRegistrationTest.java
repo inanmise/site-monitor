@@ -448,6 +448,26 @@ class CacheBusRegistrationTest {
     }
 
     @Test
+    @DisplayName("Kuantum özeti: pod A'da kabul edilmiş risk değişti → pod B'nin özet belleği bir yoklamada boşalır")
+    void pqcOverview() {
+        com.sitemonitor.service.CertificateService ca = mock(com.sitemonitor.service.CertificateService.class);
+        com.sitemonitor.service.CertificateService cb = mock(com.sitemonitor.service.CertificateService.class);
+        when(cb.getAllLatestForTeams(any())).thenReturn(List.of());
+        when(cb.renewalPlansOrNull()).thenReturn(java.util.Map.of());
+        com.sitemonitor.service.crypto.PqcOverviewService a = new com.sitemonitor.service.crypto.PqcOverviewService(ca);
+        com.sitemonitor.service.crypto.PqcOverviewService b = new com.sitemonitor.service.crypto.PqcOverviewService(cb);
+        ReflectionTestUtils.setField(b, "cacheMs", 60_000L);
+        CacheBus busA = bus(), busB = bus();
+        bind(a, busA);
+        bind(b, busB);
+        b.overview(null, false);
+        b.overview(null, false);
+        verify(cb, times(1)).getAllLatestForTeams(null);
+        propagate(busA, busB, CacheBusNames.PQC_OVERVIEW, a::invalidate, () -> b.overview(null, false),
+                () -> verify(cb, times(2)).getAllLatestForTeams(null));
+    }
+
+    @Test
     @DisplayName("Veri yolu yoksa (birim testi / eski kurulum) her servis yalnız kendi belleğini boşaltır — istisna yok")
     void withoutBus_localOnly() {
         new TeamQuietHoursService(mock(TeamRepository.class), mock(QuietDigestItemRepository.class)).invalidate();

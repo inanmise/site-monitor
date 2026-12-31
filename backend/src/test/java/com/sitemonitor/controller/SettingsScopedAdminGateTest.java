@@ -408,6 +408,17 @@ class SettingsScopedAdminGateTest {
     }
 
     @Test
+    @DisplayName("2026-12-24 (kuantum geçişi paket K-D): iç hedef tarihi GLOBAL_ONLY, STRING, grup pqc")
+    void pqcInternalTargetKey_globalOnly() {
+        String key = com.sitemonitor.service.crypto.PqcTarget.KEY;
+        AppSettingsCatalog.Setting s = AppSettingsCatalog.byKey(key);
+        assertThat(s).as("katalogda: " + key).isNotNull();
+        assertThat(s.group()).isEqualTo("pqc");
+        assertThat(s.type()).isEqualTo(AppSettingsCatalog.Type.STRING);
+        assertThat(AppSettingsCatalog.isGlobalOnly(key)).isTrue();
+    }
+
+    @Test
     @DisplayName("2026-12-25 (kuantum geçişi paket K-A): derin ölçüm anahtarları GLOBAL_ONLY, BOOL, grup pqc")
     void pqcDeepKeys_globalOnly() {
         for (String key : java.util.List.of(

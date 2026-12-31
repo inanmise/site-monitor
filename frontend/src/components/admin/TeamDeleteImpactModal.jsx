@@ -29,9 +29,12 @@ const SECTIONS = ['domains', 'ug_domains', 'monitors', 'users', 'contacts', 'gro
 // için taşınınca DURAKLATILANLAR (hedef takımın bütün izlemelerini kapsardı — gözden geçirilip yeniden etkinleştirilir)
 // team_dashboard / team_dashboard_kept (Kişisel Panom P-A, 2026-12-25): takım panosu (takım başına tek) taşındı ya da hedefte
 // zaten olduğu için bu takımınki silindi (hedefinki kalır).
+// pqc_exceptions / pqc_exceptions_owner_cleared (Kuantum K-D, 2026-12-31): taşınan kuantum istisnaları; sorumlusu hedef
+// takımın üyesi olmadığı için sorumlusu temizlenenler (yeni sorumlu atanmalı).
 const MOVED_KEYS = ['domains', 'ug_domains', 'monitors', 'users', 'contacts', 'groups', 'te_channels', 'te_templates', 'maintenance_windows',
   'dbq_connections', 'dbq_templates', 'alert_forwards', 'alert_forwards_paused', 'alert_forwards_removed', 'team_guides',
-  'team_guides_kept', 'reminders', 'reminder_lists', 'pqc_watch', 'team_dashboard', 'team_dashboard_kept', 'open_alerts']
+  'team_guides_kept', 'reminders', 'reminder_lists', 'pqc_watch', 'pqc_exceptions', 'pqc_exceptions_owner_cleared', 'team_dashboard',
+  'team_dashboard_kept', 'open_alerts']
 /** Alarm iletimi sayısı (2026-11-05): sunucu sayı ya da `{count}` gönderebilir; okunamayan / eksik → 0 (satır çizilmez). */
 const fwdCount = (v) => {
   const n = Number(v != null && typeof v === 'object' ? v.count : v)
