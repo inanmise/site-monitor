@@ -7,7 +7,7 @@ import { readJavaMain } from './helpers/javaTable.js'
 import {
   KEY_ENV, KEY_HEADER, RUN_ID_HEADER, EXIT_CODE_HEADER, PLACEHOLDER_URL, BODY_MAX_KB, RUN_ID_MAX,
   EXAMPLE_GROUPS, EXAMPLE_IDS, KEYLESS_EXAMPLES, DEFAULT_EXAMPLE, groupOfExample, normalizeExampleId,
-  SIGNAL_METHODS, OPTIONAL_FIELDS, RESPONSE_FIELDS, RESPONSE_OPTIONAL_FIELDS, GUIDE_RESPONSES, guideResponseKey, EXAMPLE_PREF_BASE,
+  SIGNAL_METHODS, OPTIONAL_FIELDS, RESPONSE_FIELDS, RESPONSE_OPTIONAL_FIELDS, RESPONSE_OPTIONAL_TEXT, optionalFieldText, GUIDE_RESPONSES, guideResponseKey, EXAMPLE_PREF_BASE,
   buildExample, buildExamples, simplestExample, recommendedExample, firstSignalTest,
 } from '../components/heartbeat/heartbeatExamplesModel.js'
 import { PERSONAL_PREFIXES } from '../utils/personalStorage.js'
@@ -321,6 +321,15 @@ describe('kılavuz verisi sunucuyla aynı', () => {
     const key = (l) => l.match(/m\.put\("([a-z_]+)"/)[1]
     expect(RESPONSE_FIELDS).toEqual(lines.filter((l) => !/\bif\s*\(/.test(l)).map(key))
     expect(RESPONSE_OPTIONAL_FIELDS).toEqual(lines.filter((l) => /\bif\s*\(/.test(l)).map(key))
+  })
+
+  it('her isteğe bağlı yanıt alanının kendi açıklaması var (evaluated_as gerekçe metnini almaz)', () => {
+    for (const f of RESPONSE_OPTIONAL_FIELDS) {
+      expect(RESPONSE_OPTIONAL_TEXT[f], f).toBeTruthy()
+      expect(optionalFieldText(f)).toBe(RESPONSE_OPTIONAL_TEXT[f])
+    }
+    expect(optionalFieldText('evaluated_as')).not.toBe(optionalFieldText('reason'))
+    expect(optionalFieldText('bilinmeyen')).toBe('hbm.guide.resp.optionalField')
   })
 
   it('başlık adları, gövde sınırı ve çalıştırma kimliği sınırı sunucuyla aynı', () => {

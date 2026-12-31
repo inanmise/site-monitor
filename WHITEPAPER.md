@@ -1028,7 +1028,7 @@ Yanıtlar (`200` dışındaki her yanıtın gövdesinde `code` ve açıklama var
 
 | Yanıt | Kod | Ne yapmalı |
 |---|---|---|
-| 200 | — | Kaydedildi. Gövdede `signal`, `duplicate` (tekrar gönderim, ikinci kez sayılmadı), `paused`, `received_at`, `next_expected_at`, `deadline_at`; çok kısa biten bir çalışma başarısız sayıldıysa `reason: "SHORT_RUN"`. |
+| 200 | — | Kaydedildi. Gövdede `signal`, `duplicate` (tekrar gönderim, ikinci kez sayılmadı), `paused`, `received_at`, `next_expected_at`, `deadline_at`; çok kısa biten bir çalışma başarısız sayıldıysa `reason: "SHORT_RUN"` ve `evaluated_as: "FAIL"` (`signal` işin gönderdiği `SUCCESS` olarak kalır). |
 | 400 | `HEARTBEAT_KEY_IN_URL` | Anahtarı adresten çıkarıp başlığa taşıyın ve anahtarı yenileyin (adres günlüklere yazılmış olabilir). |
 | 400 | `VALIDATION_FAILED` | Çalışma kimliği, çıkış kodu ya da gövde biçimi hatalı; yanıttaki alan adına bakın. |
 | 401 | `HEARTBEAT_KEY_MISSING` | `X-Heartbeat-Key` başlığı yok; anahtarı başlıkta gönderin. |
@@ -1041,7 +1041,7 @@ Yanıtlar (`200` dışındaki her yanıtın gövdesinde `code` ve açıklama var
 | 503 | `HEARTBEAT_DISABLED` | Sinyal alımı yönetici tarafından kapatılmış. |
 | 503 | `LOCK_CONFLICT`, `DB_UNAVAILABLE` | Geçici sorun; birkaç saniye sonra yeniden deneyin (`curl --retry` yeter). |
 
-**Reddedilen istekler.** Bir iş sinyal gönderiyor ama izleme gecikti diyorsa izlemenin **Bağlantı** sekmesindeki **Reddedilen istekler** kartına bakın: bu izlemenin adresine gelip reddedilen son 20 istek (zaman, neden, kaynak IP ve istemci) listelenir. Nedenler: anahtar yok, anahtar yanlış, anahtar adreste, kaynak izinli değil ya da izleme başına dakikalık sınır aşıldı (adres başına sınırla reddedilen istek izlemeyle eşlenmediği için burada görünmez). Kart ve listedeki uyarı çipi son bir saatteki ret sayısını gösterir. Anahtar, gövde ve ileti hiçbir zaman saklanmaz; var olmayan bir adrese gelen istek kaydedilmez. Kaynak IP ve istemci bilgisini yalnız genel yöneticiler ve denetçiler görür. Aynı nedenle aynı kaynaktan gelen istekler dakikada bir kez kaydedilir; kayıtlar 30 gün saklanır.
+**Reddedilen istekler.** Bir iş sinyal gönderiyor ama izleme gecikti diyorsa izlemenin **Bağlantı** sekmesindeki **Reddedilen istekler** kartına bakın: bu izlemenin adresine gelip reddedilen son 20 istek (zaman, neden, kaynak IP ve istemci) listelenir. Nedenler: anahtar yok, anahtar yanlış, anahtar adreste, kaynak izinli değil ya da izleme başına dakikalık sınır aşıldı (adres başına sınırla reddedilen istek izlemeyle eşlenmediği için burada görünmez). Kart ve listedeki uyarı çipi son bir saatteki ret sayısını “en az N” olarak gösterir: aynı nedenle aynı kaynaktan gelen istekler dakikada bir kez sayıldığından gerçek deneme sayısı daha yüksek olabilir. Anahtar, gövde ve ileti hiçbir zaman saklanmaz; var olmayan bir adrese gelen istek kaydedilmez. Kaynak IP ve istemci bilgisini yalnız genel yöneticiler ve denetçiler görür. Aynı nedenle aynı kaynaktan gelen istekler dakikada bir kez kaydedilir; kayıtlar 30 gün saklanır.
 
 **Gönderim yöntemleri.** Bağlantı sekmesinde ve kılavuzda 23 hazır örnek vardır; hepsi anahtarı `X-Heartbeat-Key` başlığında yollar, her denemede en çok 10 saniye bekler, en çok iki kez yeniden dener ve sinyal gönderilemese de işi durdurmaz ya da başarısız yapmaz. Zamanlayıcı ve CI örnekleri anahtarı bir ortam değişkeninden ya da gizli bilgiden okur — anahtarı crontab'a ya da işlem hattı dosyasına yazmayın.
 

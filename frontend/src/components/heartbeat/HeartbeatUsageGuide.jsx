@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 import HeartbeatExamples, { CodeBlock } from './HeartbeatExamples.jsx'
 import HeartbeatSendMethods from './HeartbeatSendMethods.jsx'
 import {
-  BODY_MAX_KB, EXIT_CODE_HEADER, GUIDE_RESPONSES, KEY_ENV, KEY_HEADER, PLACEHOLDER_URL, RESPONSE_FIELDS, RESPONSE_OPTIONAL_FIELDS, RUN_ID_HEADER, RUN_ID_MAX,
+  BODY_MAX_KB, EXIT_CODE_HEADER, GUIDE_RESPONSES, KEY_ENV, KEY_HEADER, PLACEHOLDER_URL, RESPONSE_FIELDS, RESPONSE_OPTIONAL_FIELDS, optionalFieldText, RUN_ID_HEADER, RUN_ID_MAX,
   firstSignalTest, guideResponseKey,
 } from './heartbeatExamplesModel.js'
 import { absolutePingUrl } from './heartbeatModel.js'
@@ -120,7 +120,7 @@ export default function HeartbeatUsageGuide({ open = true, onClose, monitor = nu
               <p className={MUTED}>
                 {t('hbm.guide.resp.okFields')}{' '}
                 {RESPONSE_FIELDS.map((f, i) => <span key={f}>{i > 0 && ', '}<code className={CODE}>{f}</code></span>)}
-                {RESPONSE_OPTIONAL_FIELDS.map((f) => <span key={f}>, <code className={CODE}>{f}</code> {t('hbm.guide.resp.optionalField')}</span>)}
+                {RESPONSE_OPTIONAL_FIELDS.map((f) => <span key={f}>, <code className={CODE}>{f}</code> {t(optionalFieldText(f))}</span>)}
               </p>
               <ul className={LIST}>
                 {GUIDE_RESPONSES.map((row) => (

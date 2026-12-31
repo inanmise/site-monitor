@@ -184,7 +184,7 @@ export function ProblemNote({ monitor: m, compact = false, canCreateKey = false,
 
 /**
  * "Sinyal geliyor ama reddediliyor" uyarısı (H1 A3, 2026-12-25): son 1 saatte bu izlemeye gelen ve reddedilen istek sayısı
- * (`rejections_1h`) sıfırdan büyükse çizilir. Alan yoksa (eski sunucu, okunamadı) BİLİNMİYOR — hiçbir şey çizilmez, 0
+ * (`rejections_1h`, ALT SINIR — aynı neden + kaynak dakikada bir kez sayılır) sıfırdan büyükse çizilir. Alan yoksa (eski sunucu, okunamadı) BİLİNMİYOR — hiçbir şey çizilmez, 0
  * sayılmaz. Gerekçeler Bağlantı sekmesindeki "Son reddedilen istekler" kartında. `onOpen` verilirse (detay) bir düğme
  * o sekmeyi açar. Test kancası: `hbm-rejected` (+ `data-count`), düğme `hbm-rejected-open`.
  */

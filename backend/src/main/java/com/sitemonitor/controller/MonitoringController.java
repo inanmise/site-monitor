@@ -1074,6 +1074,21 @@ public class MonitoringController {
                                     + "Edit the minimum size first, then try again."));
         }
 
+        // Nabız "çok kısa bitti" eşiği (2026-12-31, inceleme): geri yükleme kaydetmeyle AYNI "en kısa < en uzun çalışma
+        // süresi" kuralına uyar — eski bir kayıt bugünkü en uzun süreyle çelişen bir en kısa süre (ya da tersi) taşıyorsa her
+        // çalışma ya "çok kısa" ya "süresini aştı" sayılırdı; 400 field=min_runtime_seconds, HİÇBİR ŞEY yazılmaz.
+        if (entity instanceof HeartbeatMonitor hbr
+                && (applied.contains("minRuntimeSeconds") || applied.contains("maxRuntimeSeconds"))
+                && hbr.getMinRuntimeSeconds() != null && hbr.getMaxRuntimeSeconds() != null
+                && hbr.getMinRuntimeSeconds() >= hbr.getMaxRuntimeSeconds()) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("min_runtime_seconds",
+                    com.sitemonitor.util.Msg.t(
+                            "Bu kayda geri dönülemez: o andaki en kısa çalışma süresi en uzun çalışma süresinden küçük değil. "
+                                    + "Önce en kısa ya da en uzun süreyi düzenleyin, sonra yeniden deneyin.",
+                            "This entry can't be restored: its minimum run time is not shorter than the maximum run time. "
+                                    + "Edit the minimum or the maximum first, then try again."));
+        }
+
         // DNS beklenen-değer ağ aralığı (2026-11-18, inceleme): geri yükleme güncellemeyle AYNI kurala uyar — liste ya da kayıt
         // tipi geri dönüyorsa sonuç doğrulanır (ör. tip AAAA'ya dönerken liste IPv4 aralığı taşıyorsa her değer DNS_UNEXPECTED
         // açardı); 400 field=expectedValue, HİÇBİR ŞEY yazılmaz (varlık ayrık).
@@ -12967,7 +12982,7 @@ public class MonitoringController {
         return r;
     }
 
-    /** Son 1 saatte reddedilen deneme sayısı (izleme başına, TEK gruplu sorgu); okunamazsa {@code null} = bilinmiyor. */
+    /** Son 1 saatte reddedilen deneme sayısı — ALT SINIR: aynı neden + kaynak dakikada bir kez yazılır (izleme başına, TEK gruplu sorgu); okunamazsa {@code null} = bilinmiyor. */
     private Map<Long, Long> hbRejectionCounts(long nowMs) {
         if (heartbeatRejectionRepo == null) return null;
         try {
@@ -12998,7 +13013,7 @@ public class MonitoringController {
                 .map(m -> enrichHeartbeat(m, teams, alarms.get(m.getId()), now, holidays))
                 .collect(Collectors.toCollection(ArrayList::new));
         withHeartbeatFlags(session, rows);
-        // H1 A3: son 1 saatteki reddedilen denemeler — okunamazsa alan YOK (bilinmiyor ≠ 0)
+        // H1 A3: son 1 saatteki reddedilen denemeler (alt sınır, dakikada bir kez sayılır) — okunamazsa alan YOK (bilinmiyor ≠ 0)
         Map<Long, Long> rejected = hbRejectionCounts(now);
         if (rejected != null) {
             for (int i = 0; i < rows.size() && i < monitors.size(); i++) {

@@ -154,6 +154,54 @@ class HeartbeatRejectionRecorderTest {
     }
 
     @Test
+    void unknownPublicIdLeavesNoDedupeStamp() {
+        // Bilinmeyen kimlik damga bırakmaz: aynı kimlik dakika içinde izlemeye bağlanırsa ret yine yazılır.
+        rec.rejectedByPublicId("hb_abcdefghijklmnopqrstuv", HeartbeatRejectionRecorder.REASON_KEY_MISSING,
+                "success", "10.1.1.1", null, null, pid -> null);
+        assertThat(rec.dedupeSize()).isZero();
+        rec.rejectedByPublicId("hb_abcdefghijklmnopqrstuv", HeartbeatRejectionRecorder.REASON_KEY_MISSING,
+                "success", "10.1.1.1", null, null, pid -> 42L);
+        ArgumentCaptor<HeartbeatRejection> saved = ArgumentCaptor.forClass(HeartbeatRejection.class);
+        verify(repo).save(saved.capture());
+        assertThat(saved.getValue().getMonitorId()).isEqualTo(42L);
+        assertThat(rec.dedupeSize()).isEqualTo(1);
+
+        // İkinci kez aynı dakikada: damga var, okuma bile yapılmaz.
+        AtomicInteger lookups = new AtomicInteger();
+        rec.rejectedByPublicId("hb_abcdefghijklmnopqrstuv", HeartbeatRejectionRecorder.REASON_KEY_MISSING,
+                "success", "10.1.1.1", null, null, pid -> {
+                    lookups.incrementAndGet();
+                    return 42L;
+                });
+        assertThat(lookups.get()).isZero();
+        verify(repo, times(1)).save(any(HeartbeatRejection.class));
+    }
+
+    @Test
+    void jdbcWritePathCarriesQueryTimeout() {
+        javax.sql.DataSource ds = mock(javax.sql.DataSource.class);
+        rec.setJdbcTemplate(new org.springframework.jdbc.core.JdbcTemplate(ds));
+        assertThat(rec.writeJdbc()).isNotNull();
+        assertThat(rec.writeJdbc().getQueryTimeout())
+                .isEqualTo(HeartbeatRejectionRecorder.WRITE_TIMEOUT_SECONDS)
+                .isPositive();
+        // Şablon yoksa depo yoluna döner.
+        rec.setJdbcTemplate(null);
+        assertThat(rec.writeJdbc()).isNull();
+    }
+
+    @Test
+    void jdbcWritePathIsUsedInsteadOfRepositorySave() {
+        org.springframework.jdbc.core.JdbcTemplate jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        when(jdbc.getDataSource()).thenReturn(null); // sahte şablon: olduğu gibi kullanılır
+        rec.setJdbcTemplate(jdbc);
+        rec.rejectedKnown(11L, R, "success", "10.2.2.2", "curl/8", null);
+        verify(jdbc).update(org.mockito.ArgumentMatchers.eq(HeartbeatRejectionRecorder.SQL_INSERT),
+                org.mockito.ArgumentMatchers.any(Object[].class));
+        verify(repo, never()).save(any(HeartbeatRejection.class));
+    }
+
+    @Test
     void invalidInputsAreIgnored() {
         AtomicInteger lookups = new AtomicInteger();
         rec.rejectedKnown(null, R, "success", "10.1.1.1", null, null);

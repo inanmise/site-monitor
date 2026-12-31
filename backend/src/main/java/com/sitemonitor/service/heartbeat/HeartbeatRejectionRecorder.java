@@ -2,7 +2,10 @@ package com.sitemonitor.service.heartbeat;
 
 import com.sitemonitor.model.HeartbeatRejection;
 import com.sitemonitor.repository.HeartbeatRejectionRepository;
+import com.sitemonitor.service.evalstate.EvalStateSql;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
@@ -50,8 +53,17 @@ public class HeartbeatRejectionRecorder {
     /** IPv6 sabitinin en uzun metin biçimi (IPv4 eşlemeli adres dahil). */
     static final int IP_LITERAL_MAX = 45;
 
+    /** Ekleme / budama deyimlerinin sorgu zaman aşımı (sn). */
+    static final int WRITE_TIMEOUT_SECONDS = 3;
+    static final String SQL_INSERT = "INSERT INTO heartbeat_rejections "
+            + "(monitor_id, rejected_at, rejected_ms, reason, signal, source_ip, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?)";
+    static final String SQL_CUTOFF =
+            "SELECT id FROM heartbeat_rejections WHERE monitor_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?";
+    static final String SQL_DELETE_UP_TO = "DELETE FROM heartbeat_rejections WHERE monitor_id = ? AND id <= ?";
+
     private final HeartbeatRejectionRepository repo;
     private final HeartbeatClock clock;
+    private volatile JdbcTemplate writeJdbc;
     private final Map<String, Long> recent = new ConcurrentHashMap<>();
     private volatile long lastPruneMs;
     private final Object budgetLock = new Object();
@@ -73,6 +85,13 @@ public class HeartbeatRejectionRecorder {
         } catch (RuntimeException e) {
             return System.currentTimeMillis();
         }
+    }
+
+    /** Anahtar bu dakika damgalandı mı — DAMGALAMAZ (salt okuma). */
+    boolean seen(String key, long nowMs) {
+        if (key == null) return false;
+        Long prev = recent.get(key);
+        return prev != null && nowMs - prev < DEDUPE_MS && nowMs >= prev;
     }
 
     /**
@@ -121,11 +140,16 @@ public class HeartbeatRejectionRecorder {
         try {
             long now = now();
             String nip = normalizeIp(ip);
-            if (!claim("p:" + publicId + "|" + reason + "|" + (nip == null ? "?" : nip), now)) return;
+            String key = "p:" + publicId + "|" + reason + "|" + (nip == null ? "?" : nip);
+            // Damgasız ön bakış: bu dakika zaten yazıldıysa okuma bile yapılmaz.
+            if (seen(key, now)) return;
             // Pod bütçesi izleme OKUNMADAN önce düşülür: bilinmeyen kimliklerle sel veritabanına okuma yağdırmaz.
             if (!takePodBudget(now)) return;
             Long monitorId = lookup.apply(publicId);
             if (monitorId == null) return;
+            // Damga YALNIZ var olan izleme için vurulur — rastgele kimlikler dedupe haritasını doldurup gerçek
+            // retlerin kaydını engelleyemez.
+            if (!claim(key, now)) return;
             if (!takeMonitorBudget(monitorId, now)) return;
             write(monitorId, reason, signal, nip, userAgent, presentedKey, now);
         } catch (RuntimeException e) {
@@ -144,14 +168,40 @@ public class HeartbeatRejectionRecorder {
         r.setSourceIp(ip == null ? null : HeartbeatIngestService.fit(ip, IP_MAX));
         String ua = HeartbeatMessage.cleanUserAgent(userAgent);
         r.setUserAgent(ua == null ? null : HeartbeatMessage.clean(ua, presentedKey, UA_MAX));
-        repo.save(r);
+        JdbcTemplate j = writeJdbc;
+        if (j != null) {
+            // Üretim yolu: ekleme + budama kendi kısa sorgu zaman aşımıyla (kilit beklemesi alım yolunu oyalamaz).
+            j.update(SQL_INSERT, r.getMonitorId(), r.getRejectedAt(), r.getRejectedMs(), r.getReason(), r.getSignal(),
+                    r.getSourceIp(), r.getUserAgent());
+        } else {
+            repo.save(r);
+        }
         prune(monitorId);
     }
 
     /** İzlemenin en yeni {@link #KEEP} satırı dışındakileri siler (iki deyim, dizinli). */
     void prune(Long monitorId) {
-        List<Long> cut = repo.cutoffId(monitorId, KEEP);
-        if (cut != null && !cut.isEmpty() && cut.get(0) != null) repo.deleteUpTo(monitorId, cut.get(0));
+        JdbcTemplate j = writeJdbc;
+        List<Long> cut = j != null
+                ? j.queryForList(SQL_CUTOFF, Long.class, monitorId, KEEP)
+                : repo.cutoffId(monitorId, KEEP);
+        if (cut == null || cut.isEmpty() || cut.get(0) == null) return;
+        if (j != null) j.update(SQL_DELETE_UP_TO, monitorId, cut.get(0));
+        else repo.deleteUpTo(monitorId, cut.get(0));
+    }
+
+    /**
+     * Üretimde ekleme ve budama {@link #WRITE_TIMEOUT_SECONDS} sn sorgu zaman aşımlı kendi şablonuyla yapılır; şablon yoksa
+     * (elle kurulmuş testler) depo yolu kullanılır.
+     */
+    @Autowired(required = false)
+    public void setJdbcTemplate(JdbcTemplate jdbc) {
+        this.writeJdbc = jdbc == null ? null : EvalStateSql.withQueryTimeout(jdbc, WRITE_TIMEOUT_SECONDS);
+    }
+
+    /** Test kancası: yazım şablonu (null = depo yolu). */
+    JdbcTemplate writeJdbc() {
+        return writeJdbc;
     }
 
     /** İzleme başına dakikalık yazım bütçesi (pod belleği; dolu harita saniyede bir temizlenir, hâlâ doluysa yazılmaz). */

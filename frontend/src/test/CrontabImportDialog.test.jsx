@@ -153,6 +153,27 @@ describe('crontab içe aktarma — okuma ve önizleme', () => {
     expect(row('l3').querySelector('[data-warn="DOM_DOW_AND"]')).not.toBeNull()
     expect(row('l4').querySelector('[data-warn="NO_WRAP_BACKGROUND"]')).not.toBeNull()
   })
+
+  it('CRON_TZ farklıysa saat dilimi bandı dilimi adıyla gösterilir; atlanan ortam satırları sayılır; boru hattı uyarısı', async () => {
+    setup()
+    await parsedRows('MAILTO=ops@example.com\nCRON_TZ=America/New_York\n0 2 * * * /opt/x/backup.sh | logger -t b\n')
+    expect($('[data-slot="hbm-ct-tz-warn"]')?.textContent).toContain('America/New_York')
+    expect($('[data-slot="hbm-ct-env-skipped"]')?.textContent).toBe('Ortam satırları (AD=değer) atlandı: 2 — bunlar için izleme oluşturulmaz.')
+    expect(row('l3').querySelector('[data-warn="TZ_DIFFERS"]')).not.toBeNull()
+    expect(row('l3').querySelector('[data-warn="WRAP_PIPELINE"]')).not.toBeNull()
+  })
+
+  it('İstanbul saat dilimi ya da dilimsiz crontab bant göstermez; ortam satırı yoksa özet yok', async () => {
+    setup()
+    await parsedRows('CRON_TZ=Europe/Istanbul\n0 2 * * * /opt/x/backup.sh\n')
+    expect($('[data-slot="hbm-ct-tz-warn"]')).toBeNull()
+    expect($('[data-slot="hbm-ct-env-skipped"]')?.textContent).toContain('1')
+    expect(row('l2').querySelector('[data-warn="TZ_DIFFERS"]')).toBeNull()
+
+    await parse('0 2 * * * /opt/x/backup.sh\n')
+    await waitFor(() => expect($('[data-slot="hbm-ct-env-skipped"]')).toBeNull())
+    expect(row('l1')).not.toBeNull()
+  })
 })
 
 describe('crontab içe aktarma — doğrulama', () => {

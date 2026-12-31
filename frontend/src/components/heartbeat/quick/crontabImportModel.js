@@ -27,7 +27,10 @@ export const ENV_NAME_MAX = 40
 /** Atlanma nedenleri (i18n `hbm.ct.skip.<KOD>`). */
 export const SKIP_REASONS = Object.freeze(['REBOOT', 'MACRO_UNKNOWN', 'FIELDS', 'NO_COMMAND', 'NO_USER', 'CRON_INVALID', 'NEVER_RUNS', 'TOO_FREQUENT'])
 /** Satır uyarıları (i18n `hbm.ct.warn.<KOD>`). */
-export const WARN_CODES = Object.freeze(['DOM_DOW_AND', 'UNVERIFIED', 'NO_WRAP_PERCENT', 'NO_WRAP_BACKGROUND', 'NO_WRAP_COMMENT'])
+export const WARN_CODES = Object.freeze(['DOM_DOW_AND', 'UNVERIFIED', 'NO_WRAP_PERCENT', 'NO_WRAP_BACKGROUND', 'NO_WRAP_COMMENT',
+  'TZ_DIFFERS', 'WRAP_PIPELINE'])
+/** İstanbul saatine eşit sayılan saat dilimi adları (küçük harf; `TZ=:Europe/Istanbul` başındaki `:` atılır). */
+export const ISTANBUL_ZONES = Object.freeze(['europe/istanbul', 'turkey', 'asia/istanbul'])
 /** Ad önerisinde atlanan sarmalayıcı komutlar (taban adla karşılaştırılır). */
 const WRAPPERS = new Set(['sudo', 'nice', 'ionice', 'nohup', 'timeout', 'flock', 'env', 'exec', 'time', 'chronic', 'run-one',
   'bash', 'sh', 'zsh', 'dash', 'ksh', 'python', 'python2', 'python3', 'perl', 'php', 'node', 'ruby', 'java', 'pwsh', 'powershell',
@@ -67,6 +70,75 @@ export function isEnvLine(line) {
   while (i < s.length && IDENT_PART(s[i])) i++
   while (i < s.length && isSpace(s[i])) i++
   return s[i] === '='
+}
+
+const isQuoteChar = (c) => c === '"' || c === "'"
+
+/**
+ * `AD=değer` ortam satırının adı ve değeri (değer kırpılır, çevreleyen tek tırnak çifti atılır) — değilse null.
+ */
+export function envAssignment(line) {
+  const s = String(line ?? '').trim()
+  if (!s || !IDENT_START(s[0])) return null
+  let i = 1
+  while (i < s.length && IDENT_PART(s[i])) i++
+  const name = s.slice(0, i)
+  while (i < s.length && isSpace(s[i])) i++
+  if (s[i] !== '=') return null
+  let value = s.slice(i + 1).trim()
+  if (value.length >= 2 && isQuoteChar(value[0]) && value[value.length - 1] === value[0]) value = value.slice(1, -1)
+  return { name, value }
+}
+
+/** Saat dilimi İstanbul saatine eşit mi (boş = sistem saati, eşit sayılır — bilinmez, uyarı verilmez). */
+export function isIstanbulZone(zone) {
+  let z = String(zone ?? '').trim().toLowerCase()
+  if (z.startsWith(':')) z = z.slice(1)
+  return !z || ISTANBUL_ZONES.includes(z)
+}
+
+/**
+ * Sarılmış satırdaki `; rc=$?` yalnız SON komutun çıkış kodunu yakalar: tırnak ve komut ikamesi (`$( … )`, ters tırnak)
+ * dışında tek `|` (boru hattı, `|&` dahil; `||` değil) ya da kaçışsız `;` (komut dizisi; sondaki `;` sarmada atılır)
+ * varsa true. Doğrusal tek geçiş.
+ */
+export function pipelineRisk(command) {
+  const s = String(command ?? '').trimEnd()
+  let single = false
+  let double = false
+  let tick = false
+  let depth = 0
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]
+    if (single) { if (c === "'") single = false; continue }
+    if (c === '\\') { i++; continue }
+    if (c === '"') { double = !double; continue }
+    if (double) {
+      if (c === '$' && s[i + 1] === '(') { depth++; i++ }
+      else if (c === ')' && depth > 0) depth--
+      else if (c === '`') tick = !tick
+      continue
+    }
+    if (c === "'") { single = true; continue }
+    if (c === '`') { tick = !tick; continue }
+    if (c === '$' && s[i + 1] === '(') { depth++; i++; continue }
+    if (depth > 0) {
+      if (c === '(') depth++
+      else if (c === ')') depth--
+      continue
+    }
+    if (tick) continue
+    if (c === '|') {
+      if (s[i + 1] === '|') { i++; continue }
+      return true
+    }
+    if (c === ';') {
+      let j = i + 1
+      while (j < s.length && (isSpace(s[j]) || s[j] === ';')) j++
+      if (j < s.length) return true
+    }
+  }
+  return false
 }
 
 /**
@@ -205,28 +277,39 @@ export function uniqueName(base, taken, max = SUGGEST_NAME_MAX) {
 
 /**
  * Crontab metnini çözümler. `existingNames`: sunucudaki izleme adları (tekillik için).
- * → `{ error?: 'TOO_LARGE'|'TOO_MANY_LINES'|'EMPTY', rows: [...], skipped: [...], env: n, comments: n }`.
+ * → `{ error?: 'TOO_LARGE'|'TOO_MANY_LINES'|'EMPTY', rows: [...], skipped: [...], env: n, comments: n, tz }` —
+ * `tz`: bir satıra uygulanan, İstanbul'a eşit OLMAYAN ilk `CRON_TZ` / `TZ` değeri (yoksa null).
  * Satır: `{ key, lineNo, line, expr, user, command, name, graceMinutes, period, warnings[], include }`.
  * Atlanan: `{ lineNo, line, reason }`.
  */
 export function parseCrontab(text, { system = false, existingNames = [] } = {}) {
   const src = String(text ?? '')
-  if (new Blob([src]).size > CRONTAB_MAX_BYTES) return { error: 'TOO_LARGE', rows: [], skipped: [], env: 0, comments: 0 }
+  if (new Blob([src]).size > CRONTAB_MAX_BYTES) return { error: 'TOO_LARGE', rows: [], skipped: [], env: 0, comments: 0, tz: null }
   const lines = src.split('\n')
   if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
-  if (lines.length > CRONTAB_MAX_LINES) return { error: 'TOO_MANY_LINES', rows: [], skipped: [], env: 0, comments: 0 }
+  if (lines.length > CRONTAB_MAX_LINES) return { error: 'TOO_MANY_LINES', rows: [], skipped: [], env: 0, comments: 0, tz: null }
   const taken = new Set((existingNames || []).map((n) => String(n ?? '').trim().toLowerCase()).filter(Boolean))
   const rows = []
   const skipped = []
   let env = 0
   let comments = 0
+  // CRON_TZ (cronie) zamanlamayı belirler; yalnız TZ varsa ona bakılır. Boş değer sıfırlar.
+  let cronTz = ''
+  let plainTz = ''
+  let tz = null
   lines.forEach((rawLine, idx) => {
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
     const lineNo = idx + 1
     const trimmed = line.trim()
     if (!trimmed) return
     if (trimmed.startsWith('#')) { comments++; return }
-    if (isEnvLine(trimmed)) { env++; return }
+    if (isEnvLine(trimmed)) {
+      env++
+      const a = envAssignment(trimmed)
+      if (a?.name === 'CRON_TZ') cronTz = a.value
+      else if (a?.name === 'TZ') plainTz = a.value
+      return
+    }
     const toks = tokenize(line, 8)
     let expr
     let cmdTokIdx
@@ -259,6 +342,12 @@ export function parseCrontab(text, { system = false, existingNames = [] } = {}) 
     if (c && !c.dom.any && !c.dow.any) warnings.push('DOM_DOW_AND')
     const blocker = wrapBlocker(command)
     if (blocker) warnings.push(blocker)
+    else if (pipelineRisk(command)) warnings.push('WRAP_PIPELINE')
+    const zone = cronTz || plainTz
+    if (!isIstanbulZone(zone)) {
+      warnings.push('TZ_DIFFERS')
+      if (tz == null) tz = zone
+    }
     rows.push({
       key: `l${lineNo}`,
       lineNo,
@@ -273,8 +362,8 @@ export function parseCrontab(text, { system = false, existingNames = [] } = {}) 
       include: true,
     })
   })
-  if (rows.length === 0 && skipped.length === 0) return { error: 'EMPTY', rows, skipped, env, comments }
-  return { rows, skipped, env, comments }
+  if (rows.length === 0 && skipped.length === 0) return { error: 'EMPTY', rows, skipped, env, comments, tz }
+  return { rows, skipped, env, comments, tz }
 }
 
 /**

@@ -93,6 +93,8 @@ class HeartbeatShortRunAndRejectionTest {
         clock = new HeartbeatClock(fixed);
         svc = new HeartbeatIngestService(monitors, events, rateLimits, clock, appSettings, holidays, txManager);
         recorder = new HeartbeatRejectionRecorder(rejections, clock);
+        // Üretim yolu: zaman aşımlı JDBC yazımı (kablolama gibi).
+        recorder.setJdbcTemplate(jdbc);
         svc.setRejections(recorder);
         key = HeartbeatKeys.newKey();
         m = save("gece-yedekleme", true, key, null, null);
@@ -179,9 +181,13 @@ class HeartbeatShortRunAndRejectionTest {
         now.set(T0 + 10 * MIN + 5_000);
         Accepted a = svc.ingest(new Request(m.getPublicId(), "SUCCESS", key, "r1", null, "text/plain",
                 "yedek tamam".getBytes(StandardCharsets.UTF_8), null, IP, "curl/8.5"));
-        assertThat(a.signal()).isEqualTo("FAIL");
+        // Yanıt işin gönderdiği sinyali (SUCCESS) söyler; sunucunun değerlendirmesi evaluated_as = FAIL olarak ayrı döner
+        assertThat(a.signal()).isEqualTo("SUCCESS");
+        assertThat(a.evaluatedAs()).isEqualTo("FAIL");
         assertThat(a.reason()).isEqualTo(HeartbeatEvent.REASON_SHORT_RUN);
-        assertThat(a.body()).containsEntry("reason", "SHORT_RUN");
+        assertThat(a.body()).containsEntry("reason", "SHORT_RUN")
+                .containsEntry("signal", "SUCCESS")
+                .containsEntry("evaluated_as", "FAIL");
         HeartbeatEvent done = eventsOf().get(1);
         assertThat(done.getSignal()).isEqualTo("FAIL");
         assertThat(done.getReason()).isEqualTo("SHORT_RUN");
@@ -206,8 +212,11 @@ class HeartbeatShortRunAndRejectionTest {
         now.set(T0 + 10 * MIN + 9_000);
         Accepted again = svc.ingest(req("SUCCESS", "r1"));
         assertThat(again.duplicate()).isTrue();
-        assertThat(again.signal()).isEqualTo("FAIL");
+        // Tekrar gönderim ilk yanıtla aynı: gönderilen SUCCESS + değerlendirme FAIL
+        assertThat(again.signal()).isEqualTo("SUCCESS");
+        assertThat(again.evaluatedAs()).isEqualTo("FAIL");
         assertThat(again.reason()).isEqualTo("SHORT_RUN");
+        assertThat(again.body()).containsEntry("signal", "SUCCESS").containsEntry("evaluated_as", "FAIL");
         assertThat(eventsOf()).hasSize(2);
     }
 
@@ -242,11 +251,16 @@ class HeartbeatShortRunAndRejectionTest {
         now.set(T0 + 10 * MIN);
         svc.ingest(req("START", "a"));
         now.set(T0 + 11 * MIN);   // tam 60 sn
-        assertThat(svc.ingest(req("SUCCESS", "a")).signal()).isEqualTo("SUCCESS");
+        Accepted exact = svc.ingest(req("SUCCESS", "a"));
+        assertThat(exact.signal()).isEqualTo("SUCCESS");
+        assertThat(exact.evaluatedAs()).isNull();
+        assertThat(exact.body()).doesNotContainKey("evaluated_as");
         now.set(T0 + 20 * MIN);
         svc.ingest(req("START", "b"));
         now.set(T0 + 20 * MIN + 59_999);   // 1 ms eksik
-        assertThat(svc.ingest(req("SUCCESS", "b")).signal()).isEqualTo("FAIL");
+        Accepted shortOne = svc.ingest(req("SUCCESS", "b"));
+        assertThat(shortOne.signal()).isEqualTo("SUCCESS");
+        assertThat(shortOne.evaluatedAs()).isEqualTo("FAIL");
     }
 
     @Test
@@ -349,6 +363,7 @@ class HeartbeatShortRunAndRejectionTest {
     @Test
     void twoPods_eachWritesAtMostOncePerMinute() {
         HeartbeatRejectionRecorder podB = new HeartbeatRejectionRecorder(rejections, clock);
+        podB.setJdbcTemplate(jdbc);
         now.set(T0 + MIN);
         for (int i = 0; i < 4; i++) {
             recorder.rejectedKnown(m.getId(), "KEY_INVALID", "SUCCESS", IP, "x", null);

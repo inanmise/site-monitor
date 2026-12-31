@@ -971,6 +971,51 @@ class MonitoringControllerHeartbeatTest {
     }
 
     @Test
+    @DisplayName("geri yükleme (inceleme 2026-12-31): en kısa süre bugünkü en uzun süreden küçük değilse 400 min_runtime_seconds, HİÇBİR ŞEY yazılmaz")
+    void restore_minRuntimeNotBelowMax_isRejected() throws Exception {
+        HeartbeatMonitor m = mon(7L, 5L);
+        m.setMinRuntimeSeconds(30);
+        m.setMaxRuntimeSeconds(600);
+        when(heartbeatMonitorRepo.findById(7L)).thenReturn(Optional.of(m));
+        MonitorChangeLog row = new MonitorChangeLog();
+        row.setResourceKind(MonitorHistoryService.HEARTBEAT);
+        row.setResourceId(7L);
+        row.setResourceName("nabiz-7");
+        row.setSeq(6);
+        row.setTeamId(5L);
+        // Eski kayıt: en uzun süre yokken en kısa süre 900 sn'ydi — bugünkü en uzun süre (600 sn) ile çelişir.
+        row.setSnapshot("{\"minRuntimeSeconds\":900}");
+        when(changeLogRepo.findByResourceKindAndResourceIdAndSeq(MonitorHistoryService.HEARTBEAT, 7L, 6))
+                .thenReturn(Optional.of(row));
+        mvc.perform(post("/api/monitoring/changes/heartbeat/7/6/restore").session(admin()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.field").value("min_runtime_seconds"));
+        verify(heartbeatMonitorRepo, never()).save(any());
+        verify(monitorHistory, never()).record(eq(MonitorHistoryService.HEARTBEAT), eq(7L), anyString(), any(),
+                eq(MonitorHistoryService.RESTORE), any(), any(), any(), any());
+
+        // Tersi: en uzun süre eski (daha kısa) değerine dönüyor ve bugünkü en kısa süreyle çelişiyor — aynı kural
+        HeartbeatMonitor m2 = mon(8L, 5L);
+        m2.setMinRuntimeSeconds(120);
+        m2.setMaxRuntimeSeconds(3600);
+        when(heartbeatMonitorRepo.findById(8L)).thenReturn(Optional.of(m2));
+        MonitorChangeLog row2 = new MonitorChangeLog();
+        row2.setResourceKind(MonitorHistoryService.HEARTBEAT);
+        row2.setResourceId(8L);
+        row2.setResourceName("nabiz-8");
+        row2.setSeq(2);
+        row2.setTeamId(5L);
+        row2.setSnapshot("{\"maxRuntimeSeconds\":60}");
+        when(changeLogRepo.findByResourceKindAndResourceIdAndSeq(MonitorHistoryService.HEARTBEAT, 8L, 2))
+                .thenReturn(Optional.of(row2));
+        mvc.perform(post("/api/monitoring/changes/heartbeat/8/2/restore").session(admin()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.field").value("min_runtime_seconds"));
+        verify(heartbeatMonitorRepo, never()).save(m2);
+    }
+
+    @Test
     @DisplayName("geçmiş: SHORT_RUN nedeni satırda döner; nedensiz satırda 'reason' anahtarı YOK (eski satırlar aynı)")
     void history_reasonField() throws Exception {
         when(heartbeatMonitorRepo.findById(7L)).thenReturn(Optional.of(mon(7L, 5L)));

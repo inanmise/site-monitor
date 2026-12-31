@@ -142,13 +142,23 @@ public class HeartbeatIngestService {
     public record Request(String publicId, String signal, String key, String runIdHeader, String exitCodeHeader,
                           String contentType, byte[] body, String queryString, String clientIp, String userAgent) {}
 
-    /** Kabul (200): tekrar mı, izleme duraklatılmış mı, alındığı an ve yeni beklenti (UTC ISO). */
+    /**
+     * Kabul (200): tekrar mı, izleme duraklatılmış mı, alındığı an ve yeni beklenti (UTC ISO). {@code signal} işin GÖNDERDİĞİ
+     * sinyaldir; sunucu sonucu başka türlü değerlendirdiyse (örn. "çok kısa bitti" → başarı FAIL sayıldı) bu
+     * {@code evaluatedAs} alanındadır (inceleme 2026-12-31: yanıt eskiden {@code /success} çağrısına "FAIL" diyordu).
+     */
     public record Accepted(String signal, boolean duplicate, boolean paused, String receivedAt, String nextExpectedAt,
-                           String deadlineAt, String reason) {
+                           String deadlineAt, String reason, String evaluatedAs) {
         /** Eski biçim (gerekçesiz) — 2026-12-25 öncesi çağıranlar. */
         public Accepted(String signal, boolean duplicate, boolean paused, String receivedAt, String nextExpectedAt,
                         String deadlineAt) {
-            this(signal, duplicate, paused, receivedAt, nextExpectedAt, deadlineAt, null);
+            this(signal, duplicate, paused, receivedAt, nextExpectedAt, deadlineAt, null, null);
+        }
+
+        /** Değerlendirmesi gönderilen sinyalle aynı olan yanıt (2026-12-25 biçimi). */
+        public Accepted(String signal, boolean duplicate, boolean paused, String receivedAt, String nextExpectedAt,
+                        String deadlineAt, String reason) {
+            this(signal, duplicate, paused, receivedAt, nextExpectedAt, deadlineAt, reason, null);
         }
 
         public Map<String, Object> body() {
@@ -161,6 +171,8 @@ public class HeartbeatIngestService {
             m.put("next_expected_at", nextExpectedAt);
             m.put("deadline_at", deadlineAt);
             if (reason != null) m.put("reason", reason);   // yalnız bir gerekçe varsa (örn. SHORT_RUN) — eski yanıt aynı
+            // Yalnız değerlendirme gönderilen sinyalden farklıysa (örn. SUCCESS → FAIL) — aksi hâlde anahtar YOK
+            if (evaluatedAs != null && !evaluatedAs.equals(signal)) m.put("evaluated_as", evaluatedAs);
             return m;
         }
     }
@@ -469,9 +481,14 @@ public class HeartbeatIngestService {
         if (retryOf != null) {
             Long due = paused ? null : HeartbeatSchedule.dueMs(before.spec(),
                     HeartbeatSchedule.anchor(before.lastTerminalMs(), before.armedMs()), before.graceSeconds(), days);
-            return new Accepted(retryOf.getSignal() == null ? signal : retryOf.getSignal(), true, paused,
+            // Tekrar gönderim ilk gönderimle aynı yanıtı verir: "çok kısa bitti" satırı FAIL olarak saklıdır ama iş SUCCESS
+            // göndermişti — yanıtta gönderilen sinyal + değerlendirme (evaluated_as) ayrı döner.
+            String storedRetry = retryOf.getSignal() == null ? signal : retryOf.getSignal();
+            boolean shortRunRetry = HeartbeatEvent.REASON_SHORT_RUN.equals(retryOf.getReason());
+            return new Accepted(shortRunRetry ? signal : storedRetry, true, paused,
                     HeartbeatAlarmText.iso(now), HeartbeatAlarmText.iso(due),
-                    HeartbeatAlarmText.iso(HeartbeatSchedule.deadlineMs(due, before.graceSeconds())), retryOf.getReason());
+                    HeartbeatAlarmText.iso(HeartbeatSchedule.deadlineMs(due, before.graceSeconds())), retryOf.getReason(),
+                    shortRunRetry ? storedRetry : null);
         }
         Long runStart = terminal ? pairedStart(m, before, b.runId(), now) : null;
         // Duraklatılmış izleme: yalnız geçmiş — beklenti yok, sonuç SAYILMAZ (ok / late / beklenen an boş)
@@ -535,8 +552,10 @@ public class HeartbeatIngestService {
         }
         if (!duplicate && terminal) recordActivity(m, e);
         Long due = paused ? null : (terminal ? newDue : m.getDueMs());
-        return new Accepted(storedSignal, duplicate, paused, HeartbeatAlarmText.iso(now), HeartbeatAlarmText.iso(due),
-                HeartbeatAlarmText.iso(HeartbeatSchedule.deadlineMs(due, before.graceSeconds())), reason);
+        // Yanıtın "signal"i işin gönderdiğidir; "çok kısa bitti"de saklanan sonuç evaluated_as = FAIL olarak ayrı döner
+        return new Accepted(signal, duplicate, paused, HeartbeatAlarmText.iso(now), HeartbeatAlarmText.iso(due),
+                HeartbeatAlarmText.iso(HeartbeatSchedule.deadlineMs(due, before.graceSeconds())), reason,
+                storedSignal.equals(signal) ? null : storedSignal);
     }
 
     /** "Çok kısa bitti" iletisi: sistem cümlesi + (varsa) işin kendi iletisi; saklama sınırına sığdırılır. */

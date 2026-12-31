@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   CRONTAB_MAX_BYTES, CRONTAB_MAX_LINES, SUGGEST_NAME_MAX, ENV_NAME_MAX, SKIP_REASONS, WARN_CODES, RUN_STATUSES,
   tokenize, isEnvLine, wrapBlocker, suggestName, uniqueName, parseCrontab, duplicateNames, envNameFor, wrapLine,
-  wrappedOutput, rowQuickForm, retryKeys,
+  wrappedOutput, rowQuickForm, retryKeys, envAssignment, isIstanbulZone, pipelineRisk, ISTANBUL_ZONES,
 } from '../components/heartbeat/quick/crontabImportModel.js'
 
 /** Nabız "crontab'dan içe aktar" saf kuralları (H1, 2026-12-25). */
@@ -197,5 +197,86 @@ describe('crontab — ortam değişkeni ve sarılmış satır', () => {
       .toMatchObject({ name: 'n', teamId: '4', groupName: 'g', tags: 't', preset: 'cron', cron: '@daily', graceMinutes: 60, graceTouched: true })
     expect([...RUN_STATUSES]).toEqual(['pending', 'running', 'done', 'rejected', 'unknown', 'skipped'])
     expect(retryKeys({ a: { status: 'done' }, b: { status: 'rejected' }, c: { status: 'unknown' }, d: { status: 'skipped' } })).toEqual(['b', 'd'])
+  })
+})
+
+/** İnceleme 2026-12-31: CRON_TZ / TZ satırı ve boru hattı / komut dizisi uyarısı. */
+describe('crontab — saat dilimi ve boru hattı uyarıları', () => {
+  it('ortam ataması: ad + değer, tırnak çifti atılır', () => {
+    expect(envAssignment('CRON_TZ=America/New_York')).toEqual({ name: 'CRON_TZ', value: 'America/New_York' })
+    expect(envAssignment('  TZ = "Europe/London"  ')).toEqual({ name: 'TZ', value: 'Europe/London' })
+    expect(envAssignment("TZ='UTC'")).toEqual({ name: 'TZ', value: 'UTC' })
+    expect(envAssignment('CRON_TZ=')).toEqual({ name: 'CRON_TZ', value: '' })
+    expect(envAssignment('0 2 * * * x=1')).toBeNull()
+    expect(envAssignment('')).toBeNull()
+  })
+  it('İstanbul eşdeğeri dilimler (büyük / küçük harf, baştaki ":" ) ve boş değer uyarı vermez', () => {
+    expect([...ISTANBUL_ZONES]).toEqual(['europe/istanbul', 'turkey', 'asia/istanbul'])
+    for (const z of ['Europe/Istanbul', 'TURKEY', 'Asia/Istanbul', ':Europe/Istanbul', '', '  ', null, undefined]) {
+      expect(isIstanbulZone(z), String(z)).toBe(true)
+    }
+    for (const z of ['UTC', 'America/New_York', 'Europe/London', 'Etc/GMT-3', 'Europe/Istanbulx']) expect(isIstanbulZone(z), z).toBe(false)
+  })
+  it('CRON_TZ farklıysa sonraki satırlar TZ_DIFFERS alır, ilk farklı dilim döner; önceki satırlar etkilenmez', () => {
+    const r = parseCrontab([
+      '0 1 * * * /before.sh',
+      'CRON_TZ=America/New_York',
+      '0 2 * * * /a.sh',
+      'CRON_TZ=Europe/Istanbul',
+      '0 3 * * * /b.sh',
+      'TZ=UTC',
+      '0 4 * * * /c.sh',
+    ].join('\n'))
+    const by = Object.fromEntries(r.rows.map((x) => [x.lineNo, x]))
+    expect(r.env).toBe(3)
+    expect(r.tz).toBe('America/New_York')
+    expect(by[1].warnings).not.toContain('TZ_DIFFERS')
+    expect(by[3].warnings).toContain('TZ_DIFFERS')
+    expect(by[5].warnings).not.toContain('TZ_DIFFERS')
+    // CRON_TZ tanımlıyken TZ zamanlamayı değiştirmez (cronie)
+    expect(by[7].warnings).not.toContain('TZ_DIFFERS')
+  })
+  it('CRON_TZ, TZ satırından önce gelir; boş CRON_TZ sıfırlar ve TZ geçerli olur', () => {
+    const r1 = parseCrontab('TZ=UTC\nCRON_TZ=Europe/Istanbul\n0 2 * * * /a.sh\n')
+    expect(r1.tz).toBeNull()
+    expect(r1.rows[0].warnings).not.toContain('TZ_DIFFERS')
+    const r2 = parseCrontab('TZ=UTC\nCRON_TZ=Europe/Istanbul\nCRON_TZ=\n0 2 * * * /a.sh\n')
+    expect(r2.tz).toBe('UTC')
+    expect(r2.rows[0].warnings).toContain('TZ_DIFFERS')
+  })
+  it('saat dilimi satırı yoksa ya da İstanbul ise tz null, sınır hatalarında da null', () => {
+    expect(parseCrontab('0 2 * * * /a.sh\n').tz).toBeNull()
+    expect(parseCrontab('CRON_TZ=Turkey\n0 2 * * * /a.sh\n').tz).toBeNull()
+    expect(parseCrontab('x'.repeat(CRONTAB_MAX_BYTES + 1)).tz).toBeNull()
+    expect(parseCrontab('A=1\n').tz).toBeNull()
+  })
+  it('boru hattı / komut dizisi doğruluk tablosu', () => {
+    const risky = ['a | b', 'a |b', 'a|& b', 'a; b', 'a ;b', 'a && b | c', 'a;b;', 'x=$(c) | y']
+    const safe = ['/x.sh', 'a || b', 'a && b', '/x.sh;', '/x.sh;  ;', 'find /t -exec rm {} \\;', 'echo "a|b; c"', "echo 'a | b'",
+      'echo $(cmd | x)', 'echo "$(cmd | x)"', 'echo `cmd | x`', 'a \\| b', '']
+    for (const c of risky) expect(pipelineRisk(c), c).toBe(true)
+    for (const c of safe) expect(pipelineRisk(c), c).toBe(false)
+  })
+  it('WRAP_PIPELINE yalnız sarılabilen satırda; engelli satırda engel kodu yeter', () => {
+    const r = parseCrontab([
+      '0 2 * * * /a.sh | logger -t a',
+      '0 3 * * * /a.sh; /b.sh',
+      '0 4 * * * /a.sh && /b.sh',
+      '0 5 * * * /a.sh | x &',
+      '0 6 * * * find /t -exec rm {} \\;',
+    ].join('\n'))
+    const by = Object.fromEntries(r.rows.map((x) => [x.lineNo, x]))
+    expect(by[1].warnings).toEqual(['WRAP_PIPELINE'])
+    expect(by[2].warnings).toEqual(['WRAP_PIPELINE'])
+    expect(by[3].warnings).toEqual([])
+    expect(by[4].warnings).toEqual(['NO_WRAP_BACKGROUND'])
+    expect(by[5].warnings).toEqual([])
+    for (const row of r.rows) for (const w of row.warnings) expect(WARN_CODES).toContain(w)
+  })
+  it('çok uzun boru hattı / tırnak girdisi doğrusal sürede biter', () => {
+    const big = '"' + 'a|;'.repeat(300_000) + '"' + '$('.repeat(100_000) + ' x'
+    const t0 = performance.now()
+    expect(pipelineRisk(big)).toBe(false)
+    expect(performance.now() - t0).toBeLessThan(1500)
   })
 })

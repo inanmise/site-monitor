@@ -94,7 +94,7 @@ export default function CrontabImportDialog({
   const [text, setText] = useState('')
   const [system, setSystem] = useState(false)
   const [inputProblem, setInputProblem] = useState(null)
-  const [parsed, setParsed] = useState(null) // { rows, skipped, env, comments }
+  const [parsed, setParsed] = useState(null) // { rows, skipped, env, comments, tz }
   const [rows, setRows] = useState([])
   const [teamId, setTeamId] = useState(() => initialForm?.teamId || (teamOptions.length === 1 ? teamOptions[0].value : ''))
   const [groupName, setGroupName] = useState(() => t('hbm.qs.defaultGroup'))
@@ -424,6 +424,12 @@ export default function CrontabImportDialog({
           {inputProblem && <AlertBanner tone="warning" title={t('hbm.ct.inputTitle')}><span data-slot="hbm-ct-input-problem">{inputProblem}</span></AlertBanner>}
         </section>
 
+        {parsed?.tz && (
+          <AlertBanner tone="warning" icon={TriangleAlert} title={t('hbm.ct.tzWarnTitle')}>
+            <span data-slot="hbm-ct-tz-warn" className="[overflow-wrap:anywhere]">{t('hbm.ct.tzWarn', String(parsed.tz).slice(0, 80))}</span>
+          </AlertBanner>
+        )}
+
         {parsed && rows.length > 0 && (
           <>
             <FormGrid>
@@ -456,6 +462,10 @@ export default function CrontabImportDialog({
                 : <RowsCards t={t} rows={rows} results={results} problems={showErrors ? problems : {}} running={running} patchRow={patchRow} />}
             </div>
           </>
+        )}
+
+        {parsed && parsed.env > 0 && (
+          <p data-slot="hbm-ct-env-skipped" className="m-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">{t('hbm.ct.envSkipped', parsed.env)}</p>
         )}
 
         {parsed && parsed.skipped.length > 0 && (
