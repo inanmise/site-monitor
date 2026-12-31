@@ -137,6 +137,40 @@ public final class DbQueryPlaceholders {
         return new Execution(sb.toString(), List.copyOf(order));
     }
 
+    private static final DateTimeFormatter PLAN_ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss", Locale.ROOT);
+
+    /**
+     * YALNIZ maliyet ön kontrolü (EXPLAIN / SHOWPLAN — sorgu ÇALIŞTIRILMAZ) için metin: her yer tutucu, kodun ürettiği
+     * türlü bir zaman sabitiyle değişir ({@code CAST('…' AS timestamp | DATETIME | datetime2)}). Değer metne yalnız burada
+     * girer ve sabit rakam / tire / iki nokta dışında karakter taşımaz; çalıştırma her zaman bağlı parametredir
+     * ({@link #forExecution}). Sabit {@code )} ile biter — ardından gelen bir dize sabitiyle birleşemez. Yer tutucusuz
+     * metin aynen döner.
+     *
+     * <p>İnceleme 2026-12-31: plan okuması yer tutuculu sorguda hiç yapılmıyordu ("okunamaz") — sorguya
+     * {@code AND :now IS NOT NULL} eklemek yöneticinin BLOCK maliyet sınırını atlatıyordu.
+     */
+    public static String forPlan(String sql, DbType type, Scan scan, Values v) {
+        if (scan == null || !scan.any()) return sql;
+        StringBuilder sb = new StringBuilder(sql.length() + scan.occurrences().size() * 40);
+        int pos = 0;
+        for (Occurrence o : scan.occurrences()) {
+            LocalDateTime t = v == null ? null : v.values().get(o.name());
+            if (t == null) t = LocalDateTime.now(ZoneId.of("Europe/Istanbul"));
+            sb.append(sql, pos, o.start()).append(planLiteral(type, t));
+            pos = o.end();
+        }
+        sb.append(sql, pos, sql.length());
+        return sb.toString();
+    }
+
+    private static String planLiteral(DbType type, LocalDateTime t) {
+        return switch (type == null ? DbType.POSTGRESQL : type) {
+            case MSSQL -> "CAST('" + PLAN_ISO.format(t) + "' AS datetime2)";
+            case MYSQL -> "CAST('" + SHOW.format(t) + "' AS DATETIME)";
+            default -> "CAST('" + SHOW.format(t) + "' AS timestamp)";
+        };
+    }
+
     /** Çözülmüş değerler (yerel duvar saati) + açıklama kaynakları. */
     public record Values(Map<String, LocalDateTime> values, boolean lastRunFallback, boolean lastOkFallback) {
         /** Ekranda / postada gösterilecek "ad = değer" çiftleri — yalnız sorgunun kullandığı adlar. */

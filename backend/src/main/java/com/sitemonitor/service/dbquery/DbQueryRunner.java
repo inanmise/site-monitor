@@ -748,11 +748,6 @@ public class DbQueryRunner {
     public PlanResult plan(DbConnectionSpec spec, String sql, int timeoutSeconds) {
         if (spec == null || spec.type() == null) return new PlanResult(false, false, null, null, null);
         if (spec.type() == DbType.ORACLE) return new PlanResult(false, false, null, null, null);
-        // V-C: zaman yer tutuculu sorgu bağlı parametre ister; plan okuması yapılmaz ("okunamaz" — hiçbir zaman
-        // "düşük maliyet" sayılmaz, kaydı da engellemez)
-        if (DbQueryPlaceholders.scan(DbQuerySqlGuard.executableSql(sql, spec.type()), spec.type()).any()) {
-            return new PlanResult(false, false, null, null, null);
-        }
         int timeout = Math.max(1, timeoutSeconds);
         Session s;
         try {
@@ -763,6 +758,14 @@ public class DbQueryRunner {
         }
         try {
             String exec = DbQuerySqlGuard.executableSql(sql, spec.type());
+            // V-C: yer tutuculu sorgu planlanırken her yer tutucu türlü bir zaman sabitine döner (EXPLAIN / SHOWPLAN
+            // sorguyu çalıştırmaz; çalıştırma her zaman bağlı parametredir). Önceden plan hiç okunmuyordu — sorguya bir
+            // yer tutucu eklemek BLOCK maliyet sınırını atlatıyordu (inceleme 2026-12-31).
+            DbQueryPlaceholders.Scan ph = DbQueryPlaceholders.scan(exec, spec.type());
+            if (ph.any()) {
+                exec = DbQueryPlaceholders.forPlan(exec, spec.type(), ph, DbQueryPlaceholders.resolve(
+                        java.time.Instant.now(), PLACEHOLDER_DEFAULT_ZONE, null, null, null));
+            }
             if (spec.type() == DbType.POSTGRESQL) {
                 try (Statement st = s.conn.createStatement()) {
                     s.stmt = st;

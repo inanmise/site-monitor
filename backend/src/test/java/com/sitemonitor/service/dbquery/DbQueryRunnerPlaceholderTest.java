@@ -32,7 +32,7 @@ import static org.mockito.Mockito.when;
 /**
  * V-C zaman yer tutucuları çalıştırıcıda: değerler BAĞLI TIMESTAMP parametresidir (metne eklenmez), PostgreSQL oturum saat
  * dilimi bağlı {@code set_config} ile yerel dilime alınır, çıplak {@code ?} {@code ??} olur; yer tutucusuz sorgu bugünkü
- * yoldan (Statement) çalışır; plan okuması yer tutuculu sorguda yapılmaz.
+ * yoldan (Statement) çalışır; yer tutuculu sorgunun planı türlü zaman sabitleriyle okunur.
  */
 class DbQueryRunnerPlaceholderTest {
 
@@ -138,11 +138,31 @@ class DbQueryRunnerPlaceholderTest {
         verify(conn, never()).prepareStatement(DbQueryRunner.PG_SET_TIMEZONE);
     }
 
+    /**
+     * İnceleme 2026-12-31: yer tutuculu sorgunun planı da okunur (önceden "okunamaz" dönüyordu — sorguya
+     * {@code AND :now IS NOT NULL} eklemek BLOCK maliyet sınırını atlatıyordu). EXPLAIN metninde yer tutucu kalmaz,
+     * türlü bir zaman sabiti olur; maliyet gerçek plandan okunur.
+     */
     @Test
-    void planIsNotReadForPlaceholderQuery() {
+    void placeholderQueryIsPlannedWithTypedLiterals() throws Exception {
+        org.mockito.ArgumentCaptor<String> explained = org.mockito.ArgumentCaptor.forClass(String.class);
+        when(setup.executeQuery(org.mockito.ArgumentMatchers.startsWith("EXPLAIN (FORMAT JSON) "))).thenAnswer(inv ->
+                FakeJdbc.resultSet(List.of(new FakeJdbc.Col("QUERY PLAN", Types.VARCHAR, 100)), List.<Object[]>of(
+                        new Object[] {"[{\"Plan\":{\"Total Cost\":2500000.0,\"Plan Rows\":40000000}}]"})).resultSet());
+
         DbQueryRunner.PlanResult p = runner.plan(spec(DbType.POSTGRESQL),
-                "SELECT count(*) FROM orders WHERE created >= :window_start", 10);
-        assertThat(p.supported()).isFalse();
-        assertThat(p.ok()).isFalse();
+                "SELECT count(*) FROM orders WHERE created >= :window_start AND :now IS NOT NULL", 10);
+
+        assertThat(p.supported()).isTrue();
+        assertThat(p.ok()).isTrue();
+        assertThat(p.cost()).isEqualTo(2_500_000.0);
+        verify(setup, org.mockito.Mockito.atLeastOnce()).executeQuery(explained.capture());
+        String text = explained.getAllValues().stream().filter(x -> x.startsWith("EXPLAIN")).findFirst().orElseThrow();
+        assertThat(text).doesNotContain(":window_start").doesNotContain(":now")
+                .matches("EXPLAIN \\(FORMAT JSON\\) /\\* SiteMonitor \\*/ SELECT count\\(\\*\\) FROM orders WHERE created >= "
+                        + "CAST\\('\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}' AS timestamp\\) AND "
+                        + "CAST\\('\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}' AS timestamp\\) IS NOT NULL");
+        // plan okuması bağlı parametre yolunu açmaz
+        verify(conn, never()).prepareStatement(anyString(), anyInt(), anyInt());
     }
 }

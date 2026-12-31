@@ -163,6 +163,28 @@ class DbQueryPlaceholdersTest {
         assertThat(DbQueryPlaceholders.windowText(null)).isNull();
     }
 
+    // ── Plan metni (inceleme 2026-12-31) ─────────────────────────────────────
+
+    @Test
+    void forPlanReplacesOnlyRealPlaceholdersWithTypedLiterals() {
+        DbQueryPlaceholders.Values v = DbQueryPlaceholders.resolve(Instant.parse("2026-12-31T07:00:00Z"),
+                ZoneId.of("Europe/Istanbul"), 300, null, null);
+        String pg = "SELECT created::date, ':now' FROM t /* :now */ WHERE created >= :window_start AND b < :NOW";
+        assertThat(DbQueryPlaceholders.forPlan(pg, DbType.POSTGRESQL, DbQueryPlaceholders.scan(pg, DbType.POSTGRESQL), v))
+                .isEqualTo("SELECT created::date, ':now' FROM t /* :now */ WHERE created >= "
+                        + "CAST('2026-12-31 09:55:00' AS timestamp) AND b < CAST('2026-12-31 10:00:00' AS timestamp)");
+        String ms = "SELECT COUNT(*) FROM dbo.t WITH (NOLOCK) WHERE c >= :today_start";
+        assertThat(DbQueryPlaceholders.forPlan(ms, DbType.MSSQL, DbQueryPlaceholders.scan(ms, DbType.MSSQL), v))
+                .isEqualTo("SELECT COUNT(*) FROM dbo.t WITH (NOLOCK) WHERE c >= CAST('2026-12-31T00:00:00' AS datetime2)");
+        String my = "SELECT COUNT(*) FROM t WHERE c >= :last_run";
+        assertThat(DbQueryPlaceholders.forPlan(my, DbType.MYSQL, DbQueryPlaceholders.scan(my, DbType.MYSQL), v))
+                .isEqualTo("SELECT COUNT(*) FROM t WHERE c >= CAST('2026-12-31 09:55:00' AS DATETIME)");
+        // yer tutucusuz metin aynen döner
+        String plain = "SELECT 1";
+        assertThat(DbQueryPlaceholders.forPlan(plain, DbType.POSTGRESQL, DbQueryPlaceholders.scan(plain, DbType.POSTGRESQL), v))
+                .isSameAs(plain);
+    }
+
     // ── Denetim ──────────────────────────────────────────────────────────────
 
     @Test
