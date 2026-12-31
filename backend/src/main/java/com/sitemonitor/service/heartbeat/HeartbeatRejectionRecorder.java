@@ -5,8 +5,10 @@ import com.sitemonitor.repository.HeartbeatRejectionRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -17,8 +19,12 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>Sınırlar: pod belleğinde izleme × gerekçe × kaynak başına dakikada en çok 1 satır ({@link #DEDUPE_MS}; ≤
  * {@link #DEDUPE_MAX_KEYS} anahtar, dolunca o istek kaydedilmez), veritabanında izleme başına en yeni {@link #KEEP} satır
- * (her yazımdan sonra budanır — iki pod aynı dakikada yazsa da üst sınır budur). Yazım alım işleminin DIŞINDA, kısa sorgu
- * zaman aşımıyla yapılır; her hata yutulur (ret yanıtı değişmez). Anahtar, gövde ve ileti asla saklanmaz.
+ * (her yazımdan sonra budanır — iki pod aynı dakikada yazsa da üst sınır budur). Kaynak adresi her değişen bir saldırgan
+ * dedupe'u aşamasın diye ayrıca yazım bütçesi vardır: izleme başına pod başına dakikada en çok
+ * {@link #MONITOR_WRITES_PER_MINUTE} satır, pod başına dakikada en çok {@link #POD_WRITES_PER_MINUTE} yazım (kimlik yolunda
+ * izleme okumadan ÖNCE düşülür — bilinmeyen kimliklerle sel veritabanına okuma yağdırmaz). Kaynak adresi yalnız geçerli
+ * bir IPv4 / IPv6 sabitiyse saklanır ve anahtara girer; başka her şey "bilinmiyor" sayılır. Yazım alım işleminin DIŞINDA,
+ * kısa sorgu zaman aşımıyla yapılır; her hata yutulur (ret yanıtı değişmez). Anahtar, gövde ve ileti asla saklanmaz.
  */
 @Slf4j
 @Service
@@ -36,11 +42,24 @@ public class HeartbeatRejectionRecorder {
     static final int DEDUPE_MAX_KEYS = 10_000;
     static final long PRUNE_EVERY_MS = 1_000L;
     static final int UA_MAX = 200, IP_MAX = 50;
+    /** İzleme başına, pod başına dakikada en çok yazılan ret satırı (kaynak adresi değişse de). */
+    static final int MONITOR_WRITES_PER_MINUTE = 10;
+    /** Pod başına dakikada en çok ret yazımı / kimlik okuması (tüm izlemeler). */
+    static final int POD_WRITES_PER_MINUTE = 600;
+    static final long BUDGET_WINDOW_MS = 60_000L;
+    /** IPv6 sabitinin en uzun metin biçimi (IPv4 eşlemeli adres dahil). */
+    static final int IP_LITERAL_MAX = 45;
 
     private final HeartbeatRejectionRepository repo;
     private final HeartbeatClock clock;
     private final Map<String, Long> recent = new ConcurrentHashMap<>();
     private volatile long lastPruneMs;
+    private final Object budgetLock = new Object();
+    /** İzleme kimliği → {pencere başı, sayı}; {@code budgetLock} altında. */
+    private final Map<Long, long[]> monitorBudget = new HashMap<>();
+    private long podWindowStart;
+    private int podCount;
+    private long lastBudgetPruneMs;
 
     public HeartbeatRejectionRecorder(HeartbeatRejectionRepository repo, HeartbeatClock clock) {
         this.repo = repo;
@@ -83,8 +102,10 @@ public class HeartbeatRejectionRecorder {
         if (monitorId == null || !REASONS.contains(reason)) return;
         try {
             long now = now();
-            if (!claim("m:" + monitorId + "|" + reason + "|" + ip, now)) return;
-            write(monitorId, reason, signal, ip, userAgent, presentedKey, now);
+            String nip = normalizeIp(ip);
+            if (!claim("m:" + monitorId + "|" + reason + "|" + (nip == null ? "?" : nip), now)) return;
+            if (!takeMonitorBudget(monitorId, now) || !takePodBudget(now)) return;
+            write(monitorId, reason, signal, nip, userAgent, presentedKey, now);
         } catch (RuntimeException e) {
             log.debug("nabız ret kaydı atlandı (izleme={}, gerekçe={}): {}", monitorId, reason, e.getClass().getSimpleName());
         }
@@ -99,10 +120,14 @@ public class HeartbeatRejectionRecorder {
         if (!REASONS.contains(reason) || !HeartbeatKeys.validPublicId(publicId) || lookup == null) return;
         try {
             long now = now();
-            if (!claim("p:" + publicId + "|" + reason + "|" + ip, now)) return;
+            String nip = normalizeIp(ip);
+            if (!claim("p:" + publicId + "|" + reason + "|" + (nip == null ? "?" : nip), now)) return;
+            // Pod bütçesi izleme OKUNMADAN önce düşülür: bilinmeyen kimliklerle sel veritabanına okuma yağdırmaz.
+            if (!takePodBudget(now)) return;
             Long monitorId = lookup.apply(publicId);
             if (monitorId == null) return;
-            write(monitorId, reason, signal, ip, userAgent, presentedKey, now);
+            if (!takeMonitorBudget(monitorId, now)) return;
+            write(monitorId, reason, signal, nip, userAgent, presentedKey, now);
         } catch (RuntimeException e) {
             log.debug("nabız ret kaydı atlandı (gerekçe={}): {}", reason, e.getClass().getSimpleName());
         }
@@ -127,6 +152,94 @@ public class HeartbeatRejectionRecorder {
     void prune(Long monitorId) {
         List<Long> cut = repo.cutoffId(monitorId, KEEP);
         if (cut != null && !cut.isEmpty() && cut.get(0) != null) repo.deleteUpTo(monitorId, cut.get(0));
+    }
+
+    /** İzleme başına dakikalık yazım bütçesi (pod belleği; dolu harita saniyede bir temizlenir, hâlâ doluysa yazılmaz). */
+    boolean takeMonitorBudget(Long monitorId, long nowMs) {
+        if (monitorId == null) return false;
+        synchronized (budgetLock) {
+            long[] b = monitorBudget.get(monitorId);
+            if (b == null) {
+                if (monitorBudget.size() >= DEDUPE_MAX_KEYS) {
+                    if (nowMs - lastBudgetPruneMs >= PRUNE_EVERY_MS || nowMs < lastBudgetPruneMs) {
+                        lastBudgetPruneMs = nowMs;
+                        monitorBudget.values().removeIf(w -> nowMs - w[0] >= BUDGET_WINDOW_MS || nowMs < w[0]);
+                    }
+                    if (monitorBudget.size() >= DEDUPE_MAX_KEYS) return false;
+                }
+                monitorBudget.put(monitorId, new long[]{nowMs, 1});
+                return true;
+            }
+            if (nowMs - b[0] >= BUDGET_WINDOW_MS || nowMs < b[0]) {
+                b[0] = nowMs;
+                b[1] = 1;
+                return true;
+            }
+            if (b[1] >= MONITOR_WRITES_PER_MINUTE) return false;
+            b[1]++;
+            return true;
+        }
+    }
+
+    /** Pod başına dakikalık yazım / kimlik okuma bütçesi. */
+    boolean takePodBudget(long nowMs) {
+        synchronized (budgetLock) {
+            if (nowMs - podWindowStart >= BUDGET_WINDOW_MS || nowMs < podWindowStart) {
+                podWindowStart = nowMs;
+                podCount = 0;
+            }
+            if (podCount >= POD_WRITES_PER_MINUTE) return false;
+            podCount++;
+            return true;
+        }
+    }
+
+    /**
+     * Kaynak adresi yalnız geçerli bir IPv4 / IPv6 sabitiyse döner (IPv6 küçük harfle); boş, uzun ya da başka her şey null
+     * ("bilinmiyor"). Ad çözümlemesi yapmaz.
+     */
+    static String normalizeIp(String ip) {
+        if (ip == null) return null;
+        String s = ip.trim();
+        if (s.isEmpty() || s.length() > IP_LITERAL_MAX) return null;
+        if (isIpv4(s)) return s;
+        if (isIpv6(s)) return s.toLowerCase(Locale.ROOT);
+        return null;
+    }
+
+    static boolean isIpv4(String s) {
+        int parts = 0, digits = 0, value = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '.') {
+                if (digits == 0) return false;
+                parts++;
+                digits = 0;
+                value = 0;
+            } else if (c >= '0' && c <= '9') {
+                if (++digits > 3) return false;
+                value = value * 10 + (c - '0');
+                if (value > 255) return false;
+            } else {
+                return false;
+            }
+        }
+        return digits > 0 && parts == 3;
+    }
+
+    static boolean isIpv6(String s) {
+        int colons = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == ':') colons++;
+            else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '.')) return false;
+        }
+        if (colons < 2 || colons > 7) return false;
+        // IPv4 eşlemeli son parça (::ffff:10.0.0.1) varsa geçerli bir IPv4 olmalı.
+        int lastColon = s.lastIndexOf(':');
+        String tail = s.substring(lastColon + 1);
+        if (tail.indexOf('.') >= 0) return isIpv4(tail);
+        return s.indexOf('.') < 0;
     }
 
     /** Test kancası: bellekteki damga sayısı. */
