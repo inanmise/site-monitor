@@ -27,6 +27,15 @@ import java.util.Map;
  *   <li>Oracle: {@code SESSION_ROLES} (DBA ve tam içe / dışa aktarım rolleri), {@code SESSION_PRIVS} (okuma dışı ANY,
  *       CREATE / ALTER / DROP / GRANT …), alınan nesne yetkileri (INSERT / UPDATE / DELETE / EXECUTE —
  *       {@code USER_TAB_PRIVS_RECD} + rol yetkileri), hesabın kendi tablosu / kodu.</li>
+ *   <li>MySQL / MariaDB (2026-12-25, V-B): {@code SHOW GRANTS FOR CURRENT_USER()} satırları (≤ {@link #MYSQL_MAX_GRANT_LINES})
+ *       doğrusal olarak çözülür: INSERT / UPDATE / DELETE → {@link #CAN_WRITE_TABLES}; CREATE / ALTER / DROP / INDEX /
+ *       TRIGGER / EVENT … → {@link #CAN_CREATE}; EXECUTE → {@link #CAN_EXECUTE}; FILE → {@link #FILE_ACCESS} (her zaman
+ *       bulgu — sunucu dosyalarını okur / yazar); {@code ALL PRIVILEGES ON *.*} ve SUPER → {@link #SUPERUSER};
+ *       RELOAD, SHUTDOWN, GRANT OPTION, CREATE USER, PROXY, LOCK TABLES, {@code *_ADMIN} ve tanınmayan her okuma dışı yetki
+ *       → {@link #ADMIN_PRIVILEGE}. SELECT, USAGE, SHOW VIEW, SHOW DATABASES, PROCESS (oturum listesi; DBA şablonları ister),
+ *       REPLICATION CLIENT, … bulgu değildir. Rol
+ *       üyeliği ({@code GRANT `rol` TO …}) rolün yetkilerini GÖSTERMEZ: {@link #ROLE_GRANT} bilgisi + "okunamadı" (hesap
+ *       salt-okur sayılmaz, bilinmiyor). Satır sayısı sınırı aşılırsa da bilinmiyor.</li>
  * </ul>
  * Bulgu kodları KALICIDIR (ön yüz {@code dbq.priv.<KOD>}). {@link #INFO_CODES} (r177 ikinci tur, O-5) yalnız BİLGİdir:
  * hesabı "yazabilir" yapmaz ({@code read_only} true kalır), BLOCK kipinde engellemez.
@@ -41,14 +50,24 @@ public final class DbAccountPrivileges {
              * {@code pg_upgrade} ile taşınan veritabanları) — hesaba özel bir yetki değil, bilgi (r177 ikinci tur, O-5).
              * DBA {@code REVOKE CREATE ON SCHEMA public FROM PUBLIC} ile kapatabilir.
              */
-            PUBLIC_SCHEMA_CREATE = "PUBLIC_SCHEMA_CREATE";
+            PUBLIC_SCHEMA_CREATE = "PUBLIC_SCHEMA_CREATE",
+            /** MySQL / MariaDB FILE yetkisi — sunucu dosya sistemini okur / yazar ({@code LOAD_FILE}, {@code INTO OUTFILE}). */
+            FILE_ACCESS = "FILE_ACCESS",
+            /** MySQL / MariaDB sunucu yönetim yetkisi (RELOAD, SHUTDOWN, GRANT OPTION, CREATE USER, {@code *_ADMIN} …). */
+            ADMIN_PRIVILEGE = "ADMIN_PRIVILEGE",
+            /**
+             * MySQL / MariaDB rol üyeliği: {@code SHOW GRANTS} rolün yetkilerini açmaz — bilgi; denetim "okunamadı" ile biter
+             * (salt-okur doğrulanamadı, engellemez).
+             */
+            ROLE_GRANT = "ROLE_GRANT";
 
     /** Tüm bulgu kodları (sıra kalıcı; yenisi sona). */
     public static final List<String> CODES = List.of(SUPERUSER, CAN_WRITE_TABLES, CAN_CREATE, DB_OWNER, DATA_WRITER,
-            DDL_ADMIN, CAN_EXECUTE, DBA_ROLE, ANY_PRIVILEGE, CHECK_FAILED, PUBLIC_SCHEMA_CREATE);
+            DDL_ADMIN, CAN_EXECUTE, DBA_ROLE, ANY_PRIVILEGE, CHECK_FAILED, PUBLIC_SCHEMA_CREATE, FILE_ACCESS,
+            ADMIN_PRIVILEGE, ROLE_GRANT);
 
     /** Yalnız bilgi bulguları — hesabı yazabilir saymaz. */
-    public static final java.util.Set<String> INFO_CODES = java.util.Set.of(PUBLIC_SCHEMA_CREATE);
+    public static final java.util.Set<String> INFO_CODES = java.util.Set.of(PUBLIC_SCHEMA_CREATE, ROLE_GRANT);
 
     static final int QUERY_TIMEOUT_SECONDS = 10;
     static final int MAX_FINDINGS = 20, MAX_DETAIL = 200;
@@ -132,6 +151,7 @@ public final class DbAccountPrivileges {
             case POSTGRESQL -> postgres(c, a);
             case MSSQL -> mssql(c, a);
             case ORACLE -> oracle(c, a);
+            case MYSQL -> mysql(c, a);
         }
         return a.result();
     }
@@ -169,6 +189,11 @@ public final class DbAccountPrivileges {
      * kullanıcının sorgusu da düşerdi. Her sorgu bir KAYIT NOKTASI içinde koşar (salt-okur işlemde izinli); hata → geri.
      */
     private static void query(Connection c, Acc a, String sql, RowReader row) {
+        query(c, a, sql, MAX_FINDINGS, row);
+    }
+
+    /** {@link #query(Connection, Acc, String, RowReader)} — en çok {@code maxRows} satır okunur. */
+    private static void query(Connection c, Acc a, String sql, int maxRows, RowReader row) {
         java.sql.Savepoint sp = null;
         try {
             if (a.savepoints) sp = c.setSavepoint();
@@ -180,10 +205,10 @@ public final class DbAccountPrivileges {
         try (Statement st = c.createStatement()) {
             st.setEscapeProcessing(false);
             st.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
-            st.setMaxRows(MAX_FINDINGS);
+            st.setMaxRows(maxRows);
             try (ResultSet rs = st.executeQuery(sql)) {
                 int n = 0;
-                while (rs.next() && n++ < MAX_FINDINGS) row.read(rs);
+                while (n++ < maxRows && rs.next()) row.read(rs);
             }
             ok = true;
         } catch (Throwable e) {
@@ -294,5 +319,180 @@ public final class DbAccountPrivileges {
         query(c, a, ORA_ROLE_WRITE, grant);
         query(c, a, ORA_OWN_TABLES, rs -> a.add(CAN_WRITE_TABLES, "owns tables"));
         query(c, a, ORA_OWN_CODE, rs -> a.add(CAN_EXECUTE, "owns functions / procedures"));
+    }
+
+    // ── MySQL / MariaDB ──────────────────────────────────────────────────────
+
+    static final String MYSQL_GRANTS = "SHOW GRANTS FOR CURRENT_USER()";
+    /** Okunan en çok GRANT satırı; bir fazlası varsa liste eksik sayılır (bilinmiyor). */
+    static final int MYSQL_MAX_GRANT_LINES = 200;
+    /** Tek satırın en çok çözülen uzunluğu (MySQL 8 dinamik yetki satırı ~1500 karakter); uzunu → bilinmiyor. */
+    static final int MYSQL_MAX_LINE_CHARS = 16_384;
+    static final int MYSQL_MAX_OBJECT_CHARS = 80;
+
+    /** Bulgu sayılmayan (okuma / izleme) yetkiler — büyük harf, tek boşluk. */
+    static final java.util.Set<String> MYSQL_READ_PRIVILEGES = java.util.Set.of("SELECT", "USAGE", "SHOW VIEW",
+            "SHOW DATABASES", "PROCESS", "REPLICATION CLIENT", "BINLOG MONITOR", "SLAVE MONITOR", "REPLICA MONITOR", "SHOW_ROUTINE",
+            "SHOW CREATE ROUTINE", "REFERENCES");
+    static final java.util.Set<String> MYSQL_WRITE_PRIVILEGES = java.util.Set.of("INSERT", "UPDATE", "DELETE",
+            "DELETE HISTORY");
+    static final java.util.Set<String> MYSQL_DDL_PRIVILEGES = java.util.Set.of("CREATE", "ALTER", "DROP", "INDEX",
+            "TRIGGER", "EVENT", "CREATE VIEW", "CREATE ROUTINE", "ALTER ROUTINE", "CREATE TEMPORARY TABLES",
+            "CREATE TABLESPACE");
+
+    private static void mysql(Connection c, Acc a) {
+        List<String> lines = new ArrayList<>();
+        boolean[] over = {false};
+        query(c, a, MYSQL_GRANTS, MYSQL_MAX_GRANT_LINES + 1, rs -> {
+            if (lines.size() >= MYSQL_MAX_GRANT_LINES) over[0] = true;
+            else lines.add(rs.getString(1));
+        });
+        applyGrants(lines, over[0], a);
+    }
+
+    /** Test / sağlık yüzü: GRANT satırlarından sonuç ({@code truncated} = sınır aşıldı → bilinmiyor). */
+    static Result fromGrantLines(List<String> lines, boolean truncated) {
+        Acc a = new Acc();
+        applyGrants(lines, truncated, a);
+        return a.result();
+    }
+
+    private static void applyGrants(List<String> lines, boolean truncated, Acc a) {
+        if (truncated) a.failed = true;
+        if (lines == null) return;
+        for (String line : lines) if (!mysqlGrant(line, a)) a.failed = true;
+    }
+
+    /**
+     * Tek {@code SHOW GRANTS} satırını çözer (doğrusal, düzenli ifade yok); bulguları {@code a}'ya ekler.
+     *
+     * @return false = satır anlaşılamadı ya da rol yetkisi açılamadı (çağıran "okunamadı" işaretler)
+     */
+    private static boolean mysqlGrant(String line, Acc a) {
+        if (line == null) return true;
+        String t = line.strip();
+        if (t.isEmpty()) return true;
+        if (t.length() > MYSQL_MAX_LINE_CHARS) return false;
+        String up = t.toUpperCase(java.util.Locale.ROOT);
+        // Azaltan satırlar (MySQL 8 kısmi geri alma) ve varsayılan rol ataması bulgu değildir
+        if (up.startsWith("REVOKE ") || up.startsWith("SET DEFAULT ROLE")) return true;
+        if (!up.startsWith("GRANT ")) return false;
+        int body = 6;
+        int on = keywordAt(t, body, "ON"), to = keywordAt(t, body, "TO");
+        if (on < 0 || (to >= 0 && to < on)) {
+            // Rol üyeliği: GRANT `rol`@`%`, `rol2` TO `kullanıcı`@`%` — rol yetkileri bu satırda yok
+            if (to < 0) return false;
+            for (String role : splitTop(t.substring(body, to))) {
+                String r = role.strip();
+                if (!r.isEmpty()) a.add(ROLE_GRANT, r.length() > MYSQL_MAX_OBJECT_CHARS ? r.substring(0, MYSQL_MAX_OBJECT_CHARS) : r);
+            }
+            return false;
+        }
+        int objEnd = keywordAt(t, on + 2, "TO");
+        if (objEnd < 0) return false;
+        String object = t.substring(on + 2, objEnd).strip();
+        if (object.length() > MYSQL_MAX_OBJECT_CHARS) object = object.substring(0, MYSQL_MAX_OBJECT_CHARS);
+        boolean global = "*.*".equals(object);
+        for (String raw : splitTop(t.substring(body, on))) {
+            String priv = privilegeName(raw);
+            if (priv.isEmpty()) continue;
+            String detail = priv + " ON " + object;
+            if ("ALL".equals(priv) || "ALL PRIVILEGES".equals(priv)) {
+                if (global) a.add(SUPERUSER, "ALL PRIVILEGES ON *.*");
+                else {
+                    a.add(CAN_WRITE_TABLES, "ALL PRIVILEGES ON " + object);
+                    a.add(CAN_CREATE, "ALL PRIVILEGES ON " + object);
+                }
+            } else if (MYSQL_READ_PRIVILEGES.contains(priv)) {
+                // bulgu değil
+            } else if (MYSQL_WRITE_PRIVILEGES.contains(priv)) {
+                a.add(CAN_WRITE_TABLES, detail);
+            } else if (MYSQL_DDL_PRIVILEGES.contains(priv)) {
+                a.add(CAN_CREATE, detail);
+            } else if ("EXECUTE".equals(priv)) {
+                a.add(CAN_EXECUTE, detail);
+            } else if ("FILE".equals(priv)) {
+                a.add(FILE_ACCESS, detail);
+            } else if ("SUPER".equals(priv)) {
+                a.add(SUPERUSER, detail);
+            } else {
+                // RELOAD, SHUTDOWN, CREATE USER, PROXY, LOCK TABLES, *_ADMIN, … ve tanınmayan her yetki
+                a.add(ADMIN_PRIVILEGE, detail);
+            }
+        }
+        if (keywordAt(t, objEnd + 2, "WITH") >= 0 && up.indexOf("GRANT OPTION", objEnd) >= 0)
+            a.add(ADMIN_PRIVILEGE, "GRANT OPTION ON " + object);
+        return true;
+    }
+
+    /** {@code SELECT (`a`, `b`)} → {@code SELECT}; boşluklar tekilleşir, büyük harf. */
+    static String privilegeName(String raw) {
+        if (raw == null) return "";
+        StringBuilder b = new StringBuilder(raw.length());
+        boolean space = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (ch == '(') break;
+            if (Character.isWhitespace(ch)) {
+                space = b.length() > 0;
+                continue;
+            }
+            if (space) b.append(' ');
+            space = false;
+            b.append(Character.toUpperCase(ch));
+        }
+        return b.toString();
+    }
+
+    /**
+     * {@code from}'dan itibaren tırnak / ters tırnak / parantez DIŞINDA, kelime sınırlarıyla çevrili {@code kw} (büyük-küçük
+     * harf duyarsız) konumu; yoksa -1. Doğrusal.
+     */
+    static int keywordAt(String s, int from, String kw) {
+        int depth = 0;
+        char quote = 0;
+        int n = s.length(), k = kw.length();
+        for (int i = Math.max(0, from); i < n; i++) {
+            char ch = s.charAt(i);
+            if (quote != 0) {
+                if (ch == '\\' && quote != '`' && i + 1 < n) i++;
+                else if (ch == quote) {
+                    if (i + 1 < n && s.charAt(i + 1) == quote) i++;
+                    else quote = 0;
+                }
+                continue;
+            }
+            if (ch == '\'' || ch == '"' || ch == '`') quote = ch;
+            else if (ch == '(') depth++;
+            else if (ch == ')') depth = Math.max(0, depth - 1);
+            else if (depth == 0 && i + k <= n && s.regionMatches(true, i, kw, 0, k)
+                    && (i == 0 || Character.isWhitespace(s.charAt(i - 1)))
+                    && (i + k == n || Character.isWhitespace(s.charAt(i + k)))) return i;
+        }
+        return -1;
+    }
+
+    /** Üst düzey virgüllerden böler (tırnak / parantez içi virgül bölmez). Doğrusal. */
+    static List<String> splitTop(String s) {
+        List<String> out = new ArrayList<>();
+        int depth = 0, start = 0;
+        char quote = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (quote != 0) {
+                if (ch == '\\' && quote != '`' && i + 1 < s.length()) i++;
+                else if (ch == quote) quote = 0;
+                continue;
+            }
+            if (ch == '\'' || ch == '"' || ch == '`') quote = ch;
+            else if (ch == '(') depth++;
+            else if (ch == ')') depth = Math.max(0, depth - 1);
+            else if (ch == ',' && depth == 0) {
+                out.add(s.substring(start, i));
+                start = i + 1;
+            }
+        }
+        out.add(s.substring(start));
+        return out;
     }
 }

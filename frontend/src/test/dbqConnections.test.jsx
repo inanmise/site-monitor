@@ -254,6 +254,35 @@ describe('ConnectionsManager', () => {
     expect(form.textContent).toContain('Sertifika doğrulanmaz')
   })
 
+  it('V-B: MySQL / MariaDB — port 3306, TLS kipleri doğrulamalı varsayılanla, zayıf kip uyarısı, veritabanı isteğe bağlı, ek sunucu yok', async () => {
+    api.monitoring.createDbConnection.mockResolvedValue({ success: true, data: { ...PG, id: 9, db_type: 'MYSQL', port: 3306 } })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Yeni bağlantı' }))
+    const form = document.querySelector('[data-slot="dbq-conn-form"]')
+    const my = within(form).getByRole('button', { name: 'MySQL / MariaDB' })
+    fireEvent.mouseDown(my); fireEvent.click(my)
+    expect(within(form).getByLabelText(/^Port/)).toHaveValue('3306')
+    const ssl = within(form).getByLabelText('SSL kipi')
+    expect(ssl).toHaveValue('verify-full')
+    expect([...ssl.querySelectorAll('option')].map((o) => o.value)).toEqual(['disable', 'trust', 'verify-ca', 'verify-full'])
+    // Ek sunucu / okuma kopyası bölümü MySQL için yok (bu sürümde desteklenmez)
+    expect(form.querySelector('[data-slot="dbq-conn-ha"]')).toBeNull()
+    // Veritabanı zorunlu değil: yıldız yok, kayıtta hata yok
+    expect(form.querySelector('[data-field="database_name"] [data-slot="field-required"]')).toBeNull()
+    fireEvent.change(ssl, { target: { value: 'trust' } })
+    expect(form.textContent).toContain('sertifika doğrulanmaz')
+    fireEvent.change(within(form).getByLabelText(/^Bağlantı adı/), { target: { value: 'MySQL rapor' } })
+    fireEvent.change(within(form).getByLabelText(/^Sunucu/), { target: { value: 'mysql-rapor-01.example.com' } })
+    fireEvent.change(within(form).getByLabelText(/^Kullanıcı adı/), { target: { value: 'sitemonitor_ro' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }))
+    await waitFor(() => expect(api.monitoring.createDbConnection).toHaveBeenCalled())
+    const body = api.monitoring.createDbConnection.mock.calls[0][0]
+    expect(body).toMatchObject({ db_type: 'MYSQL', port: 3306, database_name: '', ssl_mode: 'trust', username: 'sitemonitor_ro' })
+    expect(body).not.toHaveProperty('extra_hosts')
+    expect(body).not.toHaveProperty('pg_target_server_type')
+    expect(body).not.toHaveProperty('mssql_encrypt')
+  })
+
   it('sunucu alan hataları (SSRF reddi, ad çakışması) alanın altında', async () => {
     api.monitoring.createDbConnection.mockResolvedValue({ success: false, code: 'VALIDATION_FAILED', field: 'host',
       fields: { host: 'Bu adres güvenlik kuralıyla engellendi (metadata)', name: 'Bu ad takımda zaten var' } })

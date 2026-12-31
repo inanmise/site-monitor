@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-25T23:08:57Z",
+  "generatedAt": "2026-12-31T00:44:13Z",
   "repo": "inanmise/site-monitor",
-  "count": 952,
+  "count": 953,
   "releases": [
+    {
+      "version": "20.282.0",
+      "tag": "v20.282.0",
+      "releasedAt": "2026-12-31T00:44:04Z",
+      "commit": "2ba4fb6106cff4fca5b0acc818b8b89b522dab80",
+      "prevVersion": "20.281.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "test",
+          "scope": "dbquery",
+          "breaking": false,
+          "sha": "e46fd67d",
+          "subject": "sql-fix bilinmeyen tür örneği db2 (mysql artık geçerli tür)"
+        },
+        {
+          "type": "feat",
+          "scope": "dbquery",
+          "breaking": false,
+          "sha": "d83caade",
+          "subject": "MySQL / MariaDB dördüncü veritabanı türü"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.281.0",
       "tag": "v20.281.0",

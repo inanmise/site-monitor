@@ -127,7 +127,7 @@ function FieldGuide({ type, oracleMode, oracleTcps, typeLabel, t }) {
     ['database_name', exampleFieldLabel('database_name', type, oracleMode, t),
       type === 'ORACLE'
         ? t(oracleMode === 'SID' ? 'dbq.conn.guide.sid' : 'dbq.conn.guide.service', ph.database_name)
-        : t('dbq.conn.guide.database', ph.database_name)],
+        : t(type === 'MYSQL' ? 'dbq.conn.guide.databaseMysql' : 'dbq.conn.guide.database', ph.database_name)],
     ['username', t('dbq.conn.username'), t('dbq.conn.guide.username', ph.username)],
     ['password', t('dbq.conn.password'), t('dbq.conn.guide.password')],
     ['connect_timeout_ms', t('dbq.conn.timeout'), t('dbq.conn.guide.timeout', CONNECT_TIMEOUT.min, CONNECT_TIMEOUT.max, CONNECT_TIMEOUT.def)],

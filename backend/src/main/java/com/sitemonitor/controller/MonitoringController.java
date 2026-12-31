@@ -7858,7 +7858,7 @@ public class MonitoringController {
         // dbq2 inceleme D10: tür ZORUNLU — PostgreSQL varsayılırsa MSSQL sorgusuna LIMIT önerilir (SQL Server'da çalışmaz)
         DbType type = DbType.parse(body == null || body.get("db_type") == null ? null : body.get("db_type").toString());
         if (type == null) throw DbQueryApiException.field(null, "db_type", com.sitemonitor.util.Msg.t(
-                "Veritabanı türü gerekli (POSTGRESQL, MSSQL ya da ORACLE).", "The database type is required (POSTGRESQL, MSSQL or ORACLE)."));
+                "Veritabanı türü gerekli (POSTGRESQL, MSSQL, ORACLE ya da MYSQL).", "The database type is required (POSTGRESQL, MSSQL, ORACLE or MYSQL)."));
         com.sitemonitor.service.dbquery.DbQuerySqlFix.Result r;
         try (var ticket = dbqInteractive(session, com.sitemonitor.service.dbquery.DbQueryInteractiveGate.Kind.FIX)) {
             r = com.sitemonitor.service.dbquery.DbQuerySqlFix.fixes(sql, type, limit);

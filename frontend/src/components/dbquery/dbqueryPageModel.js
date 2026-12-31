@@ -57,9 +57,9 @@ export function breachLevelKey(level) {
 
 // ── Veritabanı türleri ────────────────────────────────────────────────────────────────────────────────────
 
-export const DB_TYPES = Object.freeze(['POSTGRESQL', 'MSSQL', 'ORACLE'])
-const DB_TYPE_LABEL = { POSTGRESQL: 'PostgreSQL', MSSQL: 'SQL Server', ORACLE: 'Oracle' }
-/** Ürün adları çevrilmez (PostgreSQL / SQL Server / Oracle); bilinmeyen tür ham yazılır, boşsa "—". */
+export const DB_TYPES = Object.freeze(['POSTGRESQL', 'MSSQL', 'ORACLE', 'MYSQL'])
+const DB_TYPE_LABEL = { POSTGRESQL: 'PostgreSQL', MSSQL: 'SQL Server', ORACLE: 'Oracle', MYSQL: 'MySQL / MariaDB' }
+/** Ürün adları çevrilmez (PostgreSQL / SQL Server / Oracle / MySQL / MariaDB); bilinmeyen tür ham yazılır, boşsa "—". */
 export function dbTypeLabel(type) {
   if (!type) return '—'
   return DB_TYPE_LABEL[type] || String(type)

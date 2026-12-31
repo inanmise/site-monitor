@@ -26,7 +26,7 @@ public class DbQueryTemplate {
     @Column(nullable = false, length = 120)
     private String name;
 
-    /** Hangi veritabanı türü için yazıldığı (ORACLE | MSSQL | POSTGRESQL); null = türden bağımsız. */
+    /** Hangi veritabanı türü için yazıldığı (ORACLE | MSSQL | POSTGRESQL | MYSQL); null = türden bağımsız. */
     @Column(name = "db_type", length = 12)
     private String dbType;
 
