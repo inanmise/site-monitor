@@ -842,6 +842,11 @@ public final class RetentionCatalog {
                 DataClass.OPERATIONAL,
                 "Kuantum tedarikçi takibi (2026-12-12, paket G2): envanter kaydı silinmiş talep satırı. Kalıcı silme satırı aynı "
                 + "işlemde siler; bu kural yalnız yarıda kalan / eski sürüm silmelerinin yedeği."),
+        orphan("pqc-exceptions-orphan", "pqc_exceptions",
+                "NOT EXISTS (SELECT 1 FROM certificate_inventory i WHERE i.id = pqc_exceptions.inventory_id)",
+                DataClass.OPERATIONAL,
+                "Kuantum risk istisnaları (2026-12-24, paket K-D): envanter kaydı silinmiş istisna satırı. Kalıcı silme ve takım "
+                + "silme satırı aynı işlemde siler; bu kural yalnız yarıda kalan / eski sürüm silmelerinin yedeği."),
         info("spring-session", "spring_session", Mode.EXTERNAL, DataClass.PERSONAL,
                 "Spring Session JDBC deposu — Spring'in kendi dakikalık cleanup job'ı süresi dolan oturumları siler "
                 + "(spring.session.timeout=24h). Bu uygulama dokunmaz."),
@@ -891,6 +896,15 @@ public final class RetentionCatalog {
                 "team_id <> 0 AND NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = pqc_countdown_notices.team_id)",
                 DataClass.OPERATIONAL,
                 "Silinen takımın geri sayım bildirimi satırları burada temizlenir (takımsız iz satırları, team_id = 0, kalır)."),
+        info("pqc-target-countdown-notices", "pqc_target_countdown_notices", Mode.BOUNDED, DataClass.OPERATIONAL,
+                "Kuantum geçişi İÇ HEDEF geri sayım bildirimi talepleri (2026-12-31, K-D): takım × hedef tarihi × eşik (gün) "
+                + "başına TEK satır (gönderim durumu, kalan gün, kritik sertifika sayısı; kişi verisi yok). Chrome kural günü "
+                + "geri sayımından ayrıdır; hedef tarihi değişince yeni hedefin eşikleri yeniden gönderilir. Satır sayısı takım × "
+                + "eşik × yapılan hedef değişikliği ile sınırlıdır; silinmez (silinirse aynı hedefin eşiği yeniden gönderilirdi)."),
+        orphan("pqc-target-countdown-notices-orphan", "pqc_target_countdown_notices",
+                "team_id <> 0 AND NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = pqc_target_countdown_notices.team_id)",
+                DataClass.OPERATIONAL,
+                "Silinen takımın iç hedef geri sayım satırları burada temizlenir (takımsız iz satırları, team_id = 0, kalır)."),
         info("pqc-weekly-settings", "pqc_weekly_settings", Mode.BOUNDED, DataClass.OPERATIONAL,
                 "Kuantum geçişi haftalık takım özeti ayarı: takım başına TEK satır (açık / kapalı, kanallar, gün, saat, son "
                 + "değiştirenin görünen adı) — en fazla takım sayısı kadar satır."),

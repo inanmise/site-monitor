@@ -155,6 +155,54 @@ class PqcOverviewServiceTest {
     }
 
     @Test
+    @DisplayName("K-D inceleme: kabul edilmiş risk satırı sorumlunun atanıp atanmadığını açıkça söyler")
+    void acceptedItemsCarryOwnerAssigned() {
+        CertificateDto a = row("a.com", "CRITICAL", List.of(), 1L, "A", 1, true, null, "AFFECTED", null);
+        CertificateDto b = row("b.com", "RISK", List.of(), 1L, "A", 1, true, null, "OK", null);
+        List<Object[]> rows = new ArrayList<>();
+        rows.add(new Object[]{a, new PqcExceptionService.Info(1L, "2027-06-30", false, "Sahip", Boolean.TRUE)});
+        rows.add(new Object[]{b, new PqcExceptionService.Info(2L, "2027-05-31", false, null, null)});
+        Map<String, Object> out = PqcOverviewService.acceptedSummary(new java.util.LinkedHashMap<>(), rows, 0, 0,
+                java.time.LocalDate.of(2026, 12, 31));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items = (List<Map<String, Object>>) out.get("items");
+        assertThat(items).hasSize(2);
+        assertThat(items.get(0)).containsEntry("domain", "b.com").containsEntry("owner_assigned", false)
+                .containsEntry("owner_name", null);
+        assertThat(items.get(1)).containsEntry("domain", "a.com").containsEntry("owner_assigned", true)
+                .containsEntry("owner_active", true);
+    }
+
+    @Test
+    @DisplayName("K-D inceleme: invalidate yerel belleği boşaltır, veri yolunda yayınlar; boşaltmayla yarışan hesap bir daha sunulmaz")
+    void invalidateBumpsAndRacingBuildIsNotServed() {
+        CertificateService cs = mock(CertificateService.class);
+        when(cs.renewalPlansOrNull()).thenReturn(Map.of());
+        PqcOverviewService s = new PqcOverviewService(cs);
+        s.cacheMs = 60_000L;
+        com.sitemonitor.service.cache.CacheBus bus = mock(com.sitemonitor.service.cache.CacheBus.class);
+        s.setCacheBus(bus);
+        verify(bus).register(eq(com.sitemonitor.service.cache.CacheBusNames.PQC_OVERVIEW), any(Runnable.class));
+        // Hesap sürerken (eski liste okunmuşken) başka iş parçacığı kaydı değiştirip boşaltıyor
+        when(cs.getAllLatestForTeams(any())).thenAnswer(inv -> {
+            s.invalidate();
+            return List.of();
+        }).thenReturn(List.of());
+        s.overview(null, false);
+        verify(bus, times(1)).bump(com.sitemonitor.service.cache.CacheBusNames.PQC_OVERVIEW);
+        // Yarışan hesap eski kuşağa yazıldı: sonraki okuma yeniden hesaplar (eski sonucu sunmaz)
+        s.overview(null, false);
+        verify(cs, times(2)).getAllLatestForTeams(null);
+        s.overview(null, false);
+        verify(cs, times(2)).getAllLatestForTeams(null);
+        // Uzak boşaltma (veri yolunun yerel boşaltıcısı) yayın yapmaz
+        s.invalidateLocal();
+        s.overview(null, false);
+        verify(cs, times(3)).getAllLatestForTeams(null);
+        verify(bus, times(1)).bump(com.sitemonitor.service.cache.CacheBusNames.PQC_OVERVIEW);
+    }
+
+    @Test
     @DisplayName("yenileme planları okunamayan yanıt belleğe alınmaz: sonraki çağrı yeniden hesaplar, plan okununca bellek işler")
     void unreadablePlansNotMemoised() {
         CertificateService cs = mock(CertificateService.class);

@@ -37,6 +37,11 @@ describe('movedSummary', () => {
       .toBe('Taşındı: 4 hatırlatma, 2 hatırlatma listesi')
   })
 
+  it('kuantum istisnaları ve sorumlusu temizlenenler yazılır (K-D, 2026-12-31)', () => {
+    expect(movedSummary({ domains: 0, pqc_exceptions: 3, pqc_exceptions_owner_cleared: 1 }, tOf(TR)))
+      .toBe('Taşındı: 3 kuantum istisnası (kabul edilen risk), 1 kuantum istisnasının sorumlusu temizlendi — hedef takımın üyesi değildi, yeni sorumlu atayın')
+  })
+
   it('hiçbir şey taşınmadıysa / yanıt boşsa "taşınacak kayıt yoktu"', () => {
     expect(movedSummary({ domains: 0 }, tOf(EN))).toBe(EN['team.movedNothing'])
     expect(movedSummary(null, tOf(TR))).toBe(TR['team.movedNothing'])
@@ -45,7 +50,7 @@ describe('movedSummary', () => {
   it('her anahtarın TR ve EN metni var', () => {
     for (const k of ['domains', 'ug_domains', 'monitors', 'users', 'contacts', 'groups', 'te_channels', 'te_templates', 'maintenance_windows',
       'dbq_connections', 'dbq_templates', 'alert_forwards', 'alert_forwards_paused', 'alert_forwards_removed', 'team_guides',
-      'team_guides_kept', 'reminders', 'reminder_lists', 'open_alerts']) {
+      'team_guides_kept', 'reminders', 'reminder_lists', 'pqc_watch', 'pqc_exceptions', 'pqc_exceptions_owner_cleared', 'open_alerts']) {
       expect(TR[`team.mv.${k}`]).toBeTruthy()
       expect(EN[`team.mv.${k}`]).toBeTruthy()
     }

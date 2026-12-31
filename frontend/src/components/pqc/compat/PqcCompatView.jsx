@@ -105,6 +105,22 @@ function SupportBadge({ code, t, kind = 'st' }) {
   )
 }
 
+/** Kaynak bağlantıları (sürüm / tarih anan girdilerde zorunlu — katalog kapısı); yeni sekmede açılır. */
+function Sources({ entry, t }) {
+  if (!Array.isArray(entry.sources) || entry.sources.length === 0) return null
+  return (
+    <span data-slot="pqcc-sources" className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+      <span className="text-muted-foreground">{t('pqcc.sources')}:</span>
+      {entry.sources.map((url, i) => (
+        <a key={url} href={url} target="_blank" rel="noopener noreferrer" data-slot="pqcc-source"
+          className="inline-flex items-center gap-1 underline underline-offset-2 [overflow-wrap:anywhere] pointer-coarse:min-h-10">
+          {t('pqcc.sourceN', i + 1)}<ExternalLink aria-hidden="true" className="size-3" />
+        </a>
+      ))}
+    </span>
+  )
+}
+
 function CatalogList({ entries, L, t }) {
   const [ref, width] = useElementWidth()
   const table = width === 0 || width >= COMPAT_TABLE_MIN_PX
@@ -131,7 +147,7 @@ function CatalogList({ entries, L, t }) {
                 <TableCell className="whitespace-normal align-top"><SupportBadge code={e.tls13} t={t} /></TableCell>
                 <TableCell className="whitespace-normal align-top"><SupportBadge code={e.pq} t={t} /></TableCell>
                 <TableCell className="whitespace-normal align-top"><SupportBadge code={e.hello} t={t} kind="hello" /></TableCell>
-                <TableCell className="whitespace-normal align-top text-sm [overflow-wrap:anywhere]">{e.note[L]}</TableCell>
+                <TableCell className="whitespace-normal align-top text-sm [overflow-wrap:anywhere]">{e.note[L]}<Sources entry={e} t={t} /></TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -150,6 +166,7 @@ function CatalogList({ entries, L, t }) {
                 <div className="flex flex-col gap-1"><dt className="text-xs text-muted-foreground">{t('pqcc.col.hello')}</dt><dd className="m-0"><SupportBadge code={e.hello} t={t} kind="hello" /></dd></div>
               </dl>
               <p className="m-0 text-sm [overflow-wrap:anywhere]">{e.note[L]}</p>
+              <Sources entry={e} t={t} />
             </li>
           ))}
         </ul>

@@ -111,7 +111,9 @@ function verdictArgs(m, lang) {
 }
 
 /** Karar cümlesinin anahtarı: "kritik yok, ölçülemeyen var" sayıya göre tekil / çoğul, sayı okunamadıysa ayrı cümle. */
-function verdictKey(m) {
+function verdictKey(m, internal = false) {
+  // Paket K-D: iç hedef tarih tanımlıyken yetişme cümleleri "kural günü" yerine "iç hedef" der
+  if (internal && (m.verdict === 'on_track' || m.verdict === 'behind' || m.verdict === 'unknown')) return `pqp.pace.verdictT.${m.verdict}`
   if (m.verdict === 'zero_unknown') {
     if (m.unknownCount == null) return 'pqp.pace.verdict.zero_unknown_na'
     return m.unknownCount === 1 ? 'pqp.pace.verdict.zero_unknown.one' : 'pqp.pace.verdict.zero_unknown'
@@ -133,6 +135,8 @@ export function PaceCard({ shared, lang, live = null }) {
     ? paceModel(shared.data, { live: liveCritical == null ? null : { critical: liveCritical, unknown: liveUnknown } })
     : null), [state, shared?.data, liveCritical, liveUnknown])
   const cardState = state !== 'ok' ? state : model.state
+  // Paket K-D: sunucu iç hedef tarihi gönderdiyse (ayar) çizgiler o güne göre; kart iki tarihi de söyler
+  const internal = typeof shared?.data?.internal_target_date === 'string' ? shared.data.internal_target_date : null
   const config = useMemo(() => ({
     actual: { label: t('pqp.pace.legendActual'), color: 'var(--chart-1)' },
     required: { label: t('pqp.pace.legendRequired'), color: 'var(--muted-foreground)' },
@@ -175,7 +179,10 @@ export function PaceCard({ shared, lang, live = null }) {
               : t('pqp.pace.collectingSoon')}
           </p>
         ) : cardState === 'passed' ? (
-          <p data-slot="pqp-pace-passed" className="m-0 text-sm [overflow-wrap:anywhere]">{t('pqp.pace.passed', fmt(model.current, lang))}</p>
+          <p data-slot="pqp-pace-passed" className="m-0 text-sm [overflow-wrap:anywhere]">
+            {internal ? t('pqp.pace.passedTarget', fmt(model.current, lang), dayLabel(internal, lang, { year: true }))
+              : t('pqp.pace.passed', fmt(model.current, lang))}
+          </p>
         ) : (
           <>
             <dl data-slot="pqp-pace-stats" className="m-0 grid grid-cols-2 gap-3 @xl/pqpc:grid-cols-4">
@@ -187,14 +194,19 @@ export function PaceCard({ shared, lang, live = null }) {
                 ['projected', model.projectedAtDeadline == null ? '—' : fmt(model.projectedAtDeadline, lang)],
               ].map(([k, v]) => (
                 <div key={k} data-slot="pqp-pace-stat" data-key={k} className="flex min-w-0 flex-col gap-1 rounded-lg border p-3">
-                  <dt className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{t(`pqp.pace.${k}`)}</dt>
+                  <dt className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{t(internal && k === 'projected' ? 'pqp.pace.projectedTarget' : `pqp.pace.${k}`)}</dt>
                   <dd className="m-0 text-lg font-semibold tabular-nums [overflow-wrap:anywhere]">{v}</dd>
                 </div>
               ))}
             </dl>
             <p data-slot="pqp-pace-verdict" className="m-0 text-sm [overflow-wrap:anywhere]">
-              {t(verdictKey(model), ...verdictArgs(model, lang))}
+              {t(verdictKey(model, !!internal), ...verdictArgs(model, lang))}
             </p>
+            {internal && (
+              <p data-slot="pqp-pace-target" className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                {t('pqp.pace.targetNote', dayLabel(internal, lang, { year: true }))}
+              </p>
+            )}
             {model.stale && (
               <p data-slot="pqp-pace-stale" data-live={model.live ? 'true' : 'false'}
                 className="m-0 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning [overflow-wrap:anywhere]">
@@ -212,7 +224,7 @@ export function PaceCard({ shared, lang, live = null }) {
                     content={<ChartTooltipContent labelFormatter={(_, p) => dl(p?.[0]?.payload?.x, true)} />} />
                   <ReferenceLine x={model.todayX} {...REF_LINE} label={refLabel(t('pqp.pace.today'), 'insideTopRight')} />
                   <ReferenceLine x={model.deadlineX} {...REF_LINE}
-                    label={refLabel(t('pqp.pace.deadlineLabel', dl(model.deadlineX, true)), 'insideTopRight')} />
+                    label={refLabel(t(internal ? 'pqp.pace.targetLabel' : 'pqp.pace.deadlineLabel', dl(model.deadlineX, true)), 'insideTopRight')} />
                   <Line dataKey="actual" type="linear" stroke="var(--color-actual)" strokeWidth={2}
                     dot={loneDot(model.rows, 'actual', 'var(--color-actual)')}
                     activeDot={{ r: 4 }} connectNulls={false} isAnimationActive={false} />
