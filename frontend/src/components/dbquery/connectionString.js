@@ -3,7 +3,9 @@
 //   • jdbc:postgresql://h[:p][/db][?sslmode=…&user=…]          • postgres://user[:parola]@h[:p]/db[?sslmode=…]
 //   • jdbc:sqlserver://h[\örnek][:p];databaseName=…;encrypt=…;trustServerCertificate=…   • jdbc:jtds:sqlserver://h[:p][/db][;…]
 //   • jdbc:oracle:thin:[kullanıcı/parola]@//h:p/servis · @h:p:SID · @h:p/servis · @tcps://h:p/servis · @(DESCRIPTION=…)
-//   • anahtar=değer; (ADO.NET / Npgsql / ODP.NET: Server=…;Database=…;User Id=…  ·  Host=…;Port=…;Database=…)
+//   • jdbc:mysql://h[:p][/db][?sslMode=…&user=…] · jdbc:mariadb://… · mysql://user@h[:p]/db (V-B, 2026-12-25)
+//   • anahtar=değer; (ADO.NET / Npgsql / ODP.NET: Server=…;Database=…;User Id=…  ·  Host=…;Port=…;Database=…
+//     · MySQL Connector/NET: Server=…;Port=3306;Database=…;Uid=…)
 //   • h:p/db · h:p · h/db (tür yok — porttan TÜR ÖNERİSİ)
 // V-A (2026-12-24): çoklu sunucu — PostgreSQL `h1:p1,h2:p2` (JDBC / URI / Npgsql Host) ve Oracle `(ADDRESS_LIST=…)` /
 // `h1,h2:p/servis` ilk sunucuyu ana sunucuya, kalanları (en çok MAX_EXTRA_HOSTS) "Ek sunucular" alanına yazar;
@@ -12,7 +14,7 @@
 // Kesin kural: dizedeki PAROLA asla alanlara taşınmaz (yalnız `hadPassword` bayrağı — çağıran uyarır ve kutuyu temizler).
 // Doğrusal tarama: girdi önce `MAX_CONN_STRING` ile sınırlanır, iç içe nicelik içeren düzenli ifade yok.
 
-import { DEFAULT_PORT, MAX_EXTRA_HOSTS, ORACLE_TCPS_PORT, PG_SSL_MODES, changeDbType, setOracleTcps } from './connectionModel.js'
+import { DEFAULT_PORT, MAX_EXTRA_HOSTS, ORACLE_TCPS_PORT, PG_SSL_MODES, changeDbType, setOracleTcps, sslModesOf } from './connectionModel.js'
 
 /** Yapıştırılan dizenin üst sınırı (karakter) — daha uzunu ayrıştırılmaz. */
 export const MAX_CONN_STRING = 2000
@@ -32,7 +34,7 @@ export const FILLABLE = Object.freeze(['db_type', 'host', 'port', 'mssql_instanc
   'mssql_read_only_intent', 'mssql_multi_subnet_failover'])
 
 /** Porttan tür tahmini (yalnız ÖNERİ — tür değiştirilmez). */
-const PORT_TYPE = { 5432: 'POSTGRESQL', 1433: 'MSSQL', 1521: 'ORACLE', [ORACLE_TCPS_PORT]: 'ORACLE' }
+const PORT_TYPE = { 5432: 'POSTGRESQL', 1433: 'MSSQL', 1521: 'ORACLE', [ORACLE_TCPS_PORT]: 'ORACLE', 3306: 'MYSQL' }
 
 const HOST_OK = /^[A-Za-z0-9._-]+$/
 const IPV6_OK = /^[0-9A-Fa-f:.]+$/
@@ -306,6 +308,101 @@ function parsePgUrl(rest, r) {
   return { ...r, ok: true, db_type: 'POSTGRESQL', typeSource: 'explicit' }
 }
 
+// ── MySQL / MariaDB (V-B, 2026-12-25) ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * MySQL Connector/J (`sslMode=DISABLED|PREFERRED|REQUIRED|VERIFY_CA|VERIFY_IDENTITY`), mysql istemcisi (`ssl-mode=`) ve
+ * MariaDB Connector/J (`sslMode=disable|trust|verify-ca|verify-full`) TLS kipleri → formun dört kipinden biri. `PREFERRED`
+ * formda yok (şifrelemeyi sunucuya bırakır) — alan doldurulmaz, not düşülür (form varsayılanı verify-full kalır).
+ */
+const MYSQL_SSL_ALIASES = Object.freeze({
+  disable: 'disable', disabled: 'disable', trust: 'trust', required: 'trust', require: 'trust',
+  verifyca: 'verify-ca', verifyfull: 'verify-full', verifyidentity: 'verify-full',
+})
+/** Notta adıyla gösterilebilecek (sabit sözcük, sır değil) ama formda karşılığı olmayan MySQL kipleri. */
+const MYSQL_SSL_KNOWN = new Set(['preferred', 'prefer'])
+function mysqlSslModeOf(v, notes) {
+  const s = String(v ?? '').trim()
+  if (!s) return undefined
+  const key = s.toLowerCase().replace(/[-_\s]/g, '')
+  if (Object.prototype.hasOwnProperty.call(MYSQL_SSL_ALIASES, key)) return MYSQL_SSL_ALIASES[key]
+  notes.push({ code: 'SSL_MODE_IGNORED', value: MYSQL_SSL_KNOWN.has(key) ? key : null })
+  return undefined
+}
+
+/**
+ * Eski sürücü anahtarları (`useSSL` / `useSsl` / `ssl`, `verifyServerCertificate`, `trustServerCertificate`) → kip. Yalnız
+ * `sslMode` yoksa sorulur. Şifreleme kapalı → disable; açık + doğrulama kapalı → trust; açık + doğrulama açık → verify-ca;
+ * yalnız "açık" denmişse (doğrulama bilinmiyor) alan doldurulmaz.
+ */
+function mysqlLegacySsl(p, notes) {
+  const use = p.usessl ?? p.ssl
+  if (use == null) return undefined
+  const on = boolOf(decode(use), notes)
+  if (on === false) return 'disable'
+  if (on !== true) return undefined
+  const trust = p.trustservercertificate != null ? boolOf(decode(p.trustservercertificate), notes) : undefined
+  const verify = p.verifyservercertificate != null ? boolOf(decode(p.verifyservercertificate), notes) : undefined
+  if (trust === true || verify === false) return 'trust'
+  if (verify === true) return 'verify-ca'
+  return undefined
+}
+
+/** MySQL / MariaDB sürücü önekleri (yük dengeleme, kopya) — ilk sunucu alınır, çoklu sunucu notu düşülür. */
+const MYSQL_PROTOCOL_PREFIX = /^(loadbalance|load-balance|replication|sequential|failover|aurora):/i
+
+/** "//[kullanıcı[:parola]@]h[:p][,h2…][/db][?…]" — MySQL / MariaDB JDBC ve URI. */
+function parseMysqlUrl(rest, r) {
+  let body = rest
+  const prefix = MYSQL_PROTOCOL_PREFIX.exec(body)
+  if (prefix) body = body.slice(prefix[0].length)
+  if (!body.startsWith('//')) return result({ error: 'UNRECOGNIZED' })
+  const split = splitUserInfo(body.slice(2))
+  if (split.ambiguous) return result({ error: 'UNSAFE', hadPassword: true })
+  const { info, rest: target } = split
+  let s = target
+  const q = s.indexOf('?')
+  const query = q >= 0 ? s.slice(q + 1) : ''
+  if (q >= 0) s = s.slice(0, q)
+  const slash = s.indexOf('/')
+  const hp = slash >= 0 ? s.slice(0, slash) : s
+  const db = slash >= 0 ? decode(s.slice(slash + 1)) : ''
+  if (info != null) {
+    const colon = info.indexOf(':')
+    if (colon >= 0) addSecret(r, info.slice(colon + 1))
+    const user = decode(colon >= 0 ? info.slice(0, colon) : info)
+    if (USER_FROM_INFO_BAD.test(user)) return result({ error: 'UNSAFE', hadPassword: true })
+    setIf(r.fields, 'username', user)
+  }
+  // MySQL'de ek sunucu alanı yok: çoklu sunucuda ilki alınır (MULTI_HOST notu hostPort'ta)
+  const { host, port } = hostPort(hp, r.notes)
+  if (!host) return result({ error: 'NO_HOST', hadPassword: r.hadPassword })
+  r.fields.host = host
+  setIf(r.fields, 'port', port)
+  setIf(r.fields, 'database_name', db)
+  const p = params(query, '&')
+  if ('password' in p) { r.hadPassword = true; addSecret(r, p.password) }
+  if (p.user && !r.fields.username) setIf(r.fields, 'username', decode(p.user))
+  const mode = p.sslmode ?? p['ssl-mode']
+  const ssl = mode != null ? mysqlSslModeOf(decode(mode), r.notes) : mysqlLegacySsl(p, r.notes)
+  if (ssl) r.fields.ssl_mode = ssl
+  return { ...r, ok: true, db_type: 'MYSQL', typeSource: 'explicit' }
+}
+
+/** MySQL Connector/NET / MySqlConnector anahtar=değer dizesi (`Server=…;Port=3306;Database=…;Uid=…;SslMode=…`). */
+function parseMysqlKeyValue(p, server, r) {
+  const { host, port } = hostPort(server, r.notes)
+  if (!host) return result({ error: 'NO_HOST', hadPassword: r.hadPassword })
+  r.fields.host = host
+  setIf(r.fields, 'port', p.port ? portOf(p.port, r.notes) : port)
+  setIf(r.fields, 'database_name', p.database ?? p.initialcatalog)
+  setIf(r.fields, 'username', p.uid ?? p.userid ?? p.user ?? p.username)
+  const mode = p.sslmode
+  const ssl = mode != null ? mysqlSslModeOf(mode, r.notes) : undefined
+  if (ssl) r.fields.ssl_mode = ssl
+  return { ...r, ok: true, db_type: 'MYSQL', typeSource: 'explicit' }
+}
+
 // ── SQL Server ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Ortak MSSQL özellikleri (JDBC / jTDS / ADO.NET) → alanlar. */
@@ -534,6 +631,10 @@ function parseKeyValue(s, r) {
   }
   if (server == null) return result({ error: 'UNRECOGNIZED', hadPassword: r.hadPassword })
   const sv = server.trim()
+  // V-B: ayrı "Port=3306" anahtarı MySQL Connector/NET biçimidir (SQL Server ADO.NET portu "Server=h,1433" diye yazar)
+  if (String(p.port ?? '').trim() === String(DEFAULT_PORT.MYSQL) && !sv.startsWith('(') && !sv.includes('\\')) {
+    return parseMysqlKeyValue(p, sv, r)
+  }
   if (sv.startsWith('(') || (sv.includes('/') && !sv.includes('\\') && !sv.includes(','))) {
     // ODP.NET: Data Source=h:p/servis ya da (DESCRIPTION=…)
     const res = sv.startsWith('(') ? parseOracleDescriptor(sv, r) : parseOracleThin(`@//${sv}`, r)
@@ -663,7 +764,11 @@ export function parseConnectionString(raw) {
   else if (startsI(s, 'jdbc:sqlserver:')) out = parseMssqlJdbc(s.slice(15), r)
   else if (startsI(s, 'jdbc:jtds:sqlserver:')) out = parseJtds(s.slice(20), r)
   else if (startsI(s, 'jdbc:oracle:thin:')) out = parseOracleThin(s.slice(17), r)
-  // Tanınmayan şema (mysql://, jdbc:db2: …) — sunucu adı gibi okunup çöp doldurmasın
+  else if (startsI(s, 'jdbc:mysql:')) out = parseMysqlUrl(s.slice(11), r)
+  else if (startsI(s, 'jdbc:mariadb:')) out = parseMysqlUrl(s.slice(13), r)
+  else if (startsI(s, 'mysql://')) out = parseMysqlUrl(s.slice(6), r)
+  else if (startsI(s, 'mariadb://')) out = parseMysqlUrl(s.slice(8), r)
+  // Tanınmayan şema (mysqlx://, jdbc:db2: …) — sunucu adı gibi okunup çöp doldurmasın
   else if (startsI(s, 'jdbc:') || s.includes('://')) out = result({ error: 'UNRECOGNIZED' })
   else if (s.includes('=') && (s.includes(';') || /^[A-Za-z ]+=/.test(s))) out = parseKeyValue(s, r)
   else out = parseBare(s, r)
@@ -679,7 +784,7 @@ export function parseConnectionString(raw) {
 
 /** Alanın hangi türe ait olduğu — türü tutmayan alan uygulanmaz. */
 const FIELD_TYPE = {
-  ssl_mode: 'POSTGRESQL', mssql_instance: 'MSSQL', mssql_encrypt: 'MSSQL', mssql_trust_server_certificate: 'MSSQL',
+  ssl_mode: ['POSTGRESQL', 'MYSQL'], mssql_instance: 'MSSQL', mssql_encrypt: 'MSSQL', mssql_trust_server_certificate: 'MSSQL',
   oracle_mode: 'ORACLE', oracle_tcps: 'ORACLE', pg_target_server_type: 'POSTGRESQL', mssql_read_only_intent: 'MSSQL',
   mssql_multi_subnet_failover: 'MSSQL', extra_hosts: ['POSTGRESQL', 'ORACLE'],
 }
@@ -714,6 +819,8 @@ export function applyConnectionString(form, parsed) {
   for (const key of FILLABLE) {
     if (key === 'db_type' || key === 'oracle_tcps' || !(key in f)) continue
     if (!fieldFitsType(key, type)) continue
+    // TLS kipi türün kip listesinde olmalı (PostgreSQL `require` MySQL formuna, MySQL `trust` PostgreSQL formuna yazılmaz)
+    if (key === 'ssl_mode' && !sslModesOf(type).includes(f[key])) continue
     const v = key === 'port' ? String(f.port) : f[key]
     patch[key] = v
     filled.push(key)

@@ -8474,7 +8474,7 @@ class MonitoringControllerTest {
         @Test
         @DisplayName("D10: sql-fix veritabanı türü ZORUNLU — yoksa / tanınmazsa 400 alan db_type (PostgreSQL varsayılmaz)")
         void sqlFixRequiresDbType() throws Exception {
-            for (String body : new String[] {"{\"sql\":\"SELECT id FROM t\"}", "{\"sql\":\"SELECT id FROM t\",\"db_type\":\"mysql\"}"}) {
+            for (String body : new String[] {"{\"sql\":\"SELECT id FROM t\"}", "{\"sql\":\"SELECT id FROM t\",\"db_type\":\"db2\"}"}) {
                 mvc.perform(post("/api/monitoring/dbquery/sql-fix").session(dbqUser(1L)).contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                                 .content(body))
                         .andExpect(status().isBadRequest())

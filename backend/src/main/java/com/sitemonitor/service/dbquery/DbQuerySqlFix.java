@@ -14,7 +14,7 @@ import java.util.Set;
  *   <li>{@link #ADD_NOLOCK} (yalnız MSSQL): güvenlik denetiminin {@code SQL_MSSQL_NOLOCK_REQUIRED} dediği gerçek tablo
  *       başvurularının (takma adından sonra) arkasına {@code WITH (NOLOCK)} ekler. CTE adları ve türetilmiş tablolar
  *       dokunulmaz; başka ipucu taşıyan başvuruya dokunulmaz (neden {@link #R_OTHER_HINT}).</li>
- *   <li>{@link #ADD_ROW_LIMIT}: dış sorguda sınır yoksa PostgreSQL {@code LIMIT n}, Oracle {@code FETCH FIRST n ROWS ONLY}
+ *   <li>{@link #ADD_ROW_LIMIT}: dış sorguda sınır yoksa PostgreSQL / MySQL {@code LIMIT n}, Oracle {@code FETCH FIRST n ROWS ONLY}
  *       (sona), MSSQL {@code TOP (n)} (ana SELECT'in ardına) ekler.</li>
  * </ul>
  * Yalnız {@link SqlLexer} belirteçleriyle çalışır — yorum, metin sabiti, tırnaklı / köşeli parantezli ad içine HİÇ ekleme
@@ -280,7 +280,7 @@ public final class DbQuerySqlFix {
             if (mainSelect < 0 && "SELECT".equals(u)) mainSelect = i;
             if (SET_OPS.contains(u)) setOp = true;
             if ("FETCH".equals(u) || "OFFSET".equals(u)) limited = true;
-            if (type == DbType.POSTGRESQL && "LIMIT".equals(u)) limited = true;
+            if ((type == DbType.POSTGRESQL || type == DbType.MYSQL) && "LIMIT".equals(u)) limited = true;
             if (type == DbType.MSSQL && "TOP".equals(u)) limited = true;
             if (type == DbType.ORACLE && "ROWNUM".equals(u)) limited = true;
         }

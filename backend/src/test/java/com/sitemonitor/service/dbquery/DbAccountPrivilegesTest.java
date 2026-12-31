@@ -61,7 +61,8 @@ class DbAccountPrivilegesTest {
         assertThat(r.findings()).extracting(DbAccountPrivileges.Finding::code).containsExactly(DbAccountPrivileges.PUBLIC_SCHEMA_CREATE);
         assertThat(DbAccountPrivileges.storedWritable(DbAccountPrivileges.toJson(r, "2026-10-31T10:00:00"))).isFalse();
         assertThat(DbAccountPrivileges.CODES).contains(DbAccountPrivileges.PUBLIC_SCHEMA_CREATE);
-        assertThat(DbAccountPrivileges.INFO_CODES).containsExactly(DbAccountPrivileges.PUBLIC_SCHEMA_CREATE);
+        assertThat(DbAccountPrivileges.INFO_CODES).containsExactlyInAnyOrder(DbAccountPrivileges.PUBLIC_SCHEMA_CREATE,
+                DbAccountPrivileges.ROLE_GRANT);
     }
 
     @Test
