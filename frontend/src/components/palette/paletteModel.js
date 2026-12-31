@@ -6,7 +6,7 @@ import {
   Logs, UserCheck, Fingerprint, FilePenLine,
   Building2, HeartPulse, KeyRound, Database, MessageSquareWarning,
   LifeBuoy, Settings, LayoutGrid, ShieldCheck, Users, UserRound, Activity, CloudLightning, SignalHigh, ClipboardCheck, Presentation, FileWarning,
-  Radar, ListTodo, BellRing, Bookmark, BookOpen, AlarmClock, Atom,
+  Radar, ListTodo, BellRing, Bookmark, BookOpen, AlarmClock, Atom, CalendarHeart,
 } from 'lucide-react'
 import { personalKey } from '../../utils/personalStorage.js'
 
@@ -57,6 +57,7 @@ export const TAB_META = {
   channelreports:     { Icon: FileWarning,     section: 'nav.groupReports' },   // Kanal teknik hata raporları (2026-10-13)
   oncallroutines:     { Icon: ListTodo,        section: 'nav.groupReports' },   // Nöbet Rutinleri (2026-11-26)
   reminders:          { Icon: AlarmClock,      section: 'nav.groupReports' },   // Hatırlatmalar (2026-12-11)
+  yearreview:         { Icon: CalendarHeart,   section: 'nav.groupReports' },   // Yıl Özeti (2026-12-31)
   activity:           { Icon: Logs,        section: 'nav.groupLogs' },
   myactivity:         { Icon: UserCheck,   section: 'nav.groupLogs' },
   system:             { Icon: Fingerprint, section: 'nav.groupLogs' },

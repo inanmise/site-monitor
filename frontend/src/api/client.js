@@ -232,6 +232,49 @@ async function finishAlarmFeedExport(res) {
 }
 
 /**
+ * Yıl Özeti e-postasının `.eml` dosyası (2026-12-31, yalnız genel yönetici): sunucu tam e-postayı (gövde + gömülü
+ * logo) `message/rfc822` olarak verir; tarayıcı indirir. Sözleşme {@link downloadAlarmFeedExport} ile aynı: istek VE gövde
+ * tek son tarihle, 401 oturum yolu, JSON olmayan / ağ hatası çevrilmiş metinle, indirme başlamadıysa `DOWNLOAD_FAILED`.
+ */
+async function downloadYearReviewEml(year, lang, timeoutMs = EXPORT_FETCH_TIMEOUT_MS) {
+  const path = `/year-review/${encodeURIComponent(year)}/eml`
+  const qs = lang ? `?lang=${encodeURIComponent(lang)}` : ''
+  let res
+  try {
+    res = await timedFetch(`${BASE}${path}${qs}`, { credentials: 'include', headers: { 'X-Lang': uiLang() } }, timeoutMs)
+  } catch (e) {
+    return isAbortish(e) ? noResponsePayload('timeout') : networkFailurePayload()
+  }
+  try {
+    if (!res.ok) {
+      recordFailure(path, res.status)
+      if (res.status === 401) pingSessionPath()
+      const body = await errorBodyOf(res)
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return nonJsonErrorPayload(res.status, res)
+      const normalized = normalizeErrorBody(body, {
+        status: res.status, requestId: headerOf(res, 'X-Request-Id'), retryAfter: headerOf(res, 'Retry-After'), lang: uiLang(), exposeStatus: false,
+      })
+      normalized.success = false
+      normalized.status = res.status
+      return normalized
+    }
+    const blob = await res.blob()
+    const disp = headerOf(res, 'Content-Disposition') || ''
+    const star = /filename\*=UTF-8''([^;]+)/i.exec(disp)
+    const plain = /filename="?([^";]+)"?/.exec(disp)
+    let name = null
+    try { name = star ? decodeURIComponent(star[1]) : (plain ? plain[1] : null) } catch { name = plain ? plain[1] : null }
+    const fallback = lang === 'en' ? `site-monitor-year-in-review-${year}.eml` : `site-monitor-yil-ozeti-${year}.eml`
+    if (!downloadBlob(name || fallback, blob)) return { success: false, status: 0, code: 'DOWNLOAD_FAILED', error: null }
+    return { success: true, name: name || fallback }
+  } catch (e) {
+    return isAbortish(e) ? noResponsePayload('timeout') : networkFailurePayload()
+  } finally {
+    res.done()
+  }
+}
+
+/**
  * Sayfa Hızı kaynak listesinin TAM CSV'si (2026-11-14, madde 6): seçili ölçümün (son ölçüm ya da bir ihlal anı) bütün satırları,
  * süzgeçlerle — sunucu akıtır. Sözleşme {@link downloadAlarmFeedExport} ile aynı: 401 oturum yolu, JSON olmayan / ağ hatası
  * çevrilmiş metin, tarayıcı indirmeyi başlatamadıysa `DOWNLOAD_FAILED`.
@@ -2225,6 +2268,35 @@ export const api = {
     }
   })(),
 
+  /**
+   * Yıl Özeti (2026-12-31): yılın kullanım / izleme / süreç / ürün özeti. Sözleşme: sunucu `/api/year-review`.
+   * Hepsi `withStatus` (403 / 404 / 409 / 429 / 503 kodları `errorInfoOf(res)` ile). Okumalar `opts.signal` alır;
+   * özet ve yeniden hesap uzun sürebilir (`REPORT_TIMEOUT_MS`).
+   */
+  yearReview: (() => {
+    const base = '/year-review'
+    const one = (year) => `${base}/${encodeURIComponent(year)}`
+    const langQs = (lang) => (lang ? `lang=${encodeURIComponent(lang)}` : '')
+    const sig = (opts) => (opts?.signal ? { signal: opts.signal } : {})
+    return {
+      years: (opts = {}) => request(`${base}/years`, { withStatus: true, ...sig(opts) }),
+      get: (year, { fresh = false, lang } = {}, opts = {}) => {
+        const qs = [fresh ? 'fresh=1' : '', langQs(lang)].filter(Boolean).join('&')
+        return request(`${one(year)}${qs ? `?${qs}` : ''}`, { withStatus: true, timeoutMs: REPORT_TIMEOUT_MS, ...sig(opts) })
+      },
+      texts: (year, lang, opts = {}) => request(`${one(year)}/texts${lang ? `?${langQs(lang)}` : ''}`, { withStatus: true, ...sig(opts) }),
+      saveTexts: (year, lang, body) => request(`${one(year)}/texts${lang ? `?${langQs(lang)}` : ''}`, {
+        method: 'PUT', withStatus: true, body: JSON.stringify(body || {}),
+      }),
+      recompute: (year, lang) => request(`${one(year)}/recompute${lang ? `?${langQs(lang)}` : ''}`, {
+        method: 'POST', withStatus: true, timeoutMs: REPORT_TIMEOUT_MS,
+      }),
+      testMail: (year, lang) => request(`${one(year)}/test-mail${lang ? `?${langQs(lang)}` : ''}`, {
+        method: 'POST', withStatus: true, timeoutMs: REPORT_TIMEOUT_MS,
+      }),
+      downloadEml: (year, lang) => downloadYearReviewEml(year, lang),
+    }
+  })(),
   oncallRoutines: (() => {
     const base = '/oncall-routines'
     const team = (id) => `${base}/teams/${encodeURIComponent(id)}`

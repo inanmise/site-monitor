@@ -104,6 +104,7 @@ import CollapsibleSection from './components/ui/CollapsibleSection.jsx'
 import PageHeader from './components/ui/PageHeader.jsx'
 import { AlarmsPermissionProbe, MonitorPageBody, MonitorViewSwitch, useMonitorAlarmsView } from './components/monitoring/alarms/MonitorAlarms.jsx'
 import ChannelReportsScopeProbe from './components/ChannelReportsScopeProbe.jsx'
+import PermissionViewProbe from './components/PermissionViewProbe.jsx'
 import { isTvModeActive, onTvModeChange } from './utils/tvMode.js'
 import { TAB_META } from './components/palette/paletteModel.js'   // sekme başlığı ikonu = kenar çubuğundaki ikon
 // Markalı 404 + sayfa meta'sı (2026-10-08): sekme anahtarları tek kaynakta; bilinmeyen/kapalı sekmede panel
@@ -146,6 +147,7 @@ const TechErrorReportsPage = lazy(() => import('./components/techerror/TechError
 // Nöbet Rutinleri (2026-11-26): takımın nöbetçi kontrol listesi — tembel parça
 const OnCallRoutinesPage = lazy(() => import('./components/oncallroutine/OnCallRoutinesPage'))
 const RemindersPage = lazy(() => import('./components/reminders/RemindersPage'))
+const YearReviewPage = lazy(() => import('./components/yearreview/YearReviewPage'))
 // Kuantum Geçişi analiz sayfası (paket D, 2026-12-11)
 const PqcPage = lazy(() => import('./components/pqc/PqcPage'))
 // Görsel paneli (2026-10-18): raporun yalnız görsel yuvaları, ayrı pencerede (`te_view=images`) — kenar çubuksuz kabuk
@@ -927,10 +929,12 @@ export default function App() {
   // okunana dek en çok 5 sn BEKLER; görünmüyorsa ya da 5 sn'de okunamadıysa Pano'da kalınır. Kullanıcı bu arada kendisi
   // başka sekmeye geçtiyse (handleTabChange / Geri) karar hiç uygulanmaz.
   const [chReportsVisible, setChReportsVisible] = useState(null)
+  // Yıl Özeti açılış seçeneği Nav kuralıyla (rol ADMIN + `year_review.read` görüntüleme): null = izin okunmadı
+  const [yearReviewReadable, setYearReviewReadable] = useState(null)
   const landingIds = useMemo(
-    () => landingTabOptions({ systemRole, globalAdmin, weeklyReportsVisible, channelReportsVisible: chReportsVisible })
+    () => landingTabOptions({ systemRole, globalAdmin, weeklyReportsVisible, channelReportsVisible: chReportsVisible, yearReviewReadable })
       .map((o) => o.id).filter((id) => VALID_TABS.has(id)),
-    [systemRole, globalAdmin, weeklyReportsVisible, chReportsVisible])
+    [systemRole, globalAdmin, weeklyReportsVisible, chReportsVisible, yearReviewReadable])
   // Bekleme SINIRLI (inceleme bulgusu 6): izin anlık görüntüsü asılı kalırsa (istek ≤ 90 sn) karar o kadar bekleyip
   // kullanıcıyı geç taşıyordu. En çok LANDING_SCOPE_WAIT_MS (5 sn) beklenir; sonra görünürlük BİLİNMİYORSA açılış sekmesi
   // uygulanmaz, Pano'da kalınır. Zamanlayıcı aynı oturumun (landingRef nesnesi) kaydına yazar — yeni giriş yeni nesne açar.
@@ -1489,6 +1493,7 @@ export default function App() {
     setGroupFilter('all'); setTagFilter('all'); setStatsFilter(null); setPlatformFilter([]); setActivityFilter('all')
     // Önceki kullanıcının Kanal raporları görünürlüğü sonraki girişin açılış kararına taşınmasın (H paketi 2026-11-26)
     setChReportsVisible(null)
+    setYearReviewReadable(null)
   }
 
   /**
@@ -2230,6 +2235,7 @@ export default function App() {
   // Rolüne kapalı sekme (Ayarlar: ADMIN değil; SQL Playground: global admin değil) eskiden boş sayfaydı → "Erişim yok" paneli.
   const restrictedTab = (tab === 'settings' && systemRole !== 'ADMIN') || (tab === 'sqlplayground' && !globalAdmin)
     || (tab === 'executive' && !(systemRole === 'ADMIN' || systemRole === 'AUDIT'))
+    || (tab === 'yearreview' && systemRole !== 'ADMIN')
   usePageMeta(appMetaKey({
     authChecked, user, mustChangePwd, tab, validTabs: VALID_TABS, restricted: restrictedTab,
     accountInactive: accountInactiveNotice, maintenance: maintNotice, sessionExpired: sessionExpiredNotice,
@@ -2325,6 +2331,7 @@ export default function App() {
     <PermissionsProvider user={user}>
       <AlarmsPermissionProbe onChange={setDashAlarmsPerm} />
       <ChannelReportsScopeProbe onChange={setChReportsVisible} />
+      <PermissionViewProbe resource="year_review.read" onChange={setYearReviewReadable} />
     <UserDirectoryProvider>
     <TeamDirectoryProvider>
     <TourProvider ctx={tourCtx} tourState={tourState} onPersist={persistTour}>
@@ -2674,7 +2681,7 @@ export default function App() {
                     return res
                   }}
                   // Açılış sekmesi (öneri 23): yalnız açabildiği sekmeler (Pano varsayılan seçenek, listede yok)
-                  landingOptions={landingTabOptions({ systemRole, globalAdmin, weeklyReportsVisible, channelReportsVisible: chReportsVisible }).filter((o) => VALID_TABS.has(o.id))} />
+                  landingOptions={landingTabOptions({ systemRole, globalAdmin, weeklyReportsVisible, channelReportsVisible: chReportsVisible, yearReviewReadable }).filter((o) => VALID_TABS.has(o.id))} />
               </div>
             )}
 
@@ -2851,6 +2858,7 @@ export default function App() {
             {tab === 'executive' && (systemRole === 'ADMIN' || systemRole === 'AUDIT') && <ExecutiveSummaryPage globalAdmin={globalAdmin} />}
             {tab === 'channelreports' && <TechErrorReportsPage />}
             {tab === 'reminders' && <RemindersPage />}
+            {tab === 'yearreview' && systemRole === 'ADMIN' && <YearReviewPage globalAdmin={globalAdmin} />}
             {tab === 'quantum' && <PqcPage writeTeams={writeTeams} globalAdmin={globalAdmin}
             canPlanRow={(row) => canPlanCert({ team_id: row?.team_id, domain: row?.domain })} />}
             {tab === 'oncallroutines' && <OnCallRoutinesPage meName={displayNameOf(profile, user)} managerPanel={systemRole === 'ADMIN' || systemRole === 'AUDIT'} />}

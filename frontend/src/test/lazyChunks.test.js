@@ -459,4 +459,16 @@ describe('tembel parça kapısı — açılış paketi ve ekran ön-yükleme gra
     }
     expect(hasStatic('components/techerror/TemplateEditor.jsx', /templateEditorLazy(\.jsx)?$/)).toBe(true)
   })
+  it('Yıl Özeti (2026-12-31): sayfa yalnız App içinden import() ile; PDF / PNG modülü yalnız sayfadan import() ile, jspdf yalnız onun içinde', () => {
+    const pageUsers = FILES.filter(({ src }) => staticImports(src).some((s) => staticPathRe('yearreview/YearReviewPage').test(s))).map((x) => x.rel)
+    expect(pageUsers).toEqual([])
+    expect(hasDynamic('App.jsx', /(^|\/)yearreview\/YearReviewPage(\.jsx)?$/)).toBe(true)
+    const exportUsers = FILES.filter(({ src }) => staticImports(src).some((s) => /(^|\/)yearReviewExport(\.js)?$/.test(s))).map((x) => x.rel)
+    expect(exportUsers).toEqual([])
+    expect(hasDynamic('components/yearreview/YearReviewPage.jsx', /(^|\/)yearReviewExport\.js$/)).toBe(true)
+    const jspdfStatic = FILES.filter(({ rel: r }) => r.startsWith('components/yearreview/'))
+      .filter(({ src }) => staticImports(src).some((s) => /^jspdf/.test(s))).map((x) => x.rel)
+    expect(jspdfStatic).toEqual([])
+    expect(hasDynamic('components/yearreview/yearReviewExport.js', /^jspdf$/)).toBe(true)
+  })
 })

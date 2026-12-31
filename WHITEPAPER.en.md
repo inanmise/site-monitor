@@ -1897,6 +1897,23 @@ The view switch at the top of the page offers three views: **Overview** (the ana
 
 **Level changes.** The "Level changes" card under the overview lists the certificates whose quantum level got worse (for example Ready → Risk) or improved in the last 90 days: domain, team, old and new level, when it changed and who the notice went to ("e-mail sent to the team address", "no team address — e-mail sent to 3 members' personal addresses", "push to 4 people"). It has a kind filter (All / Got worse / Improved) and paging; pressing a domain opens the certificate window. These changes are not alarms, so they do not appear in Alert history; each change is also written to the Activity log as a "Quantum level got worse / improved" row. The quantum section on the certificate window's SSL tab shows the latest change in one line; "See history" opens this card filtered to that domain. A notice about a change for the worse, or about a recovery from Risk or Critical to Ready, goes to the team by e-mail and push; when the team has no team address and no default notification group, the e-mail goes to the personal addresses of the active members who get the team push (the weekly quantum summary follows the same rule). When no recipient is found, the card says "No recipient — not notified".
 
+### 14.44 Year in Review
+
+The Year in Review screen (`?tab=yearreview`, under Reports in the menu) tells on one page how a year went in Site Monitor and is prepared for the internal year-end announcement. People with the administrator role (global administrator and team-scoped administrator) see it; the figures cover the whole organisation. Other roles do not see the tab in the menu.
+
+| Item | Content |
+|---|---|
+| Year | Years with data are listed (first data on 16 May 2026). The current year is computed live and refreshed about every 10 minutes. A finished year is frozen automatically after 1 January and its figures no longer change; a global administrator can have it computed again with "Recompute" (written to the audit log) |
+| Usage and screens | People who signed in, sessions, first-time users, the busiest day, activity by weekday and hour, sign-in methods, usage per team and the users with the most sessions (user names masked, team shown). Screen usage is collected daily and kept for 90 days, so the 2026 screen figures cover only the last 90 days and the screen says so |
+| Monitoring, alarms, notifications | Active monitors, checks run and measured availability (planned maintenance excluded); alarms opened and closed, levels, median time to acknowledge and to resolve; e-mails, pushes and 24/7 notifications sent |
+| Certificates | Tracked and uploaded certificates, renewals (renewed before expiry / expired without renewal), TLS grades and quantum readiness |
+| Processes and thanks | Incident records, postmortems, completed actions, weekly and channel reports, on-call routines, reminders; a thank-you card for people who sent feedback and the teams that use Site Monitor, and an invitation for next year |
+| Product evolution | Releases of the year, new features, fixes and the highlights of the year |
+| Unreadable data | When a section's data cannot be read the section says "could not be read"; it never shows zero or green. Periods missing because of retention are named under the section |
+| Texts | A global administrator edits the intro, thanks, invitation and highlight texts per year in Turkish and English. Only changed fields are saved; when someone else saved meanwhile, the window says who and when and keeps what you typed |
+| Outputs | A PDF (A4) and a PNG poster are built in the browser and downloaded. A global administrator can download the announcement e-mail as an `.eml` file to open in Outlook, or send it to their own address with "Send a test to me"; the application does not send it in bulk |
+| Feedback | The button on the invitation card opens the "Report a problem" window; ideas for next year are sent from there |
+
 ---
 
 ## 15. Operational Procedures

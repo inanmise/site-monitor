@@ -158,6 +158,9 @@ public final class PermissionCatalog {
         // TEAM_ADMIN ve USER ikisi, AUDIT yalnız okur, ADMIN hepsi.
         r("reminders.read",   "reports", VIEW),
         r("reminders.manage", "reports", EDIT),
+        // Yıl Özeti (2026-12-31): kurum geneli yıllık özet sayfası. Varsayılan YALNIZ ADMIN (genel ve takım kapsamlı
+        // yönetici); AUDIT, TEAM_ADMIN ve USER görmez. Metin düzenleme ve yeniden hesaplama ayrıca genel yönetici ister.
+        r("year_review.read", "reports", VIEW),
 
         // ── Olay & Hata Geçmişi (SRE incident ledger) — kendi grubu (reports'tan ayrı) ──
         r("incidents.view",   "incidents", VIEW),
@@ -404,6 +407,9 @@ public final class PermissionCatalog {
      */
     public static final Set<String> AUDIT_WRITE_GRANTS = Set.of("noc_calls.write");
 
+    /** AUDIT'in otomatik OKUMA kuralından çıkarılan kaynaklar (Yıl Özeti yalnız yöneticilere). */
+    public static final Set<String> AUDIT_EXCLUDED_READS = Set.of("year_review.read");
+
     /**
      * 7/24 İZLEME EKİBİ TAKIMI üyeliğinden (rol DEĞİŞMEDEN) gelen dinamik izinler — {@code "kaynak:eylem"} (2026-10-04,
      * kullanıcı isteği). {@code PermissionService.allows(HttpSession, …)} oturum 7/24 operatörüyken
@@ -438,7 +444,8 @@ public final class PermissionCatalog {
         // System-wide read-only auditor. Sistem ayarları (SMTP/LDAP/secret/DB) AUDIT'e
         // otomatik AÇILMAZ — kimlik bilgisi/altyapı sırrı sızmasın (yalnız ADMIN veya grant).
         for (Resource r : ALL) {
-            boolean isRead = r.actions.contains(VIEW) && !"settings".equals(r.group);
+            boolean isRead = r.actions.contains(VIEW) && !"settings".equals(r.group)
+                    && !AUDIT_EXCLUDED_READS.contains(r.key);
             putAll(map, r, isRead || AUDIT_WRITE_GRANTS.contains(r.key));
         }
         for (Resource r : INTERNAL) putAll(map, r, false);

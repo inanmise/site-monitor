@@ -1158,6 +1158,13 @@ final class EmailSamples {
             add("report-executive-review", "report", com.sitemonitor.service.mail.ExecutiveSummaryReviewMail.subject(full),
                     r.html(), r.text(), "ok");
         }
+        // Yıl Özeti (2026-12-31): sahte veriyle TR + EN; kişi listesi postada yer almaz.
+        for (String lang : java.util.List.of("tr", "en")) {
+            var data = com.sitemonitor.service.yearreview.YearReviewSamples.payload(2026, false, lang);
+            com.sitemonitor.service.mail.MailDoc.Mail m = com.sitemonitor.service.mail.YearReviewMail.build(data, lang, BASE);
+            add("report-year-review-" + lang, "report", com.sitemonitor.service.mail.YearReviewMail.subject(2026, lang),
+                    m.html(), m.text(), "ok");
+        }
         // R2 (2026-12-10): haftalık erişilebilirlik postasının "İzlemeler" bölümü (ayar açıkken) ve envanteri olmayan takım.
         {
             var c = WeeklyAvailabilitySamples.typical();

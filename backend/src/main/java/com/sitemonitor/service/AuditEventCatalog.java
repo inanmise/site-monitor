@@ -307,6 +307,10 @@ public final class AuditEventCatalog {
             "REMINDER_LIST_DELETE",   // hatırlatmalar (2026-12-11)
             "REMINDER_IMAGE_ADD",   // hatırlatmalar (2026-12-11)
             "REMINDER_IMAGE_DELETE",   // hatırlatmalar (2026-12-11)
+            "YEAR_REVIEW_TEXT_SAVE",   // yıl özeti metinleri (2026-12-31)
+            "YEAR_REVIEW_RECOMPUTE",   // yıl özeti yeniden hesaplandı (2026-12-31)
+            "YEAR_REVIEW_EML_EXPORT",   // yıl özeti e-postası .eml indirildi (2026-12-31)
+            "YEAR_REVIEW_TEST_MAIL",   // yıl özeti kendine test postası (2026-12-31)
             "TEAM_ACCESS_GRANT_CREATE",   // takım erişim paylaşımı eklendi (2026-10-12)
             "TEAM_ACCESS_GRANT_DELETE",   // takım erişim paylaşımı kaldırıldı (2026-10-12)
             "TEAM_ACCESS_GRANT_UPDATE",   // takım erişim paylaşımı değişti (2026-10-12)
@@ -538,6 +542,7 @@ public final class AuditEventCatalog {
         if (t.startsWith("NOC_CALL_LIST")) return TEAM;
         if (t.startsWith("PQC_")) return CERTIFICATE;               // kuantum geçişi toplu tarama / tedarikçi listesi (2026-12-11)
         if (t.startsWith("REMINDER_")) return REPORT;               // hatırlatmalar (2026-12-11)
+        if (t.startsWith("YEAR_REVIEW_")) return REPORT;            // yıl özeti (2026-12-31) — _EXPORT kuralından ÖNCE
         if (t.startsWith("ONCALL_ROUTINE_")) return REPORT;         // nöbet rutinleri (2026-11-26) — ONCALL_'dan ÖNCE
         if (t.startsWith("ONCALL_")) return TEAM;                   // nöbet çizelgesi (2026-10-11) — takım düzeni
         // Alarm iletimi (2026-11-05) — erişim paylaşımı (TEAM_ACCESS_GRANT_*) ile aynı kova; ALERT_ (olay) kuralından ÖNCE
