@@ -43,6 +43,8 @@ public class HeartbeatMonitor implements MonitorAlertPrefs, MonitorSchedule, Noc
     public static final int DEFAULT_GRACE_SECONDS = 300, MIN_GRACE_SECONDS = 30, MAX_GRACE_SECONDS = 86_400;
     /** Azami çalışma süresi sınırları (sn); null = kapalı. */
     public static final int MIN_RUNTIME_SECONDS = 60, MAX_RUNTIME_SECONDS = 86_400;
+    /** "Çok kısa bitti" eşiği sınırları (sn, 2026-12-25); null = kapalı (varsayılan). */
+    public static final int MIN_SHORT_RUN_SECONDS = 1, MAX_SHORT_RUN_SECONDS = 86_400;
     /** Beklenen sinyal aralığının sınırları (sn) — INTERVAL kipi. */
     public static final int MIN_INTERVAL_SECONDS = 60, MAX_INTERVAL_SECONDS = 7 * 24 * 3600;
     public static final int DEFAULT_INTERVAL_SECONDS = 3600;
@@ -108,6 +110,14 @@ public class HeartbeatMonitor implements MonitorAlertPrefs, MonitorSchedule, Noc
     /** Başlangıç sinyalinden sonra en uzun çalışma süresi (sn, 60 – 86 400); null = kapalı. */
     @Column(name = "max_runtime_seconds")
     private Integer maxRuntimeSeconds;
+
+    /**
+     * En kısa çalışma süresi (sn, 1 – 86 400; 2026-12-25); null = kapalı (varsayılan). Yalnız süre BİLİNDİĞİNDE (eşleşen
+     * START) uygulanır: bundan kısa süren başarı FAIL (gerekçe {@code SHORT_RUN}) olarak kaydedilir. START'sız başarı
+     * normal başarıdır. Azami süreyle birlikte verildiğinde ondan küçük olmalıdır.
+     */
+    @Column(name = "min_runtime_seconds")
+    private Integer minRuntimeSeconds;
 
     /** İzinli kaynak IP / CIDR listesi JSON (≤ 20); null / boş = her kaynak. */
     @Column(name = "allowed_sources_json", columnDefinition = "TEXT")

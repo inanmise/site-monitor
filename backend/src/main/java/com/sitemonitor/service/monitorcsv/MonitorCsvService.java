@@ -853,6 +853,21 @@ public class MonitorCsvService {
                     "The maximum run time must be " + HeartbeatMonitor.MIN_RUNTIME_SECONDS + "–" + HeartbeatMonitor.MAX_RUNTIME_SECONDS
                             + " seconds (leave the cell empty for no limit).");
         }
+        // H1 D2: "çok kısa sürdü" alt sınırı (boş = kapalı); ikisi de dosyadaysa en kısa < en uzun (kayıtlı değer güncelleme ucunda)
+        if (values.get("min_runtime_seconds") instanceof Integer mr
+                && (mr < HeartbeatMonitor.MIN_SHORT_RUN_SECONDS || mr > HeartbeatMonitor.MAX_SHORT_RUN_SECONDS)) {
+            rb.errField = "min_runtime_seconds";
+            return Msg.t("En kısa çalışma süresi " + HeartbeatMonitor.MIN_SHORT_RUN_SECONDS + "–" + HeartbeatMonitor.MAX_SHORT_RUN_SECONDS
+                            + " saniye olmalı (denetim istemiyorsanız hücreyi boş bırakın).",
+                    "The minimum run time must be " + HeartbeatMonitor.MIN_SHORT_RUN_SECONDS + "–" + HeartbeatMonitor.MAX_SHORT_RUN_SECONDS
+                            + " seconds (leave the cell empty to turn the check off).");
+        }
+        if (values.get("min_runtime_seconds") instanceof Integer mr2 && values.get("max_runtime_seconds") instanceof Integer xr
+                && mr2 >= xr) {
+            rb.errField = "min_runtime_seconds";
+            return Msg.t("En kısa çalışma süresi en uzun çalışma süresinden küçük olmalı.",
+                    "The minimum run time must be shorter than the maximum run time.");
+        }
         if (values.containsKey("allowed_sources")) {
             Object v = values.get("allowed_sources");
             if (!(v instanceof List<?> list)) {

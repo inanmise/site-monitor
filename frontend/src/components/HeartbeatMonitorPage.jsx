@@ -18,7 +18,7 @@ import NotifyChannels from './ui/NotifyChannels.jsx'
 import ScheduleEditor from './dbquery/ScheduleEditor.jsx'
 import { durationText as schedDurationText, intervalProblem, windowProblems } from './dbquery/scheduleModel.js'
 import { DEFAULT_SCHEDULE, SCHEDULE_KEYS, changedFieldGroups, durationText, scheduleFromRow, serverFieldErrors } from './dbquery/dbqueryPageModel.js'
-import { HeartPulse, Trash2, LayoutDashboard, CheckCircle2, TriangleAlert, Siren, BellDot, PauseCircle, Copy, KeyRound, Info } from 'lucide-react'
+import { HeartPulse, Trash2, LayoutDashboard, CheckCircle2, TriangleAlert, Siren, BellDot, PauseCircle, Copy, KeyRound, Info, Zap, FileUp } from 'lucide-react'
 import { duplicateName } from '../utils/duplicateName.js'
 import { usePagination } from '../hooks/usePagination.js'
 import { useUrlQuerySync, readUrlParam, readUrlInt, readSearchParam } from '../hooks/useUrlQuerySync.js'
@@ -60,7 +60,7 @@ import { MON_ACT, MON_ACT_TONE } from './ui/CheckRunning.jsx'
 import { relativeTime } from './admin/audit/auditFormat.js'
 import { cn } from '@/lib/utils'
 import { useCardHandlers } from '../hooks/useCardHandlers.js'
-import HeartbeatMonitorCard, { ProblemNote, ScheduleLine } from './heartbeat/HeartbeatMonitorCard.jsx'
+import HeartbeatMonitorCard, { ProblemNote, RejectedNote, ScheduleLine } from './heartbeat/HeartbeatMonitorCard.jsx'
 import HeartbeatKeyRevealDialog from './heartbeat/HeartbeatKeyRevealDialog.jsx'
 import HeartbeatRotateKeyDialog from './heartbeat/HeartbeatRotateKeyDialog.jsx'
 import HeartbeatConnectionTab from './heartbeat/HeartbeatConnectionTab.jsx'
@@ -70,12 +70,16 @@ import {
 } from './heartbeat/HeartbeatFormSections.jsx'
 import {
   DEFAULT_INTERVAL, GRACE_DEFAULT, MIN_INTERVAL, NAME_MAX, STATES, extractKeyResponse, formFieldOf, graceProblem, hasDuration,
-  isGracePreset, normalizeRow, normalizeRows, parseSources, signalLabelKey, sourcesToCsv, stateLabelKey, stateOf, statusKey,
+  isGracePreset, normalizeRow, normalizeRows, parseSources, signalLabelKey, signalReasonKey, sourcesToCsv,
+  stateLabelKey, stateOf, statusKey,
 } from './heartbeat/heartbeatModel.js'
 import HeartbeatGuideButton from './heartbeat/HeartbeatGuideButton.jsx'
 const ResponseTimeChart = lazy(() => import('./ResponseTimeChart.jsx'))
 const MonitorNotes = lazy(() => import('./MonitorNotes.jsx'))
 const ChangeHistoryTab = lazy(() => import('./history/ChangeHistoryTab.jsx'))
+// H1 (2026-12-25): hızlı kurulum sihirbazı + crontab içe aktarımı — yalnız açılınca yüklenir
+const HeartbeatQuickSetup = lazy(() => import('./heartbeat/quick/HeartbeatQuickSetup.jsx'))
+const CrontabImportDialog = lazy(() => import('./heartbeat/quick/CrontabImportDialog.jsx'))
 
 /**
  * NABIZ İZLEME sayfası (12. izleme türü, 2026-11-26) — PASİF tür: zamanlanmış işler (cron, Windows görev zamanlayıcısı,
@@ -107,7 +111,7 @@ const HB_GROUPS = Object.freeze([
   ['nocNotify', 'nocGroupIds'],
   ['notifyEmail', 'notifyWebhook', 'alertLevel', 'notificationGroupId'],
   [...SCHEDULE_KEYS],
-  ['grace_seconds', 'max_runtime_seconds'],
+  ['grace_seconds', 'max_runtime_seconds', 'min_runtime_seconds'],
 ])
 
 const SCHEDULE_ERROR_KEYS = ['schedule', 'schedule_mode', 'interval_seconds', 'cron_expression', 'windows', 'blackouts', 'skip_dates']
@@ -119,6 +123,7 @@ const emptyForm = {
   schedule: { ...DEFAULT_SCHEDULE, interval_seconds: DEFAULT_INTERVAL },
   graceSeconds: GRACE_DEFAULT, graceCustom: false,
   runtimeEnabled: false, runtimeMinutes: '',
+  minRuntimeEnabled: false, minRuntimeSeconds: '',
   allowedSources: '',
 }
 
@@ -129,6 +134,8 @@ function formFrom(m) {
   const grace = Number(m?.grace_seconds)
   const graceSeconds = Number.isFinite(grace) && grace > 0 ? grace : GRACE_DEFAULT
   const runtime = Number(m?.max_runtime_seconds)
+  const minRun = Number(m?.min_runtime_seconds)
+  const minOn = m?.min_runtime_seconds != null && Number.isFinite(minRun) && minRun > 0
   return {
     name: m.name || '', groupName: m.group_name || '', tags: m.tags || '',
     notificationGroupId: m.notification_group_id != null ? String(m.notification_group_id) : '', nocNotify: !!m.noc_notify, nocGroupIds: nocIdsFrom(m.noc_group_ids),
@@ -140,6 +147,7 @@ function formFrom(m) {
     graceSeconds, graceCustom: !isGracePreset(graceSeconds),
     runtimeEnabled: Number.isFinite(runtime) && runtime > 0,
     runtimeMinutes: secondsToMinutes(runtime),
+    minRuntimeEnabled: minOn, minRuntimeSeconds: minOn ? minRun : '',
     allowedSources: sourcesToCsv(m.allowed_sources),
   }
 }
@@ -158,6 +166,9 @@ function payloadFromForm(form) {
     ...form.schedule,
     grace_seconds: form.graceSeconds === '' || form.graceSeconds == null ? null : Number(form.graceSeconds),
     max_runtime_seconds: form.runtimeEnabled ? minutesToSeconds(form.runtimeMinutes) : null,
+    // "Çok kısa bitti" (varsayılan kapalı = null): kapalıyken null gider — düzenlemede kümesi değişmedikçe hiç gönderilmez
+    min_runtime_seconds: form.minRuntimeEnabled && form.minRuntimeSeconds !== '' && form.minRuntimeSeconds != null
+      ? Number(form.minRuntimeSeconds) : null,
     allowed_sources: parseSources(form.allowedSources),
   }
 }
@@ -226,6 +237,8 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
   const [dupSource, setDupSource] = useState(null)
   const [form, setForm] = useState(emptyForm)
   const initialBodyRef = useRef(null)   // açılıştaki gövde — "kaydedilmemiş değişiklik" onayı
+  const [quickOpen, setQuickOpen] = useState(false)       // H1: "Hızlı kur" sihirbazı
+  const [crontabOpen, setCrontabOpen] = useState(false)   // H1: crontab'dan içe aktarım
   const selectedTeamLabel = canPickTeam
     ? (pickTeams.find(tm => String(tm.id) === String(form.teamId))?.name || t('app.noTeam'))
     : (defaultTeamName || t('app.noTeam'))
@@ -348,6 +361,18 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
     setDupSource(null)
     const f = newForm()
     setForm(f); initialBodyRef.current = JSON.stringify(payloadFromForm(f))
+    setChangeNote('')
+    setModal('new')
+  }
+  /**
+   * Sihirbazın "Gelişmiş görünüm"ü: uzun form sihirbazın değerleriyle açılır (hiçbir şey kaybolmaz). Kirli karşılaştırması
+   * boş yeni formla yapılır — kapatırken sihirbazda girilenler için de onay sorulur.
+   */
+  function openNewWith(longForm) {
+    setQuickOpen(false)
+    setDupSource(null)
+    setForm({ ...newForm(), ...(longForm || {}) })
+    initialBodyRef.current = JSON.stringify(payloadFromForm(newForm()))
     setChangeNote('')
     setModal('new')
   }
@@ -495,6 +520,15 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
   const teamSelectOptions = useMemo(() => [...(isAdmin ? [{ value: '', label: t('ping.noTeam') }] : []),
     ...pickTeams.map(tm => ({ value: String(tm.id), label: tm.name }))], [isAdmin, pickTeams, t])
   const teamNameById = useMemo(() => Object.fromEntries(teams.map(tm => [tm.id, tm.name])), [teams])
+  // H1 sihirbaz / crontab: yalnız KENDİ kapsamla yazılan takımlar (paylaşımla yazılan takımda nabız izlemesi oluşturulamaz —
+  // sunucu 403; anahtar takımın kendisine aittir) ve mevcut adlar (ad benzersizliği istemcide de denetlenir).
+  const quickTeamOptions = useMemo(
+    () => pickTeams.filter(tm => !tm.grant).map(tm => ({ value: String(tm.id), label: tm.name })), [pickTeams])
+  const existingNames = useMemo(() => rawMonitors.map(m => m?.name).filter(Boolean), [rawMonitors])
+  const csvExtraItems = useMemo(() => (canWrite ? [{
+    key: 'crontab', slot: 'hbm-crontab-import', icon: FileUp, label: t('hbm.ct.menu'), hint: t('hbm.ct.menuHint'),
+    onSelect: () => setCrontabOpen(true),
+  }] : undefined), [canWrite, t])
   const groupNames = useMemo(
     () => [...new Set(monitors.map(m => m.group_name).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [monitors])
   const hasGroupOptions = groupNames.length > 0
@@ -692,7 +726,13 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
       <MonitorPageHeader showActions={!alarmsView.active} type="heartbeat" title={t('hbm.page.title')} subtitle={t('hbm.page.subtitle')}
         count={loading ? null : monitors.length} down={counts.problem}
         refreshEvery={REFRESH_INTERVAL} refreshResetKey={loadNonce} onRefresh={loadAndSync} refreshing={loading} csv
-        canWrite={canWrite} onNew={openNew} newLabel={t('hbm.page.add')}>
+        canWrite={canWrite} onNew={openNew} newLabel={t('hbm.page.add')} csvExtraItems={csvExtraItems}
+        extraActions={canWrite ? (
+          <Button type="button" variant="outline" className="h-10 sm:h-9 sm:pointer-coarse:h-10" data-slot="hbm-quick-open"
+            onClick={() => setQuickOpen(true)}>
+            <Zap aria-hidden="true" />{t('hbm.qs.open')}
+          </Button>
+        ) : null}>
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <MonitorViewSwitch view={alarmsView} />
           <HeartbeatGuideButton slot="hbm-guide-open" />
@@ -732,7 +772,14 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
       ) : monitors.length === 0 ? (
         <MonitorEmptyState type="heartbeat" canWrite={canWrite} onNew={openNew} onImported={loadAndSync} title={canWrite ? t('hbm.page.emptyAdmin') : t('hbm.page.empty')}
           description={canWrite ? t('hbm.page.emptyHintAdmin') : t('hbm.page.emptyHint')}
-          extraActions={<HeartbeatGuideButton slot="hbm-empty-guide" className="pointer-coarse:h-10" />} />
+          extraActions={<>
+            {canWrite && (
+              <Button type="button" className="pointer-coarse:h-10" data-slot="hbm-empty-quick" onClick={() => setQuickOpen(true)}>
+                <Zap aria-hidden="true" />{t('hbm.qs.open')}
+              </Button>
+            )}
+            <HeartbeatGuideButton slot="hbm-empty-guide" className="pointer-coarse:h-10" />
+          </>} />
       ) : (
         <>
         <BulkActionBar selected={bulkSel} items={pager.pageItems.filter(canManageRow)} teams={teams} canDelete={canDeleteRow} nocType="HEARTBEAT"
@@ -773,6 +820,7 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
             </MonitorModalActions>
           }>
           <ProblemNote monitor={selected} canCreateKey={canRotateRow(selected)} onCreateKey={openRotate} />
+          <RejectedNote monitor={selected} onOpen={() => setDetailTab('connection')} />
           <DetailDivider className="mt-3" />
           <DetailSummary items={[
             { key: 'state', value: t(stateLabelKey(selected)), label: t('hbm.detail.state') },
@@ -796,6 +844,8 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
                 onCounts={(c) => setSummary({ total: c.total, fail: c.fail })}
                 renderRow={(c) => {
                   const code = c.exit_code != null && c.exit_code !== '' ? t('hbm.exitCode', c.exit_code) : null
+                  // Sistemce yeniden yorumlanan sinyal (örn. "çok kısa bitti" → başarısız): gerekçe dilde, ham kod asla
+                  const reasonKey = signalReasonKey(c.reason)
                   const detail = [code, c.message, c.run_id ? `#${c.run_id}` : null].filter(Boolean).join(' · ')
                   return (<>
                     <span className="upt-rt-time">{formatDateSec(c.received_at)}</span>
@@ -803,7 +853,10 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
                       {t(signalLabelKey(c.signal))}{c.late === true && c.signal === 'SUCCESS' ? ` · ${t('hbm.signalLate')}` : ''}
                     </span>
                     <span className="upt-rt-ms">{hasDuration(c.duration_ms) ? durationText(c.duration_ms, t) : '—'}</span>
-                    <span data-slot="hbm-history-detail" className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{detail || '—'}</span>
+                    <span data-slot="hbm-history-detail" className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                      {reasonKey && <span data-slot="hbm-history-reason" data-reason={c.reason} className="font-medium text-destructive">{t(reasonKey)}{detail ? ' · ' : ''}</span>}
+                      {detail || (reasonKey ? '' : '—')}
+                    </span>
                   </>)
                 }} />
             </TabsContent>
@@ -837,6 +890,21 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
       {!selected && formModal}
       {!selected && keyDialogs}
       </MonitorPageBody>
+      {quickOpen && (
+        <Suspense fallback={null}>
+          <HeartbeatQuickSetup open onClose={() => setQuickOpen(false)} initialForm={newForm()} toPayload={payloadFromForm}
+            teamOptions={quickTeamOptions} canPickTeam={canPickTeam} fixedTeamName={defaultTeamName} existingNames={existingNames}
+            onCreated={() => { loadAndSync() }} onAdvanced={openNewWith}
+            onOpenMonitor={(row) => { setQuickOpen(false); openDetail(freshestRow(row, monitors)) }} />
+        </Suspense>
+      )}
+      {crontabOpen && (
+        <Suspense fallback={null}>
+          <CrontabImportDialog open onClose={() => setCrontabOpen(false)} initialForm={newForm()} toPayload={payloadFromForm}
+            teamOptions={quickTeamOptions} canPickTeam={canPickTeam} fixedTeamName={defaultTeamName} existingNames={existingNames}
+            onCreated={() => { loadAndSync() }} />
+        </Suspense>
+      )}
     </div>
   )
 }

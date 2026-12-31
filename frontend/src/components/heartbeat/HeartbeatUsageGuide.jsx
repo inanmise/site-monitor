@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 import HeartbeatExamples, { CodeBlock } from './HeartbeatExamples.jsx'
 import HeartbeatSendMethods from './HeartbeatSendMethods.jsx'
 import {
-  BODY_MAX_KB, EXIT_CODE_HEADER, GUIDE_RESPONSES, KEY_ENV, KEY_HEADER, PLACEHOLDER_URL, RESPONSE_FIELDS, RUN_ID_HEADER, RUN_ID_MAX,
+  BODY_MAX_KB, EXIT_CODE_HEADER, GUIDE_RESPONSES, KEY_ENV, KEY_HEADER, PLACEHOLDER_URL, RESPONSE_FIELDS, RESPONSE_OPTIONAL_FIELDS, optionalFieldText, RUN_ID_HEADER, RUN_ID_MAX,
   firstSignalTest, guideResponseKey,
 } from './heartbeatExamplesModel.js'
 import { absolutePingUrl } from './heartbeatModel.js'
@@ -43,10 +43,13 @@ function Item({ term, children }) {
  * <p>İstek / yanıt başvurusu sunucuyla birebir (`HeartbeatPingController`, `HeartbeatIngestService`; kapı
  * `heartbeatExamples.test.js` Java kaynağını okur). Tembel parça: yalnız açılınca indirilir.
  *
+ * `openSection` (H1, 2026-12-25): yalnız o bölüm açık başlar (ilk sinyal bekleyicisinin "sorun giderme" bağlantısı);
+ * verilmezse bugünkü açık bölümler.
+ *
  * Test kancaları: `hbm-guide` (+ `data-mode` monitor|page), bölüm `hbm-guide-sec` (+ `data-section`), adres `hbm-guide-url`,
  * yanıt satırı `hbm-guide-resp` (+ `data-code`, `data-status`), ilk deneme `hbm-guide-test-code`, kapat `hbm-guide-close`.
  */
-export default function HeartbeatUsageGuide({ open = true, onClose, monitor = null }) {
+export default function HeartbeatUsageGuide({ open = true, onClose, monitor = null, openSection = null }) {
   const t = useT()
   if (!open) return null
   const url = absolutePingUrl(monitor?.ping_url).url
@@ -74,7 +77,7 @@ export default function HeartbeatUsageGuide({ open = true, onClose, monitor = nu
           <p data-slot="hbm-guide-placeholder" className={MUTED}>{t('hbm.guide.placeholderNote')}</p>
         )}
 
-        <Accordion type="multiple" defaultValue={OPEN_BY_DEFAULT} className="min-w-0">
+        <Accordion type="multiple" defaultValue={GUIDE_SECTIONS.includes(openSection) ? [openSection] : OPEN_BY_DEFAULT} className="min-w-0">
           {sec('steps', t('hbm.guide.sec.steps'), (
             <ol className="m-0 flex list-decimal flex-col gap-2 ps-5 text-sm">
               <li className="[overflow-wrap:anywhere]">{t('hbm.guide.step1')}</li>
@@ -117,6 +120,7 @@ export default function HeartbeatUsageGuide({ open = true, onClose, monitor = nu
               <p className={MUTED}>
                 {t('hbm.guide.resp.okFields')}{' '}
                 {RESPONSE_FIELDS.map((f, i) => <span key={f}>{i > 0 && ', '}<code className={CODE}>{f}</code></span>)}
+                {RESPONSE_OPTIONAL_FIELDS.map((f) => <span key={f}>, <code className={CODE}>{f}</code> {t(optionalFieldText(f))}</span>)}
               </p>
               <ul className={LIST}>
                 {GUIDE_RESPONSES.map((row) => (

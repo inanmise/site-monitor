@@ -4,7 +4,10 @@ import {
   STATES, SIGNALS, OUTCOMES, PROBLEMS, ERROR_CODES, REASON_CODES, GRACE_MIN, GRACE_MAX, GRACE_DEFAULT, RUNTIME_MIN, RUNTIME_MAX,
   MAX_SOURCES, NAME_MAX, PURPOSE_MAX, OVERLAP_OPTIONS, MIN_INTERVAL, DEFAULT_INTERVAL, KEY_HEADER,
   stateLabelKey, signalLabelKey, outcomeLabelKey, errorTextKey,
+  REJECTION_REASONS, SIGNAL_REASONS, MIN_RUNTIME_MIN, MIN_RUNTIME_MAX, rejectionReasonKey, rejectionFixKey, signalReasonKey,
 } from '../components/heartbeat/heartbeatModel.js'
+import { QS_STEPS, QS_PRESETS } from '../components/heartbeat/quick/quickSetupModel.js'
+import { SKIP_REASONS, WARN_CODES, RUN_STATUSES } from '../components/heartbeat/quick/crontabImportModel.js'
 import { TR } from '../i18n/tr.js'
 import { EN } from '../i18n/en.js'
 
@@ -100,5 +103,45 @@ describe('nabız — her kodun TR + EN metni var (ham kod gösterilmez)', () => 
     expect(outcomeLabelKey('skipped')).toBe('hbm.outcomeUnknown')
     expect(outcomeLabelKey('failed')).toBe('hbm.outcome.jobFail')
     expect(errorTextKey('NOPE')).toBeNull()
+  })
+})
+
+/* ── H1 (2026-12-25): reddedilen istekler, "çok kısa bitti", hızlı kurulum ve crontab içe aktarma ── */
+describe('nabız H1 — sunucu sözleşmesi ve metinler', () => {
+  const recorder = readJavaMain('service/heartbeat/HeartbeatRejectionRecorder.java')
+  const event = readJavaMain('model/HeartbeatEvent.java')
+  const both = (key) => {
+    expect(TR[key], `TR ${key}`).toBeTruthy()
+    expect(EN[key], `EN ${key}`).toBeTruthy()
+  }
+
+  it('reddedilen istek gerekçeleri HeartbeatRejectionRecorder.REASONS ile AYNI (aynı sıra)', () => {
+    // REASONS sabit ADLARIYLA yazılır (`List.of(REASON_KEY_MISSING, …)`): önce her adın değeri çözülür.
+    const consts = Object.fromEntries([...recorder.matchAll(/\b(REASON_[A-Z_]+)\s*=\s*"([A-Z_]+)"/g)].map((m) => [m[1], m[2]]))
+    const names = /REASONS\s*=\s*List\.of\(([^)]*)\)/.exec(recorder)[1].split(',').map((x) => x.trim()).filter(Boolean)
+    expect(names.length).toBeGreaterThan(0)
+    expect([...REJECTION_REASONS]).toEqual(names.map((n) => consts[n]))
+    expect(intOf(recorder, 'KEEP')).toBe(20)
+  })
+
+  it('sinyal gerekçeleri ve "çok kısa bitti" sınırları sunucuyla aynı', () => {
+    const java = [...event.matchAll(/\bREASON_[A-Z_]+\s*=\s*"([A-Z_]+)"/g)].map((m) => m[1])
+    expect([...SIGNAL_REASONS].sort()).toEqual([...new Set(java)].sort())
+    expect(MIN_RUNTIME_MIN).toBe(intOf(model, 'MIN_SHORT_RUN_SECONDS'))
+    expect(MIN_RUNTIME_MAX).toBe(intOf(model, 'MAX_SHORT_RUN_SECONDS'))
+  })
+
+  it('her gerekçe ve dinamik anahtar ailesinin TR + EN metni var', () => {
+    for (const r of REJECTION_REASONS) { both(rejectionReasonKey(r)); both(rejectionFixKey(r)) }
+    both(rejectionReasonKey('BOGUS')); both(rejectionFixKey('BOGUS'))
+    expect(rejectionReasonKey('BOGUS')).toBe('hbm.rej.reason.other')
+    for (const r of SIGNAL_REASONS) both(signalReasonKey(r))
+    expect(signalReasonKey('BOGUS')).toBeNull()
+    for (const s of QS_STEPS) { both(`hbm.qs.step.${s}`); both(`hbm.qs.stepHint.${s}`) }
+    for (const p of QS_PRESETS) { both(`hbm.qs.preset.${p}`); both(`hbm.qs.presetHint.${p}`) }
+    for (const r of SKIP_REASONS) both(`hbm.ct.skip.${r}`)
+    for (const w of WARN_CODES) both(`hbm.ct.warn.${w}`)
+    for (const s of RUN_STATUSES) both(`hbm.ct.status.${s}`)
+    for (const c of ['TOO_LARGE', 'TOO_MANY_LINES', 'EMPTY', 'NONE', 'READ']) both(`hbm.ct.input.${c}`)
   })
 })

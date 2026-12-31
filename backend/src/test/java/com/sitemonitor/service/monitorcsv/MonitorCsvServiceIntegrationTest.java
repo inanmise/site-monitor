@@ -284,6 +284,7 @@ class MonitorCsvServiceIntegrationTest {
                 b.put("skip_holidays", true);
                 b.put("grace_seconds", 600);
                 b.put("max_runtime_seconds", 1200);
+                b.put("min_runtime_seconds", 60);
                 b.put("allowed_sources", List.of("10.0.0.0/8", "192.0.2.5"));
             }
             default -> throw new IllegalArgumentException(type);
@@ -458,6 +459,22 @@ class MonitorCsvServiceIntegrationTest {
         assertThat(r.rows().get(4).field()).isEqualTo("name");
         assertThat(r.rows().get(5).action()).as(r.rows().get(5).message()).isEqualTo(MonitorCsvService.A_CREATE);
         assertThat(r.rows().get(5).paused()).isTrue();
+    }
+
+    @Test
+    @DisplayName("nabız önizleme: en kısa çalışma süresi aralık dışı ya da en uzun süreden büyük/eşit → min_runtime_seconds satır hatası")
+    void heartbeatMinRuntimePreviewChecks() {
+        String head = "name,team,group_name,tags,interval_seconds,grace_seconds,max_runtime_seconds,min_runtime_seconds\n";
+        String csv = head
+                + "M1 " + sfx + ",CSV Hedef " + sfx + ",G,t,900,600,,0\n"
+                + "M2 " + sfx + ",CSV Hedef " + sfx + ",G,t,900,600,600,600\n"
+                + "M3 " + sfx + ",CSV Hedef " + sfx + ",G,t,900,600,1200,60\n"
+                + "M4 " + sfx + ",CSV Hedef " + sfx + ",G,t,900,600,,\n";
+        MonitorCsvService.ImportResult r = service.importCsv("heartbeat", csv, true, admin);
+        assertThat(r.rows().get(0).field()).isEqualTo("min_runtime_seconds");
+        assertThat(r.rows().get(1).field()).isEqualTo("min_runtime_seconds");
+        assertThat(r.rows().get(2).action()).as(r.rows().get(2).message()).isEqualTo(MonitorCsvService.A_CREATE);
+        assertThat(r.rows().get(3).action()).as(r.rows().get(3).message()).isEqualTo(MonitorCsvService.A_CREATE);
     }
 
     @Test

@@ -92,7 +92,10 @@ export function useMonitorCsvImport(type, onImported, { listen = false } = {}) {
  * Düğme lg altında yalnız ikon (ad aria-label'da), dokunmatikte 40 px. Test kancaları: `data-slot="monitor-csv-menu|
  * monitor-csv-export|monitor-csv-import"`.
  */
-export default function MonitorCsvMenu({ type, canImport = false, onImported, className, labelClassName = 'hidden lg:inline' }) {
+/** Sayfaya özgü ek menü ögeleri (`extraItems`, 2026-12-25 — Nabız "crontab'dan içe aktar"): her öge
+ *  `{ key, slot, icon, label, hint, onSelect }`; içe aktarmanın ARDINDAN aynı biçimde çizilir. Boş = bugünkü menü. */
+const NO_EXTRA = Object.freeze([])
+export default function MonitorCsvMenu({ type, canImport = false, onImported, className, labelClassName = 'hidden lg:inline', extraItems = NO_EXTRA }) {
   const t = useT()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
@@ -153,6 +156,18 @@ export default function MonitorCsvMenu({ type, canImport = false, onImported, cl
               </span>
             </DropdownMenuItem>
           )}
+          {extraItems.map((it) => {
+            const Icon = it.icon
+            return (
+              <DropdownMenuItem key={it.key} className="min-h-10 items-start" data-slot={it.slot} onSelect={() => { it.onSelect?.() }}>
+                {Icon && <Icon aria-hidden="true" className="mt-0.5" />}
+                <span className="flex min-w-0 flex-col">
+                  <span className="font-medium">{it.label}</span>
+                  {it.hint && <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{it.hint}</span>}
+                </span>
+              </DropdownMenuItem>
+            )
+          })}
         </DropdownMenuContent>
       </DropdownMenu>
       {csvImport.dialog}
