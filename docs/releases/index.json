@@ -1,9 +1,58 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-31T09:45:02Z",
+  "generatedAt": "2026-12-31T10:12:30Z",
   "repo": "inanmise/site-monitor",
-  "count": 958,
+  "count": 959,
   "releases": [
+    {
+      "version": "20.287.0",
+      "tag": "v20.287.0",
+      "releasedAt": "2026-12-31T10:12:23Z",
+      "commit": "549116e889a849a86f9a0bff684e9d702a2c604d",
+      "prevVersion": "20.286.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 2,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "yil-ozeti",
+          "breaking": false,
+          "sha": "7b13e07d",
+          "subject": "kurum saat dilimi, sekme etiketi ve sayfalama kapısı"
+        },
+        {
+          "type": "fix",
+          "scope": "yil-ozeti",
+          "breaking": false,
+          "sha": "3e72ab3e",
+          "subject": "inceleme düzeltmeleri — dondurma kuralları, adlar, kısmi veri, afiş"
+        },
+        {
+          "type": "feat",
+          "scope": "yil-ozeti",
+          "breaking": false,
+          "sha": "7b44eefb",
+          "subject": "yıl özeti ön yüzü — sayfa, metin düzenleme, PDF/PNG/.eml, kılavuz"
+        },
+        {
+          "type": "feat",
+          "scope": "yil-ozeti",
+          "breaking": false,
+          "sha": "c528717e",
+          "subject": "yıl özeti arka ucu — hesap, dondurma, metinler, e-posta"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.286.0",
       "tag": "v20.286.0",
