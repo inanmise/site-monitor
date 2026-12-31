@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-31T09:08:39Z",
+  "generatedAt": "2026-12-31T09:45:02Z",
   "repo": "inanmise/site-monitor",
-  "count": 957,
+  "count": 958,
   "releases": [
+    {
+      "version": "20.286.0",
+      "tag": "v20.286.0",
+      "releasedAt": "2026-12-31T09:44:51Z",
+      "commit": "78351807d358c57bfb8d3778c6a7dcc08b3af428",
+      "prevVersion": "20.285.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "dbquery",
+          "breaking": false,
+          "sha": "b1f5b8de",
+          "subject": "yer tutuculu sorgu maliyet ön kontrolünü atlatamaz"
+        },
+        {
+          "type": "feat",
+          "scope": "dbquery",
+          "breaking": false,
+          "sha": "1e1c682c",
+          "subject": "time placeholders and dynamic duration baseline (V-C)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.285.0",
       "tag": "v20.285.0",

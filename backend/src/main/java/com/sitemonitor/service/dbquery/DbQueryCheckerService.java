@@ -167,7 +167,33 @@ public class DbQueryCheckerService {
                          List<DbQueryRunner.Column> columnInfo, List<String> mailColumns, List<List<String>> mailRows,
                          List<String> maskedColumns, boolean rowsTruncated, List<DbQueryEvaluator.RuleResult> ruleResults,
                          Double metricValue, boolean slow, String error, String failureReason, String checkedAt,
-                         String sqlHash, Long profileId, String serverVersion) {}
+                         String sqlHash, Long profileId, String serverVersion, Map<String, String> queryWindow,
+                         Long windowEndMs) {
+
+        public Result {
+            // Pencere yoksa boş harita (null değil): çağıranlar tek kuralla okur
+            queryWindow = queryWindow == null ? Map.of() : queryWindow;
+        }
+
+        /** V-C öncesi biçim (sorgu penceresi yok) — yer tutucusuz sorgu ve eski çağıranlar. */
+        public Result(String status, String level, long durationMs, Integer rowCount, boolean rowCountCapped,
+                      List<DbQueryRunner.Column> columnInfo, List<String> mailColumns, List<List<String>> mailRows,
+                      List<String> maskedColumns, boolean rowsTruncated, List<DbQueryEvaluator.RuleResult> ruleResults,
+                      Double metricValue, boolean slow, String error, String failureReason, String checkedAt,
+                      String sqlHash, Long profileId, String serverVersion) {
+            this(status, level, durationMs, rowCount, rowCountCapped, columnInfo, mailColumns, mailRows, maskedColumns,
+                    rowsTruncated, ruleResults, metricValue, slow, error, failureReason, checkedAt, sqlHash, profileId,
+                    serverVersion, null, null);
+        }
+
+        /** Sorgu penceresini (yer tutucu → çözülen değer) taşıyan kopya; {@code null} = değişmez. */
+        public Result withQueryWindow(Map<String, String> window) {
+            if (window == null || window.isEmpty()) return this;
+            return new Result(status, level, durationMs, rowCount, rowCountCapped, columnInfo, mailColumns, mailRows,
+                    maskedColumns, rowsTruncated, ruleResults, metricValue, slow, error, failureReason, checkedAt, sqlHash,
+                    profileId, serverVersion, Map.copyOf(window), windowEndMs);
+        }
+    }
 
     /**
      * @param verdict OK | WARN | BLOCK | UNKNOWN | OFF (ayar {@code site.monitor.dbquery.plan-check-mode} + eşikler; OFF = r177
@@ -681,6 +707,11 @@ public class DbQueryCheckerService {
         boolean refuseWritable = mustCheckWritable(p);
         boolean readExpiry = recordHealth && connGuard != null && connGuard.needsExpiryRead(p);
         DbQueryRunner.RunOptions opts = new DbQueryRunner.RunOptions(discard, wantClock, refuseWritable, readExpiry);
+        // V-C zaman yer tutucuları: yalnız SQL gerçekten içeriyorsa çözülür (yoksa davranış ve SQL birebir aynı)
+        Map<String, String> window = null;
+        Long windowEndMs = null;
+        DbQueryPlaceholders.Scan placeholders = DbQueryPlaceholders.scan(
+                DbQuerySqlGuard.executableSql(m.getSqlText(), type), type);
 
         Lease lease = reserved != null ? reserved : acquire(p.getId(), waitMs);
         if (lease == null) return skipped(m, p.getId(), DB_BUSY, msgBusy());
@@ -696,6 +727,15 @@ public class DbQueryCheckerService {
             if (connGuard != null && !connGuard.countRun(p)) {
                 if (claim != null) connGuard.releaseProbe(p.getId(), claim);
                 return skipped(m, p.getId(), DB_DAILY_LIMIT, msgDailyLimit(p));
+            }
+            if (placeholders.any()) {
+                // İzin alındıktan HEMEN sonra çözülür: :now bekleme süresini içermez, bir sonraki çalıştırmanın
+                // :last_run'ı bu değerdir (window_end_ms) — ardışık pencereler arasında boşluk / çakışma kalmaz
+                Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+                DbQueryPlaceholders.Values values = placeholderValues(m, previousForMonitorId, run, anchor, now);
+                opts = opts.withPlaceholders(values, localZone());
+                window = values.shown(placeholders.names());
+                windowEndMs = now.toEpochMilli();
             }
             qr = runner.run(spec, m.getSqlText(), timeout, maxRows, opts);
         } finally {
@@ -717,7 +757,7 @@ public class DbQueryCheckerService {
         if (!qr.ok())
             return new Result(STATUS_FAIL, DbQueryEvaluator.LEVEL_NONE, qr.durationMs(), null, false, List.of(), List.of(),
                     List.of(), List.of(), false, List.of(), null, false, qr.error(), qr.failureReason(), at,
-                    hash, p.getId(), qr.serverVersion());
+                    hash, p.getId(), qr.serverVersion(), window, windowEndMs);
 
         DbQueryEvaluator.Baselines base = baselines(m, previousForMonitorId, run, anchor, rules, hash);
         DbQueryEvaluator.Outcome outcome = DbQueryEvaluator.evaluate(rules, m.getRuleLogic(), qr, base, "tr", localZone());
@@ -730,7 +770,57 @@ public class DbQueryCheckerService {
                 ? mailRows(m, qr, masked) : mailColumnsOnly(m, qr, masked);
         return new Result(status, outcome.level(), qr.durationMs(), qr.rowCount(), qr.rowCountCapped(),
                 qr.columns(), mail.columns, mail.rows, mail.masked, mail.truncated, outcome.results(),
-                outcome.metricValue(), slow, null, null, at, hash, p.getId(), qr.serverVersion());
+                outcome.metricValue(), slow, null, null, at, hash, p.getId(), qr.serverVersion(), window, windowEndMs);
+    }
+
+    /**
+     * V-C zaman yer tutucularının değerleri. {@code :now} = çalıştırma başlangıcı; {@code :last_run} = son ZAMANLANMIŞ
+     * satırın pencere sonu (sorgusu çalışmış ya da çalışamamış), {@code :last_ok_run} = son zamanlanmış ve sorgusu çalışmış
+     * satırın pencere sonu ({@link #startOf}); ikisi yoksa {@code :window_start}'a düşer
+     * (ilk çalıştırma). Teyit / kurtarma yeniden kontrolü ZİNCİRİ BAŞLATAN satırdan ÖNCEKİ satırları okur (pencere zincir
+     * boyunca aynı kalsın); elle kontrol zamanlanmış gibi okur. Okuma hatası = düşüş değeri (asla bir sorgu kaybı değil).
+     */
+    private DbQueryPlaceholders.Values placeholderValues(DbQueryMonitor m, Long previousForMonitorId, Run run, Anchor anchor,
+                                                         Instant now) {
+        Long id = m.getId() != null ? m.getId() : previousForMonitorId;
+        Instant lastRun = null, lastOk = null;
+        if (id != null) {
+            try {
+                DbQueryCheck any;
+                DbQueryCheck ok;
+                if (run == Run.RECHECK && anchor != null && anchor.checkedAt() != null) {
+                    long before = anchor.checkId() == null ? -1L : anchor.checkId();
+                    any = checks.findScheduledBefore(id, anchor.checkedAt(), before).orElse(null);
+                    ok = checks.findScheduledOkBefore(id, anchor.checkedAt(), before).orElse(null);
+                } else {
+                    any = checks.findLatestScheduled(id).orElse(null);
+                    List<DbQueryCheck> recent = checks.findRecentScheduledOk(id);
+                    ok = recent == null || recent.isEmpty() ? null : recent.get(0);
+                }
+                lastRun = startOf(any);
+                lastOk = startOf(ok);
+            } catch (RuntimeException e) {
+                log.debug("dbquery yer tutucu geçmişi okunamadı (#{}): {}", id, e.getClass().getSimpleName());
+            }
+        }
+        return DbQueryPlaceholders.resolve(now, localZone(), m.getIntervalSeconds(), lastRun, lastOk);
+    }
+
+    /**
+     * Satırın pencere sonu: o çalıştırmanın kullandığı {@code :now} ({@code window_end_ms}); yer tutucusuz ya da V-C öncesi
+     * satırda çalıştırma başlangıcı ({@code checked_at − duration_ms}); okunamazsa {@code null}.
+     */
+    static Instant startOf(DbQueryCheck c) {
+        if (c == null) return null;
+        if (c.getWindowEndMs() != null && c.getWindowEndMs() > 0) return Instant.ofEpochMilli(c.getWindowEndMs());
+        if (c.getCheckedAt() == null) return null;
+        try {
+            Instant at = java.time.LocalDateTime.parse(c.getCheckedAt()).toInstant(ZoneOffset.UTC);
+            Integer ms = c.getDurationMs();
+            return ms == null || ms <= 0 ? at : at.minusMillis(ms);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /** Devre açık, bağlanılmadı: zamanlanmış çalıştırma / teyit FAIL satırı, elle kontrol / deneme ATLANIR. */

@@ -71,7 +71,9 @@ public class DbQueryMonitorSchemaPatch {
             new String[]{"db_connection_profiles", "pw_notice_expires_at", "VARCHAR(30)"},
             new String[]{"db_connection_profiles", "pw_notice_threshold", "INTEGER"},
             new String[]{"db_connection_profiles", "pw_notice_state", "VARCHAR(12)"},
-            new String[]{"db_connection_profiles", "pw_notice_at", "VARCHAR(30)"});
+            new String[]{"db_connection_profiles", "pw_notice_at", "VARCHAR(30)"},
+            // V-C: zaman yer tutuculu sorgunun pencere sonu (null = yer tutucusuz / eski satır)
+            new String[]{"dbquery_checks", "window_end_ms", "BIGINT"});
 
     @EventListener(ApplicationReadyEvent.class)
     public void onReady() {

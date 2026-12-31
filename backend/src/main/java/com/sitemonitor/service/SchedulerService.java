@@ -10158,6 +10158,7 @@ public class SchedulerService {
                     continue;
                 }
                 noteDbQueryRan(m);
+                baselineDbQueryScheduled(m, r);   // V-C: sorgu süresi tabanı açıksa r'ye baseline_* + örnek (lider)
                 addDbQuerySweepItems(m, r, fail, threshold, slow, true);
                 checked++;
             } catch (Exception e) {
@@ -10536,7 +10537,7 @@ public class SchedulerService {
         if (m.getPurpose() != null && !m.getPurpose().isBlank()) ctx.put("purpose", m.getPurpose().trim());
         ctx.put("dbquery_status", status);
         for (String k : new String[]{"profile_name", "db_type", "duration_ms", "row_count", "row_count_capped",
-                "metric_value", "checked_at", "rule_results", "rule_summary", "error", "failure_reason"}) {
+                "metric_value", "checked_at", "rule_results", "rule_summary", "error", "failure_reason", "query_window"}) {
             if (r.get(k) != null) ctx.put(k, r.get(k));
         }
         if (r.get("level") != null) ctx.put("breach_level", r.get("level"));
@@ -10604,6 +10605,14 @@ public class SchedulerService {
                             com.sitemonitor.service.dbquery.DbQueryAlarmText.thresholdError(tdetail), null, null) : null)));
         }
 
+        // V-C: sorgu süresi dinamik tabanı AÇIK (ya da durumu bilinmiyor) → sabit eşik yerine öğrenen bant. Taban kuruluyor /
+        // süre ölçülmedi → kalem YOK (D-7: açık bant alarmı sahte kapanmaz, sabit eşiğin "up" sentetiği kullanılmaz).
+        if (Boolean.TRUE.equals(r.get(com.sitemonitor.service.baseline.BaselineService.CTX_ON))) {
+            MonitoringOutageService.SweepItem bi = baselineSlowItem(EscalationService.TYPE_DBQUERY_SLOW, m.getName(), m,
+                    new LinkedHashMap<>(ctx), r, () -> evalDbQuerySlowBaseline(m, anchor));
+            if (bi != null) slow.add(bi);
+            return;
+        }
         Integer slowTh = m.getSlowQueryMs() != null && m.getSlowQueryMs() > 0 ? m.getSlowQueryMs() : null;
         Long durMs = r.get("duration_ms") instanceof Number dn ? dn.longValue() : null;
         if (slowTh != null && durMs == null) return;   // eşik açık ama süre ölçülmedi — kanıt yok, kalem yok
@@ -10708,6 +10717,37 @@ public class SchedulerService {
         return out;
     }
 
+    // ── DBQUERY (V-C, 2026-12-31) ────────────────────────────────────────────
+    /** Sorgu ÇALIŞTI (FAIL / atlama değil) ve süre var → tabana girer; eşik ihlali / değerlendirilemeyen çalıştırma da ölçümdür. */
+    private static boolean dbQueryDurationMeasured(Map<String, Object> r, Long durMs) {
+        return r != null && durMs != null && !Boolean.TRUE.equals(r.get("skipped"))
+                && !com.sitemonitor.service.dbquery.DbQueryCheckerService.STATUS_FAIL.equals(r.get("status"));
+    }
+
+    private void baselineDbQueryScheduled(com.sitemonitor.model.DbQueryMonitor m, Map<String, Object> r) {
+        if (m == null || r == null) return;
+        Long durMs = r.get("duration_ms") instanceof Number n ? n.longValue() : null;
+        applyBaselineScheduled(com.sitemonitor.service.baseline.BaselineTypes.DBQUERY, m.getId(), durMs,
+                dbQueryDurationMeasured(r, durMs), r);
+    }
+
+    /** Elle sonuç — zamanlanmışla AYNI ölçüm kuralı, örnek yazmadan (kopya döner; taban kapalıysa harita aynen). */
+    private Map<String, Object> baselineDbQueryManual(com.sitemonitor.model.DbQueryMonitor m, Map<String, Object> r) {
+        if (m == null || r == null) return r;
+        Long durMs = r.get("duration_ms") instanceof Number n ? n.longValue() : null;
+        return baselineManual(com.sitemonitor.service.baseline.BaselineTypes.DBQUERY, m.getId(), durMs,
+                dbQueryDurationMeasured(r, durMs), r);
+    }
+
+    /** DBQUERY_SLOW bant kaleminin teyit / kurtarma yeniden ölçümü — örnek yazmaz; ölçülemedi / kuruluyor → skipped. */
+    private Map<String, Object> evalDbQuerySlowBaseline(com.sitemonitor.model.DbQueryMonitor m,
+                                                        com.sitemonitor.service.dbquery.DbQueryCheckerService.Anchor anchor) {
+        Map<String, Object> p = recheckDbQuery(m, com.sitemonitor.service.dbquery.DbQueryCheckerService.Run.RECHECK, anchor);
+        Long ms = p.get("duration_ms") instanceof Number n ? n.longValue() : null;
+        return baselineSlowRecheck(com.sitemonitor.service.baseline.BaselineTypes.DBQUERY, m.getId(), ms,
+                dbQueryDurationMeasured(p, ms));
+    }
+
     private static String str(Object o) {
         if (o == null) return null;
         String s = String.valueOf(o).trim();
@@ -10804,6 +10844,7 @@ public class SchedulerService {
             c.setRecheck(recheck);
             c.setInMaintenance(maintenanceMark(m.getName()));   // R1: planlı bakım işareti
             c.setSqlHash(res.sqlHash() != null ? res.sqlHash() : m.getSqlHash());
+            c.setWindowEndMs(res.windowEndMs());
             c.setErrorMessage(res.error());
             c.setFailureReason(res.failureReason());
             checkId = dbQueryCheckRepo == null ? null : dbQueryCheckRepo.save(c).getId();
@@ -10892,6 +10933,9 @@ public class SchedulerService {
         if (profileName != null) out.put("profile_name", profileName);
         if (dbType != null) out.put("db_type", dbType);
         if (checkId != null) out.put("check_id", checkId);
+        // V-C: zaman yer tutucularının çözülen değerleri ("sorgu penceresi") — yalnız SQL yer tutucu içeriyorsa
+        if (res.queryWindow() != null && !res.queryWindow().isEmpty())
+            out.put("query_window", com.sitemonitor.service.dbquery.DbQueryPlaceholders.windowText(res.queryWindow()));
         return out;
     }
 
@@ -10907,7 +10951,7 @@ public class SchedulerService {
                 m == null ? null : m.getId(), checkResult)) return;   // çok pod R1-B: takipçi → lider
         try {
             List<MonitoringOutageService.SweepItem> fail = new ArrayList<>(), threshold = new ArrayList<>(), slow = new ArrayList<>();
-            addDbQuerySweepItems(m, checkResult, fail, threshold, slow, false);
+            addDbQuerySweepItems(m, baselineDbQueryManual(m, checkResult), fail, threshold, slow, false);   // V-C: bant kararı
             monitoringOutageService.handleSweepResults(EscalationService.TYPE_DBQUERY_FAIL, fail, true);
             monitoringOutageService.handleSweepResults(EscalationService.TYPE_DBQUERY_THRESHOLD, threshold, true);
             monitoringOutageService.handleSweepResults(EscalationService.TYPE_DBQUERY_SLOW, slow, true);
