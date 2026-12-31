@@ -157,4 +157,20 @@ class DbQueryAlarmMailTest {
                     .contains("Dönen Satır (güncel)").doesNotContain("Alan Adı");
         }
     }
+
+    @Test
+    @DisplayName("V-C: sorgu penceresi (zaman yer tutucuları) çalışma zamanının altında; HTML = düz metin; yoksa satır yok")
+    void queryWindowRowOnlyWhenPlaceholdersUsed() {
+        Map<String, Object> c = ctx("BREACH");
+        c.put("query_window", ":last_run = 31.12.2026 08:50:00 · :now = 31.12.2026 09:00:00");
+        String html = b.buildHtml(mail("DBQUERY_THRESHOLD", "CRITICAL", c));
+        String text = b.buildText(mail("DBQUERY_THRESHOLD", "CRITICAL", c));
+        for (String s : new String[]{html, text}) {
+            assertThat(s).contains("Sorgu Penceresi").contains(":last_run = 31.12.2026 08:50:00")
+                    .contains(":now = 31.12.2026 09:00:00");
+        }
+        Map<String, Object> plain = ctx("BREACH");
+        assertThat(b.buildHtml(mail("DBQUERY_THRESHOLD", "CRITICAL", plain))).doesNotContain("Sorgu Penceresi");
+        assertThat(b.buildText(mail("DBQUERY_THRESHOLD", "CRITICAL", plain))).doesNotContain("Sorgu Penceresi");
+    }
 }

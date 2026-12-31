@@ -11,10 +11,12 @@ import java.util.Set;
 public final class BaselineTypes {
 
     public static final String HTTP = "http", KEYWORD = "keyword", PING = "ping", PORT = "port",
-            PAGESPEED = "pagespeed", SCRIPTED = "scripted", DNS = "dns";
+            PAGESPEED = "pagespeed", SCRIPTED = "scripted", DNS = "dns",
+            /** Veritabanı sorgu izlemesinin sorgu SÜRESİ (V-C, 2026-12-31) — alarm {@code DBQUERY_SLOW}, anahtar izleme adı. */
+            DBQUERY = "dbquery";
 
     /** Desteklenen türler (kanonik sıra). */
-    public static final List<String> ALL = List.of(HTTP, KEYWORD, PING, PORT, PAGESPEED, SCRIPTED, DNS);
+    public static final List<String> ALL = List.of(HTTP, KEYWORD, PING, PORT, PAGESPEED, SCRIPTED, DNS, DBQUERY);
 
     private static final Set<String> SET = Set.copyOf(ALL);
 

@@ -939,6 +939,7 @@ public class EmailTemplateBuilder {
             addIf(out, "Alarm Amacı", strCtx(c, "purpose"));
             addIf(out, "Bağlantı", dbQueryConnectionText(c));
             addIf(out, "Çalışma Zamanı", strCtx(c, "checked_at") != null ? formatHuman(strCtx(c, "checked_at")) : null);
+            addIf(out, "Sorgu Penceresi", strCtx(c, "query_window"));
             String dur = strCtx(c, "duration_ms");
             String th = strCtx(c, "threshold_ms");
             addIf(out, "Süre", dur != null ? dur + " ms" + (th != null ? " (yavaş sorgu eşiği " + th + " ms)" : "") : null);

@@ -91,6 +91,7 @@ import { Textarea } from '@/components/shadcn/textarea'
 import { cn } from '@/lib/utils'
 import { MonitorStatusBadge, CARD_CHECK } from './monitoring/MonitorCard.jsx'
 import { MonitorDetailModal, DetailDivider, DetailSummary, DetailTabs, useDeepLinkTab } from './monitoring/MonitorDetail.jsx'
+import BaselineControl from './baseline/BaselineControl.jsx'   // V-C: süre için dinamik taban (2026-12-31)
 import { MonitorFormModal, FormNoTeamAlert, FormGrid, FormField, CheckField, FormSection, FormHint } from './monitoring/MonitorForm.jsx'
 const MonitorNotes = lazy(() => import('./MonitorNotes.jsx'))
 // Hızlı ekle sihirbazı (B1) ve toplu oluşturma penceresi (B4) — yalnız açılınca yüklenir
@@ -1269,6 +1270,7 @@ export default function DbQueryMonitorPage({ systemRole, teamId, teamName, myTea
               deleting={deleting === selected.id}
               deleteTitle={t('dbq.page.delete')}
               onClose={closeDetail}>
+              <BaselineControl type="dbquery" monitor={selected} name={selected.name} canManage={canManageRow(selected)} />
               <CopyLinkButton iconOnly variant="outline" className="pointer-coarse:size-10" />
             </MonitorModalActions>
           }>

@@ -530,6 +530,9 @@ public class MonitoringController {
                     .map(m -> new BaselineRef(effectiveTeam(m.getDomain(), m.getStandalone(), m.getTeamId()), m.getDomain(),
                             EscalationService.TYPE_DNS_SLOW, ownerCtxDual(m.getId(), m.getStandalone(), m.getTeamId())))
                     .orElse(null);
+            case com.sitemonitor.service.baseline.BaselineTypes.DBQUERY -> dbqRepo().findById(id)
+                    .map(m -> new BaselineRef(m.getTeamId(), m.getName(), EscalationService.TYPE_DBQUERY_SLOW,
+                            ownerCtx(m.getId(), m.getTeamId(), null))).orElse(null);
             default -> null;
         };
     }
@@ -537,7 +540,7 @@ public class MonitoringController {
     /**
      * Bir izlemenin dinamik taban çizgisi yapılandırması. Okuma: {@code monitoring.read} + izlemenin takımını görüntüleyebilme.
      * Yapılandırma yoksa öntanımlı + {@code defaults:true}; {@code sample_count} tanılama içindir. Desteklenen türler:
-     * http/keyword/ping/port/pagespeed/scripted/dns ({@code BaselineTypes}).
+     * http/keyword/ping/port/pagespeed/scripted/dns/dbquery ({@code BaselineTypes}).
      */
     @GetMapping("/baseline/{type}/{id}")
     public ResponseEntity<Map<String, Object>> getBaseline(@PathVariable String type, @PathVariable Long id, HttpSession session) {
@@ -1259,6 +1262,11 @@ public class MonitoringController {
                 var m = (com.sitemonitor.model.ScriptedMonitor) entity;
                 yield String.valueOf(m.getScript()) + "|env|" + m.getEnvJson();
             }
+            case MonitorHistoryService.DBQUERY -> {
+                // Sorgu süresi tabanı (V-C): sorgu metni + bağlantı + ikinci taraf hedef (ad değişimi hedefi değiştirmez)
+                var m = (DbQueryMonitor) entity;
+                yield dbqBaselineTarget(m);
+            }
             default -> null;
         };
     }
@@ -1276,6 +1284,7 @@ public class MonitoringController {
             case MonitorHistoryService.PORT -> com.sitemonitor.service.baseline.BaselineTypes.PORT;
             case MonitorHistoryService.DNS -> com.sitemonitor.service.baseline.BaselineTypes.DNS;
             case MonitorHistoryService.SCRIPTED -> com.sitemonitor.service.baseline.BaselineTypes.SCRIPTED;
+            case MonitorHistoryService.DBQUERY -> com.sitemonitor.service.baseline.BaselineTypes.DBQUERY;
             default -> null;
         };
         if (type != null) baselineConfigService.clearSamples(type, id);
@@ -7644,6 +7653,9 @@ public class MonitoringController {
         monitorHistory.stampUpdated(m, session);
         DbQueryMonitor saved = dbqUniqueSave(m.getName(), id, nameChanged, () -> repo.save(m));
         if (scheduleChanged) dbqReplan(saved.getId());
+        // V-C: sorgu ya da bağlantı değişti — sorgu süresi tabanının eski örnekleri yeni tanıma taşınmaz
+        if (queryChanged && baselineConfigService != null)
+            baselineConfigService.clearSamples(com.sitemonitor.service.baseline.BaselineTypes.DBQUERY, saved.getId());
         // r177: sorgu / bağlantı / kurallar değişti — eski tanımın "değerlendirilemedi" dizisi yeni tanıma taşınmaz
         if (queryChanged || !Objects.equals(oldRules, saved.getRulesJson())) dbqClearUnknown(saved);
         // Duraklat / devam: atlama sayacı ve bekleyen "yeniden dene" girişi sıfırlanır (eski dönem devamda koşmasın)
@@ -7685,6 +7697,7 @@ public class MonitoringController {
         if (dbQueryAlertRowsService != null) dbQueryAlertRowsService.forget(m.getId());   // lider belleğindeki son satırlar
         dbqCheckRepo().deleteByMonitorId(m.getId());
         repo.delete(m);
+        dbqRemoveBaselineAfterCommit(m.getId());   // V-C: sorgu süresi tabanı (yapılandırma + örnekler) — silme commit olunca
         dbQueryManualTriggerAt.remove(m.getId());   // elle kontrol bekleme damgası silinen izlemede kalmasın (inceleme 2026-10-31, D8)
         auditService.recordAction("MONITOR_DELETE", session, "DBQUERY_MONITOR", String.valueOf(m.getId()), m.getName(), null);
         var lifecycleRow = monitorHistory.record(MonitorHistoryService.DBQUERY, m.getId(), m.getName(), m.getTeamId(),
@@ -9158,6 +9171,32 @@ public class MonitoringController {
         return v;
     }
 
+    /**
+     * Silinen izlemenin sorgu süresi tabanını silme işlemi commit olduktan SONRA kendi işleminde temizler (V-C) — bir
+     * temizlik hatası silmeyi geri almaz, geri alınan silme tabanı silmez ({@code PermanentDeletionService} deseni).
+     */
+    private void dbqRemoveBaselineAfterCommit(Long id) {
+        if (baselineConfigService == null || id == null) return;
+        Runnable job = () -> {
+            try {
+                baselineConfigService.removeInOwnTransaction(com.sitemonitor.service.baseline.BaselineTypes.DBQUERY, id);
+            } catch (RuntimeException e) {
+                log.warn("Silinen DB sorgu izlemesinin süre tabanı temizlenemedi (#{}): {}", id, e.getClass().getSimpleName());
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCommit() { job.run(); }
+                    });
+        } else job.run();
+    }
+
+    /** Sorgu süresi dinamik tabanının hedefi (V-C): bağlantı + sorgu metni — değişirse eski örnekler silinir. */
+    static String dbqBaselineTarget(DbQueryMonitor m) {
+        return String.valueOf(m.getProfileId()) + "|" + (m.getSqlText() == null ? "" : m.getSqlText());
+    }
+
     private static DbQuerySqlGuard.Result dbqGuardResult(String sql, DbConnectionProfile profile) {
         DbType type = profile == null ? null : DbType.parse(profile.getDbType());
         return DbQuerySqlGuard.check(sql, type == null ? DbType.POSTGRESQL : type);
@@ -9433,6 +9472,7 @@ public class MonitoringController {
         out.put("metric_value", r.metricValue());
         out.put("error", r.error());
         out.put("failure_reason", r.failureReason());
+        if (r.queryWindow() != null && !r.queryWindow().isEmpty()) out.put("query_window", r.queryWindow());
         return out;
     }
 

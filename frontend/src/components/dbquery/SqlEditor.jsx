@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import AlertBanner from '../ui/AlertBanner.jsx'
 import { FieldError } from '../ui/Field.jsx'
 import { Spinner } from '../ui/Progress.jsx'
+import HintPopover from '../ui/HintPopover.jsx'
 import {
   MAX_SQL_CHARS, indent, isGuardTimeout, isKnownGuardCode, lineCount, newlineWithIndent, offsetOf,
 } from './sqlEditorModel.js'
@@ -301,6 +302,7 @@ export default function SqlEditor({ value, onChange, dbType, fieldError, violati
             wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre')} />
       </div>
       <p id={hintId} className="text-xs text-muted-foreground">{t('dbq.sql.keyboardHint')}</p>
+      <PlaceholderHint t={t} />
 
       {over && <p className="text-xs font-semibold text-destructive">{t('dbq.sql.tooLong', fmt(MAX_SQL_CHARS))}</p>}
 
@@ -442,6 +444,33 @@ function GuardStatus({ id, guard, t, onGo, onRecheck, onFix = null, canSuggest =
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+/** Zaman yer tutucularının adları — sunucudaki DbQueryPlaceholders.NAMES ile aynı küme (gösterim sırası okunuşa göre). */
+export const SQL_PLACEHOLDERS = ['last_run', 'last_ok_run', 'window_start', 'today_start', 'now']
+
+/**
+ * Zaman yer tutucuları ipucu (V-C, 2026-12-31) — sorguda kullanılabilecek adlar ve "nasıl çalışır" balonu.
+ * Değerler sunucuda tarih-saat parametresi olarak bağlanır; burada yalnız açıklanır.
+ */
+function PlaceholderHint({ t }) {
+  return (
+    <div data-slot="dbq-sql-placeholders" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      <span>{t('dbq.sql.ph.label')}</span>
+      {SQL_PLACEHOLDERS.map((n) => (
+        <code key={n} data-ph={n} className="rounded bg-muted px-1 font-mono text-foreground">:{n}</code>
+      ))}
+      <HintPopover contentLabel={t('dbq.sql.ph.howLabel')} triggerClassName="text-xs underline underline-offset-2"
+        content={(
+          <span data-slot="dbq-sql-placeholders-help" className="flex flex-col gap-1.5 whitespace-normal">
+            {SQL_PLACEHOLDERS.map((n) => <span key={n}>{t(`dbq.sql.ph.${n}`)}</span>)}
+            <span>{t('dbq.sql.ph.rule')}</span>
+          </span>
+        )}>
+        {t('dbq.sql.ph.how')}
+      </HintPopover>
     </div>
   )
 }

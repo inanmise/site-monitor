@@ -146,11 +146,22 @@ public class DbQueryRunner {
      *                       ({@value DbQueryErrors#DB_ACCOUNT_WRITABLE}); denetim okunamazsa engellemez
      */
     public record RunOptions(Set<String> discardColumns, boolean dbClock, boolean refuseWritable,
-                             boolean readPasswordExpiry) {
+                             boolean readPasswordExpiry, DbQueryPlaceholders.Values placeholders,
+                             java.time.ZoneId zone) {
         public static final RunOptions DEFAULT = new RunOptions(Set.of(), false, false, false);
 
         public RunOptions {
             discardColumns = discardColumns == null ? Set.of() : discardColumns;
+        }
+
+        /** V-A biçimi (zaman yer tutucusu değeri verilmez — sorguda yer tutucu varsa çalıştırma anında çözülür). */
+        public RunOptions(Set<String> discardColumns, boolean dbClock, boolean refuseWritable, boolean readPasswordExpiry) {
+            this(discardColumns, dbClock, refuseWritable, readPasswordExpiry, null, null);
+        }
+
+        /** V-C: aynı seçenekler + zaman yer tutucularının değerleri (yalnız sorguda yer tutucu varken kullanılır). */
+        public RunOptions withPlaceholders(DbQueryPlaceholders.Values values, java.time.ZoneId zoneId) {
+            return new RunOptions(discardColumns, dbClock, refuseWritable, readPasswordExpiry, values, zoneId);
         }
 
         /** r177 biçimi (parola süresi okunmaz). */
@@ -406,7 +417,12 @@ public class DbQueryRunner {
                 if (expiry == null) expiry = DbPasswordExpiry.Result.UNKNOWN_RESULT;
             }
             DbClock clock = opts.dbClock() ? dbClock(s, spec.type()) : null;
-            String exec = tagged(spec, DbQuerySqlGuard.executableSql(sql, spec.type()));
+            String base = DbQuerySqlGuard.executableSql(sql, spec.type());
+            DbQueryPlaceholders.Scan ph = DbQueryPlaceholders.scan(base, spec.type());
+            if (ph.any()) {
+                return runBound(s, spec, base, ph, opts, timeout, limit, t0, clock, privileges, expiry);
+            }
+            String exec = tagged(spec, base);
             try (Statement st = s.conn.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
                 s.stmt = st;
                 st.setEscapeProcessing(false);
@@ -424,6 +440,55 @@ public class DbQueryRunner {
             return failed(spec, e, DbQueryErrors.Phase.QUERY, s.fired, elapsedMs(t0), sql);
         } finally {
             s.close();
+        }
+    }
+
+    /** Ayarlanmamış yerel saat dilimi (yer tutucu değeri verilmeden çalıştırılan sorgu için). */
+    static final java.time.ZoneId PLACEHOLDER_DEFAULT_ZONE = java.time.ZoneId.of("Europe/Istanbul");
+
+    /** PostgreSQL: yer tutuculu sorguda oturum saat dilimi işlem içinde yerel dilime alınır (değer bağlı, metne eklenmez). */
+    static final String PG_SET_TIMEZONE = "SELECT set_config('TimeZone', ?, true)";
+
+    /**
+     * V-C: zaman yer tutuculu sorgu — değerler bağlı TIMESTAMP parametresidir, asla SQL metnine eklenmez. Yer tutucuların
+     * yerini sürücü yer tutucusu ({@code ?}) alır; PostgreSQL'de çıplak {@code ?} işleci {@code ??} yapılır. Sürücü bağlı
+     * {@code LocalDateTime} değerini "saat dilimsiz zaman" olarak gönderir: PostgreSQL'de oturum saat dilimi yerel dilime
+     * alındığı için {@code timestamptz} karşılaştırması da doğrudur; diğer türlerde saat dilimli kolon karşılaştırması
+     * veritabanı oturumunun saat dilimini kullanır (yardım metni söyler).
+     */
+    private QueryResult runBound(Session s, DbConnectionSpec spec, String base, DbQueryPlaceholders.Scan ph, RunOptions opts,
+                                 int timeout, int limit, long t0, DbClock clock, DbAccountPrivileges.Result privileges,
+                                 DbPasswordExpiry.Result expiry) throws SQLException {
+        java.time.ZoneId zone = opts.zone() == null ? PLACEHOLDER_DEFAULT_ZONE : opts.zone();
+        DbQueryPlaceholders.Values values = opts.placeholders() != null ? opts.placeholders()
+                : DbQueryPlaceholders.resolve(java.time.Instant.now(), zone, null, null, null);
+        DbQueryPlaceholders.Execution ex = DbQueryPlaceholders.forExecution(base, spec.type(), ph);
+        List<java.time.LocalDateTime> params = DbQueryPlaceholders.bind(ex, values);
+        if (spec.type() == DbType.POSTGRESQL) {
+            try (java.sql.PreparedStatement tz = s.conn.prepareStatement(PG_SET_TIMEZONE)) {
+                s.stmt = tz;
+                tz.setQueryTimeout(SETUP_TIMEOUT_SECONDS);
+                tz.setString(1, zone.getId());
+                try (ResultSet ignored = tz.executeQuery()) {
+                    // değer okunmaz
+                }
+            }
+        }
+        String exec = tagged(spec, ex.sql());
+        try (java.sql.PreparedStatement st = s.conn.prepareStatement(exec, ResultSet.TYPE_FORWARD_ONLY,
+                ResultSet.CONCUR_READ_ONLY)) {
+            s.stmt = st;
+            st.setEscapeProcessing(false);
+            st.setQueryTimeout(timeout);
+            st.setMaxRows(limit + 1);
+            st.setFetchSize(Math.min(limit + 1, 500));
+            for (int i = 0; i < params.size(); i++) st.setObject(i + 1, params.get(i));
+            try (ResultSet rs = st.executeQuery()) {
+                Read r = read(rs, limit, opts.discardColumns());
+                long ms = elapsedMs(t0);
+                return new QueryResult(true, ms, r.count, r.capped, List.copyOf(r.columns), r.rows, r.truncated,
+                        null, null, s.version, clock, privileges, r.instants(), expiry);
+            }
         }
     }
 
@@ -683,6 +748,11 @@ public class DbQueryRunner {
     public PlanResult plan(DbConnectionSpec spec, String sql, int timeoutSeconds) {
         if (spec == null || spec.type() == null) return new PlanResult(false, false, null, null, null);
         if (spec.type() == DbType.ORACLE) return new PlanResult(false, false, null, null, null);
+        // V-C: zaman yer tutuculu sorgu bağlı parametre ister; plan okuması yapılmaz ("okunamaz" — hiçbir zaman
+        // "düşük maliyet" sayılmaz, kaydı da engellemez)
+        if (DbQueryPlaceholders.scan(DbQuerySqlGuard.executableSql(sql, spec.type()), spec.type()).any()) {
+            return new PlanResult(false, false, null, null, null);
+        }
         int timeout = Math.max(1, timeoutSeconds);
         Session s;
         try {
